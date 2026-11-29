@@ -49,7 +49,7 @@ test('positions menus above the dock and supports dismissal and keyboard navigat
 })
 
 async function swipe(page: Page, id: string, direction: 'left' | 'right' | 'up') {
-  const header = page.locator('#' + id + ' .swipe-header')
+  const header = page.locator(`[id="${id}"] .swipe-header`)
   await header.scrollIntoViewIfNeeded()
   const box = (await header.boundingBox())!
   const x = box.x + (direction === 'right' ? 40 : box.width * .67)
@@ -80,7 +80,7 @@ test('swipes headers without expanding their rows and safely deletes an empty li
   await swipe(page, 'category-2', 'left')
   await expect(second.getByRole('button', { name: 'Archive', exact: true })).toBeVisible()
   await expect(second.getByRole('button', { name: /^Garage & Workshop/ })).toHaveAttribute('aria-expanded', 'false')
-  await page.screenshot({ path: info.outputPath('swipe-actions.png') })
+  await page.screenshot({ path: info.outputPath('swipe-actions.png'), animations: 'disabled' })
   await swipe(page, 'category-3', 'left')
   await expect(second).toHaveAttribute('data-swiped', 'false')
   await expect(page.locator('#category-3')).toHaveAttribute('data-swiped', 'true')
