@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
-import { validDate, validItem } from './backup'
+import { validItem } from './backup'
 import { useInventory } from './context'
-import { addDays, localDate, money, priorities, statuses, type Item, type Service } from './model'
+import { localDate, money, priorities, statuses, type Item, type Service } from './model'
 import { db } from './storage'
 import { Empty, Field } from './ui'
 
@@ -34,13 +34,6 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
         const next = { ...draft, name: draft.name.trim() }
         if (!validItem(next)) throw new Error('Check the equipment name, dates and numeric fields.')
         if (draft.purchaseDate > localDate() || draft.lastService > localDate()) throw new Error('Purchase and last service dates must be today or earlier.')
-        if (service) {
-          if (!validDate(service.date) || service.date > localDate()) throw new Error('Enter a valid service date no later than today.')
-          if (service.date >= next.lastService) {
-            next.lastService = service.date
-            next.nextService = next.interval ? addDays(service.date, next.interval) : ''
-          }
-        }
         await db.saveItem(next, service ?? undefined)
       }, service ? 'Service recorded.' : 'Equipment saved.')
       if (saved) close()
@@ -88,11 +81,11 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
     {existing && <section className="panel actions">
       <button className="secondary" onClick={() => { if ((!dirty || confirm('Discard unsaved changes and continue?'))) void run(() => db.patchItem(item.id, { archived: !item.archived }), item.archived ? 'Equipment restored.' : 'Equipment archived.').then(ok => { if (ok) close() }) }}>{item.archived ? 'Restore archived item' : 'Archive item'}</button>
       <button className="secondary" onClick={() => { if (!dirty || confirm('Discard unsaved changes and duplicate the saved record?')) replace({
-        ...item, id: crypto.randomUUID(), name: item.name + ' (copy)', catalog: false, archived: false, plannedPurchase: false,
+        ...item, id: crypto.randomUUID(), name: item.name + ' (copy)', catalog: false, archived: false, plannedPurchase: false, purchaseDate: '', lastService: '', nextService: '',
         created: new Date().toISOString(), modified: new Date().toISOString(),
       }) }}>Duplicate item</button>
       {!item.archived && item.status !== 'Not Applicable' && <button className="secondary" onClick={() => setMergeOpen(!mergeOpen)}>Merge equipment</button>}
-      <button className="danger" onClick={() => { if (confirm('Permanently delete this equipment and its service history?')) void run(() => db.removeItem(item), 'Equipment deleted.').then(ok => { if (ok) close() }) }}>Delete item</button>
+      <button className="danger" onClick={() => { if (confirm('Delete this equipment? Calendar history stays available and manual events keep their dates without an equipment link.')) void run(() => db.removeItem(item), 'Equipment deleted.').then(ok => { if (ok) close() }) }}>Delete item</button>
     </section>}
     {mergeOpen && <section className="inset">
       <h2>Merge into another record</h2>

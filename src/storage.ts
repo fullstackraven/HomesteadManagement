@@ -1,12 +1,15 @@
 import Dexie, { type Table } from 'dexie'
-import { validDate, validItem } from './backup'
-import { initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type Preferences, defaultPrefs } from './model'
+import { validDate, validEvent, validItem } from './backup'
+import { applyService, nextOccurrence, purchaseSnapshot } from './calendar'
+import { initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type ManualEvent, type PurchaseHistory, type Preferences, defaultPrefs } from './model'
 
 interface Meta { id: 'inventory'; prefs: Preferences; deletedDefaults: string[] }
 export class InventoryDatabase extends Dexie {
   items!: Table<Item, string>
   categories!: Table<Category, string>
   services!: Table<Service, string>
+  events!: Table<ManualEvent, string>
+  purchases!: Table<PurchaseHistory, string>
   meta!: Table<Meta, string>
   recovery!: Table<{ id: 'latest'; data: Data }, string>
 
@@ -20,35 +23,41 @@ export class InventoryDatabase extends Dexie {
         snapshot.data.items = snapshot.data.items.map(normalizePurchaseIntent)
       })
     })
+    this.version(3).stores({ events: 'id,itemId', purchases: 'id,itemId' }).upgrade(transaction =>
+      transaction.table<{ data: Data }>('recovery').toCollection().modify(snapshot => {
+        snapshot.data.events = []
+        snapshot.data.purchases = []
+      }))
   }
 
   async read(): Promise<Data> {
-    return this.transaction('r', [this.items, this.categories, this.services, this.meta], async () => {
-      const [items, categories, services, meta] = await Promise.all([
-        this.items.toArray(), this.categories.orderBy('id').toArray(), this.services.toArray(), this.meta.get('inventory'),
+    return this.transaction('r', [this.items, this.categories, this.services, this.events, this.purchases, this.meta], async () => {
+      const [items, categories, services, events, purchases, meta] = await Promise.all([
+        this.items.toArray(), this.categories.orderBy('id').toArray(), this.services.toArray(), this.events.toArray(), this.purchases.toArray(), this.meta.get('inventory'),
       ])
       items.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }))
       categories.sort((a, b) => a.order - b.order)
-      return { items, categories, services, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
+      return { items, categories, services, events, purchases, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
     })
   }
 
   async initialize() {
-    await this.transaction('rw', [this.items, this.categories, this.services, this.meta], async () => {
+    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.meta], async () => {
       if (!await this.meta.get('inventory')) await this.write(initialData())
     })
   }
 
   private async write(data: Data) {
-    await Promise.all([this.items.clear(), this.categories.clear(), this.services.clear()])
+    await Promise.all([this.items.clear(), this.categories.clear(), this.services.clear(), this.events.clear(), this.purchases.clear()])
     await Promise.all([
       this.items.bulkPut(data.items), this.categories.bulkPut(data.categories), this.services.bulkPut(data.services),
+      this.events.bulkPut(data.events), this.purchases.bulkPut(data.purchases),
       this.meta.put({ id: 'inventory', prefs: data.prefs, deletedDefaults: data.deletedDefaults }),
     ])
   }
 
   async replace(data: Data) {
-    await this.transaction('rw', [this.items, this.categories, this.services, this.meta, this.recovery], async () => {
+    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.meta, this.recovery], async () => {
       await this.recovery.put({ id: 'latest', data: await this.read() })
       await this.write(data)
     })
@@ -70,13 +79,72 @@ export class InventoryDatabase extends Dexie {
     await this.transaction('rw', this.items, this.categories, this.services, async () => {
       if (!validItem(item)) throw new Error('This equipment record contains invalid fields.')
       if (!await this.categories.get(item.categoryId)) throw new Error('Choose an existing category.')
-      await this.items.put({ ...item, modified: new Date().toISOString() })
+      const update = service ? applyService(item, service) : item
+      if (service && (!validDate(service.date) || service.date > localDate() || service.itemId !== item.id)) {
+        throw new Error('Enter a valid service date no later than today.')
+      }
+      if (service && item.lastService !== update.lastService) await this.preserveLegacyService(item, item.id)
+      await this.items.put({ ...update, modified: new Date().toISOString() })
       if (service) await this.services.add(service)
     })
   }
 
+  async scheduleService(id: string, date: string) {
+    if (date && !validDate(date)) throw new Error('Enter a valid service date.')
+    await this.transaction('rw', this.items, async () => {
+      const item = await this.items.get(id)
+      if (!item || item.archived || item.status === 'Not Applicable') throw new Error('Choose active equipment.')
+      await this.patchItem(id, { nextService: date })
+    })
+  }
+
+  async completeService(id: string, expectedDate: string, service: Service) {
+    await this.transaction('rw', this.items, this.categories, this.services, async () => {
+      const item = await this.items.get(id)
+      if (!item || item.archived || item.status === 'Not Applicable' || item.nextService !== expectedDate || service.date < item.lastService) {
+        throw new Error('This maintenance schedule has changed.')
+      }
+      await this.saveItem(item, service)
+    })
+  }
+
+  async saveEvent(event: ManualEvent) {
+    await this.transaction('rw', this.events, this.items, async () => {
+      const item = event.itemId ? await this.items.get(event.itemId) : undefined
+      if (!validEvent(event) || (event.itemId && !item)) throw new Error('Enter valid Calendar event details.')
+      if (event.type === 'Maintenance' && item && (item.archived || item.status === 'Not Applicable')) {
+        throw new Error('Choose active equipment for maintenance.')
+      }
+      const current = await this.events.get(event.id)
+      if (current?.completedDate) throw new Error('This event is already complete.')
+      await this.events.put(event)
+    })
+  }
+
+  async completeEvent(id: string, completedDate = localDate()) {
+    await this.transaction('rw', this.events, async () => {
+      const event = await this.events.get(id)
+      if (!event || event.completedDate) return
+      if (!validDate(completedDate)) throw new Error('Enter a valid completion date.')
+      const date = nextOccurrence(event, completedDate)
+      await this.events.update(id, { completedDate })
+      if (date) {
+        await this.events.add({ ...event, id: crypto.randomUUID(), date, completedDate: '',
+          anchorDay: event.type === 'Maintenance' ? Number(completedDate.slice(8)) : event.anchorDay })
+      }
+    })
+  }
+
+  private async preserveLegacyService(item: Item, destination: string | null, other?: Item) {
+    if (!item.lastService || item.lastService === other?.lastService) return
+    const ids = other ? [item.id, other.id] : [item.id]
+    const matching = await this.services.where('itemId').anyOf(ids).filter(service => service.date === item.lastService).first()
+    if (!matching) await this.services.add({ id: crypto.randomUUID(), itemId: destination, equipmentName: item.name,
+      date: item.lastService, notes: '', cost: null, hours: null })
+  }
+
   async mergeItems(sourceId: string, targetId: string) {
-    await this.transaction('rw', this.items, this.services, async () => {
+    await this.transaction('rw', [this.items, this.services, this.events, this.purchases], async () => {
       const [source, target] = await this.items.bulkGet([sourceId, targetId])
       if (!source || !target || sourceId === targetId || source.archived || target.archived ||
           source.status === 'Not Applicable' || target.status === 'Not Applicable') {
@@ -96,25 +164,36 @@ export class InventoryDatabase extends Dexie {
       if (source.notes.trim() && source.notes !== target.notes) {
         merged.notes = [target.notes, `From ${source.name}:\n${source.notes}`].filter(Boolean).join('\n\n')
       }
+      if (source.purchaseDate && target.purchaseDate) await this.purchases.add({ ...purchaseSnapshot(source), itemId: targetId })
+      if (!target.purchaseDate && source.purchaseDate) merged.purchasePrice = source.purchasePrice
+      if (target.lastService) await this.preserveLegacyService(source, targetId, target)
+      await this.purchases.where('itemId').equals(sourceId).modify({ itemId: targetId })
+      await this.events.where('itemId').equals(sourceId).modify({ itemId: targetId })
       await this.items.put(merged)
-      await this.items.update(sourceId, { archived: true, plannedPurchase: false, modified: merged.modified })
+      await this.items.update(sourceId, { archived: true, plannedPurchase: false, purchaseDate: '', lastService: '', nextService: '', modified: merged.modified })
       await this.services.where('itemId').equals(sourceId).modify({ itemId: targetId })
     })
   }
 
   async removeItem(item: Item) {
-    await this.transaction('rw', [this.items, this.services, this.meta], async () => {
+    await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.meta], async () => {
       if (item.catalog) {
         const meta = await this.meta.get('inventory')
         if (meta) await this.meta.put({ ...meta, deletedDefaults: [...new Set([...meta.deletedDefaults, item.id])] })
       }
-      await this.services.where('itemId').equals(item.id).delete()
+      const current = await this.items.get(item.id)
+      if (!current) return
+      if (current.purchaseDate) await this.purchases.add({ ...purchaseSnapshot(current), itemId: null })
+      await this.preserveLegacyService(current, null)
+      await this.services.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
+      await this.purchases.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
+      await this.events.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
       await this.items.delete(item.id)
     })
   }
 
   async recordPurchase(id: string, quantity: number, purchaseDate: string, purchasePrice: number | null) {
-    await this.transaction('rw', this.items, async () => {
+    await this.transaction('rw', this.items, this.purchases, async () => {
       const item = await this.items.get(id)
       if (!item || !item.plannedPurchase || item.archived || item.status === 'Not Applicable') {
         throw new Error('This item is no longer planned for purchase.')
@@ -127,6 +206,7 @@ export class InventoryDatabase extends Dexie {
       if (!validItem(next) || quantity <= (item.quantity ?? 0) || !validDate(purchaseDate) || purchaseDate > localDate()) {
         throw new Error('Enter an increased total quantity, a valid date and an optional unit price.')
       }
+      if (item.purchaseDate) await this.purchases.add(purchaseSnapshot(item))
       await this.items.put(next)
     })
   }
@@ -165,8 +245,13 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async removeCategory(id: string, destination: string) {
+  async removeCategory(id: string, destination?: string) {
     await this.transaction('rw', this.categories, this.items, async () => {
+      if (!destination) {
+        if (await this.items.where('categoryId').equals(id).count()) throw new Error('Move the equipment before deleting this list.')
+        await this.categories.delete(id)
+        return
+      }
       const target = await this.categories.get(destination)
       if (id === destination || !target || target.archived) throw new Error('Choose a different active category for this equipment.')
       await this.items.where('categoryId').equals(id).modify({ categoryId: destination, modified: new Date().toISOString() })
