@@ -16,13 +16,17 @@ export function ContextMenu({ label, open, change, children }: {
     const menu = popup.current
     const button = anchor.current
     const viewport = window.visualViewport
+    const inset = getComputedStyle(menu)
+    const safe = (edge: string) => Number.parseFloat(inset.getPropertyValue('--menu-safe-' + edge)) || 0
     function place() {
       const { left, right, top, bottom } = button.getBoundingClientRect()
-      const minX = (viewport?.offsetLeft ?? 0) + gap
-      const maxX = minX + (viewport?.width ?? window.innerWidth) - gap * 2
-      const minY = (viewport?.offsetTop ?? 0) + gap
+      const visualLeft = viewport?.offsetLeft ?? 0
+      const visualTop = viewport?.offsetTop ?? 0
+      const minX = Math.max(visualLeft, safe('left')) + gap
+      const maxX = Math.min(visualLeft + (viewport?.width ?? window.innerWidth), window.innerWidth - safe('right')) - gap
+      const minY = Math.max(visualTop, safe('top')) + gap
       const dock = document.querySelector('.bottom-nav')?.getBoundingClientRect().top ?? Infinity
-      const maxY = Math.min(minY + (viewport?.height ?? window.innerHeight) - gap * 2, dock - gap)
+      const maxY = Math.min(visualTop + (viewport?.height ?? window.innerHeight), window.innerHeight - safe('bottom'), dock) - gap
       if (bottom < minY || top > maxY || right < minX || left > maxX) { update.current(false); return }
       menu.style.width = Math.min(240, maxX - minX) + 'px'
       const height = menu.scrollHeight + 2

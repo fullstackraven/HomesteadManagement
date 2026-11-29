@@ -170,6 +170,10 @@ fieldset, .inset, .banner, .toast { background: var(--inset); border: 1px solid 
 .purchase-category { display: block }
 
 .contextual-menu {
+  --menu-safe-top: env(safe-area-inset-top);
+  --menu-safe-right: env(safe-area-inset-right);
+  --menu-safe-bottom: env(safe-area-inset-bottom);
+  --menu-safe-left: env(safe-area-inset-left);
   position: fixed; inset: auto; z-index: 12; width: 240px; min-width: 0;
   overflow-y: auto; overscroll-behavior: contain;
 }

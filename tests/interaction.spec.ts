@@ -37,6 +37,15 @@ test('positions menus above the dock and supports dismissal and keyboard navigat
   expect(bounds.y + bounds.height).toBeLessThan(dock.y)
   await page.mouse.click(3, 5)
   await expect(lastMenu).toHaveCount(0)
+  await page.setViewportSize({ width: 375, height: 320 })
+  const last = page.locator('#category-20')
+  await last.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await last.getByRole('button', { name: /^List actions for/ }).click()
+  expect(await lastMenu.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  await page.keyboard.press('End')
+  const remove = lastMenu.getByRole('menuitem', { name: 'Remove list' })
+  await expect(remove).toBeFocused()
+  await expect(remove).toBeInViewport()
 })
 
 async function swipe(page: Page, id: string, direction: 'left' | 'right' | 'up') {
