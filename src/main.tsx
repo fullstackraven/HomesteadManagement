@@ -1,0 +1,179 @@
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { liveQuery } from 'dexie'
+import { useOffline } from './offline'
+import { ClipboardList, House, LayoutGrid, Settings as SettingsIcon, ShoppingCart } from 'lucide-react'
+import { AppContext } from './context'
+import { Inventory, type InventoryFocus } from './Inventory'
+import { Details } from './Details'
+import { Overview } from './Overview'
+import { Purchases } from './Purchases'
+import { Settings } from './Settings'
+import { csv, download, downloadBackup, listText } from './backup'
+import { localDate, pages, type Data, type Item, type Page, type Preferences } from './model'
+import { db } from './storage'
+import './style.css'
+
+const icons = [LayoutGrid, ClipboardList, ShoppingCart, SettingsIcon]
+const route = () => pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
+
+function App() {
+  const [stored, setData] = useState<Data>()
+  const [ownershipUpdates, setOwnershipUpdates] = useState<Record<string, Item['status']>>({})
+  const data = stored && { ...stored, items: Object.keys(ownershipUpdates).length ? stored.items.map(item =>
+    ownershipUpdates[item.id] === undefined ? item : { ...item, status: ownershipUpdates[item.id] }) : stored.items }
+  const [page, setPage] = useState<Page>()
+  const [focus, setFocus] = useState<InventoryFocus>({})
+  const [manage, setManage] = useState(false)
+  const [item, setItem] = useState<Item>()
+  const [notice, setNotice] = useState({ text: '', error: false })
+  const [copyText, setCopyText] = useState<string>()
+  const [loadingError, setLoadingError] = useState('')
+  const { updateReady, offlineReady, applyUpdate } = useOffline(() => setNotice({
+    text: 'Offline setup failed. Reload while online to try again.', error: true,
+  }))
+  useEffect(() => {
+    let active = true
+    const fail = (error: unknown) => { if (active) setLoadingError(error instanceof Error ? error.message : String(error)) }
+    let unsubscribe: (() => void) | undefined
+    void db.initialize().then(() => {
+      if (!active) return
+      const subscription = liveQuery(() => db.read()).subscribe({
+        next: value => {
+          setData(value)
+          setPage(current => current ?? route() ?? value.prefs.page)
+        },
+        error: fail,
+      })
+      unsubscribe = () => subscription.unsubscribe()
+    }).catch(fail)
+    const hashChanged = () => {
+      const next = route()
+      if (next) { setPage(next); setFocus({}); setManage(false) }
+    }
+    window.addEventListener('hashchange', hashChanged)
+    return () => { active = false; unsubscribe?.(); window.removeEventListener('hashchange', hashChanged) }
+  }, [])
+  useEffect(() => {
+    const appearance = data?.prefs.appearance ?? 'System'
+    const media = matchMedia('(prefers-color-scheme: dark)')
+    const sync = () => {
+      const theme = appearance === 'System' ? media.matches ? 'dark' : 'light' : appearance.toLowerCase()
+      document.documentElement.dataset.theme = theme
+      document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'dark' ? '#1c1c1c' : '#f7f8f3')
+    }
+    sync()
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [data?.prefs.appearance])
+  useEffect(() => {
+    if (!notice.text || notice.error) return
+    const timeout = window.setTimeout(() => setNotice({ text: '', error: false }), 3500)
+    return () => window.clearTimeout(timeout)
+  }, [notice])
+  useEffect(() => {
+    if (page) void run(() => db.preferences({ page }))
+  }, [page])
+  useEffect(() => {
+    if (!data) return
+    try {
+      if (localStorage.getItem('homestead-storage-requested')) return
+      localStorage.setItem('homestead-storage-requested', 'yes')
+      void navigator.storage?.persist?.().catch(() => undefined)
+    } catch { /* Preferences remain available through IndexedDB. */ }
+  }, [data])
+  useEffect(() => {
+    if (!focus.category && !manage) return
+    const id = manage ? 'manage-categories' : focus.category!
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }))
+  }, [focus, manage])
+  async function run(action: () => unknown | Promise<unknown>, message?: string) {
+    try {
+      await action()
+      if (message) setNotice({ text: message, error: false })
+      return true
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : String(error), error: true })
+      return false
+    }
+  }
+  function navigate(next: Page, nextFocus: InventoryFocus = {}, manageCategories = false) {
+    const hash = '#' + next.toLowerCase()
+    if (location.hash !== hash) history.pushState(null, '', hash)
+    setFocus(nextFocus)
+    setManage(manageCategories)
+    setPage(next)
+    window.scrollTo(0, 0)
+  }
+  function openItem(next: Item) {
+    scrollBeforeDetails = window.scrollY
+    setItem(next)
+    window.scrollTo(0, 0)
+  }
+  const closeDetails = () => {
+    setItem(undefined)
+    requestAnimationFrame(() => window.scrollTo(0, scrollBeforeDetails))
+  }
+  async function toggleOwnership(current: Item) {
+    const status = current.status === 'Owned' ? 'Needed' : 'Owned'
+    setOwnershipUpdates(previous => ({ ...previous, [current.id]: status }))
+    const ok = await run(() => db.patchItem(current.id, { status }))
+    if (ok) setData(previous => previous && { ...previous, items: previous.items.map(value =>
+      value.id === current.id ? { ...value, status } : value) })
+    setOwnershipUpdates(previous => {
+      if (previous[current.id] !== status) return previous
+      const next = { ...previous }
+      delete next[current.id]
+      return next
+    })
+  }
+  if (loadingError) return <main><h1>Unable to open inventory</h1><p role="alert">{loadingError}</p><button className="primary" onClick={() => location.reload()}>Try again</button></main>
+  if (!data || !page) return <main><p role="status">Opening inventory…</p></main>
+  const reminderDate = data.prefs.lastBackup ? Date.parse(data.prefs.lastBackup) : 0
+  const remind = data.prefs.reminder > 0 && Date.now() - reminderDate >= data.prefs.reminder * 86400000
+  const exportBackup = () => void run(async () => {
+    const lastBackup = new Date().toISOString()
+    downloadBackup({ ...data, prefs: { ...data.prefs, lastBackup } })
+    await db.preferences({ lastBackup })
+  }, 'Backup download started.')
+  return <AppContext.Provider value={{
+    data, run, openItem, toggleOwnership,
+    preferences: (patch: Partial<Preferences>) => run(() => db.preferences(patch)),
+    exportCsv: (items?: Item[]) => void run(() => download(csv(items ?? data.items, data), `HomesteadManagement-${items ? 'Purchases' : 'Inventory'}-${localDate()}.csv`, 'text/csv;charset=utf-8'), 'CSV download started.'),
+    copy: (items?: Item[]) => {
+      const text = listText(items ?? data.items, data)
+      if (!text) { setNotice({ text: 'There are no items to copy.', error: false }); return }
+      if (!navigator.clipboard) { setCopyText(text); return }
+      void navigator.clipboard.writeText(text).then(() => setNotice({ text: 'Copied to clipboard.', error: false })).catch(() => setCopyText(text))
+    },
+    exportBackup,
+  }}>
+    <a className="skip-link" href="#main-content" onClick={e => { e.preventDefault(); document.getElementById('main-content')?.focus() }}>Skip to content</a>
+    <div className="app">
+      <header className="masthead"><House className="brand-icon" size={26} /><div><strong>Homestead Management</strong><span>Property &amp; equipment management</span></div>
+        {!item && <button className="icon masthead-settings" aria-label="Open settings" onClick={() => navigate('Settings')}><SettingsIcon size={22} /></button>}
+      </header>
+      <main id="main-content" tabIndex={-1}>
+        {updateReady && !item && <div className="banner"><span>An app update is ready.</span><button className="secondary" onClick={() => void run(applyUpdate)}>Update now</button></div>}
+        {remind && !item && <div className="banner"><span>It’s time to back up your inventory.</span><button className="secondary" onClick={exportBackup}>Back up now</button></div>}
+        {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
+        {item ? <Details key={item.id} item={item} close={closeDetails} replace={setItem} /> :
+          page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} manage={() => navigate('Settings', {}, true)} /> :
+          page === 'Overview' ? <Overview category={id => navigate('Inventory', { category: id })} review={() => navigate('Inventory', { review: true })} purchase={() => {
+            navigate('Purchases')
+            requestAnimationFrame(() => document.getElementById('essential-purchases')?.scrollIntoView())
+          }} /> :
+          page === 'Purchases' ? <Purchases /> : <Settings manage={manage} offlineReady={offlineReady} />}
+      </main>
+      {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
+        const Icon = icons[index]
+        return <a key={name} href={'#' + name.toLowerCase()} aria-current={page === name ? 'page' : undefined} onClick={event => {
+          if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(name) }
+        }}><Icon size={23} /><span>{name}</span></a>
+      })}</div></nav>}
+    </div>
+    {notice.text && <div className="toast" role={notice.error ? 'alert' : 'status'}><span>{notice.text}</span><button className="icon" aria-label="Dismiss message" onClick={() => setNotice({ text: '', error: false })}>×</button></div>}
+  </AppContext.Provider>
+}
+let scrollBeforeDetails = 0
+createRoot(document.getElementById('root')!).render(<App />)

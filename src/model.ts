@@ -1,0 +1,95 @@
+import { catalog } from './catalog'
+
+export const priorities = ['Essential', 'Recommended', 'Future'] as const
+export const statuses = ['Unreviewed', 'Owned', 'Needed', 'Future', 'Not Applicable'] as const
+export const sorts = ['Catalog order', 'Equipment name', 'Priority', 'Category', 'Estimated cost', 'Date added'] as const
+export const pages = ['Overview', 'Inventory', 'Purchases', 'Settings'] as const
+export type Priority = typeof priorities[number]
+export type Status = typeof statuses[number]
+export type Sort = typeof sorts[number]
+export type Page = typeof pages[number]
+export type Category = { id: string; name: string; order: number; archived: boolean }
+export type Item = {
+  id: string; name: string; categoryId: string; priority: Priority; status: Status
+  quantity: number | null; desired: number | null; purchasePrice: number | null
+  replacementCost: number | null; estimatedCost: number | null; interval: number | null
+  location: string; brand: string; model: string; serial: string; purchaseDate: string
+  condition: string; lastService: string; nextService: string; notes: string; serviceNotes: string
+  pinned: boolean; archived: boolean; catalog: boolean; created: string; modified: string
+}
+export type Service = { id: string; itemId: string; date: string; notes: string; cost: number | null; hours: number | null }
+export type Preferences = {
+  appearance: 'System' | 'Light' | 'Dark'; page: Page; sort: Sort; priority: Priority | 'All'
+  showExcluded: boolean; showArchived: boolean; rememberExpanded: boolean; expanded: string[]
+  lastBackup: string; reminder: number; spotlight: boolean
+}
+export type Data = { items: Item[]; categories: Category[]; services: Service[]; deletedDefaults: string[]; prefs: Preferences }
+export const defaultPrefs: Preferences = {
+  appearance: 'System', page: 'Inventory', sort: 'Catalog order', priority: 'All',
+  showExcluded: false, showArchived: false, rememberExpanded: true, expanded: ['category-1'],
+  lastBackup: '', reminder: 0, spotlight: true,
+}
+export function newItem(categoryId: string, id = crypto.randomUUID() as string, timestamp = new Date().toISOString()): Item {
+  return {
+    id, categoryId, name: '', priority: 'Recommended', status: 'Unreviewed', quantity: null, desired: null,
+    purchasePrice: null, replacementCost: null, estimatedCost: null, interval: null,
+    location: '', brand: '', model: '', serial: '', purchaseDate: '', condition: '',
+    lastService: '', nextService: '', notes: '', serviceNotes: '', pinned: false,
+    archived: false, catalog: false, created: timestamp, modified: timestamp,
+  }
+}
+export function initialData(): Data {
+  const categories = catalog.map(([name], order) => ({ id: 'category-' + (order + 1), name, order, archived: false }))
+  const timestamp = new Date().toISOString()
+  const items = catalog.flatMap(([, ...groups], index) => groups.flatMap((group, priorityIndex) =>
+    (group ? group.split('; ') : []).map((name, position) => ({
+      ...newItem(categories[index].id, `default-${index + 1}-${priorityIndex + 1}-${position + 1}`, timestamp),
+      name: name[0].toUpperCase() + name.slice(1), priority: priorities[priorityIndex], catalog: true,
+    }))))
+  return { categories, items, services: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
+}
+export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
+export const future = (item: Item) => item.status === 'Future' || (item.status === 'Needed' && item.priority === 'Future')
+export const shopping = (items: Item[]) => applicable(items).filter(item => item.status === 'Needed' || future(item))
+export function coverage(items: Item[]) {
+  const active = applicable(items)
+  const owned = active.filter(item => item.status === 'Owned').length
+  return { owned, total: active.length, percent: active.length ? Math.round(owned / active.length * 100) : 0 }
+}
+export function sortItems(items: Item[], sort: Sort, categories: Category[]) {
+  const byName = (a: Item, b: Item) => a.name.localeCompare(b.name)
+  const names = new Map(categories.map(category => [category.id, category.name]))
+  if (sort === 'Catalog order') return items
+  return [...items].sort((a, b) => {
+    switch (sort) {
+      case 'Equipment name': return byName(a, b)
+      case 'Priority': return priorities.indexOf(a.priority) - priorities.indexOf(b.priority) || byName(a, b)
+      case 'Category': return (names.get(a.categoryId) ?? '').localeCompare(names.get(b.categoryId) ?? '') || byName(a, b)
+      case 'Estimated cost': return (a.estimatedCost ?? Infinity) - (b.estimatedCost ?? Infinity) || byName(a, b)
+      case 'Date added': return b.created.localeCompare(a.created) || byName(a, b)
+    }
+  })
+}
+export function localDate(date = new Date()) {
+  return [date.getFullYear().toString().padStart(4, '0'), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
+}
+export function addDays(date: string, days: number) {
+  const value = new Date(date + 'T12:00:00')
+  value.setDate(value.getDate() + days)
+  return localDate(value)
+}
+export const dueStatus = (date: string, today = localDate()) => date < today ? 'Overdue' : date === today ? 'Due today' : 'Upcoming'
+export const unitsNeeded = (item: Item) => item.desired === null ? 1 : Math.max(0, item.desired - (item.quantity ?? 0))
+export function knownTotal(items: Item[], unitCost: (i: Item) => number | null, units: (i: Item) => number | null) {
+  let cents = 0
+  let unknown = 0
+  for (const item of items) {
+    const cost = unitCost(item)
+    const count = units(item)
+    if (count === 0) continue
+    if (cost === null || count === null) unknown++
+    else cents += Math.round(cost * 100) * count
+  }
+  return { amount: cents / 100, unknown }
+}
+export const money = (amount: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount)

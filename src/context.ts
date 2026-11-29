@@ -1,0 +1,19 @@
+import { createContext, useContext } from 'react'
+import type { Data, Item, Preferences } from './model'
+
+export type Context = {
+  data: Data
+  run: (action: () => unknown | Promise<unknown>, message?: string) => Promise<boolean>
+  preferences: (patch: Partial<Preferences>) => Promise<boolean>
+  exportCsv: (items?: Item[]) => void
+  copy: (items?: Item[]) => void
+  exportBackup: () => void
+  toggleOwnership: (item: Item) => Promise<void>
+  openItem: (item: Item) => void
+}
+export const AppContext = createContext<Context | null>(null)
+export function useInventory() {
+  const value = useContext(AppContext)
+  if (!value) throw new Error('Inventory is unavailable.')
+  return value
+}
