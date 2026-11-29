@@ -1,6 +1,6 @@
-import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, type Data, type Item } from './model'
+import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, type Data, type Item } from './model'
 
-const schemaVersion = 1
+const schemaVersion = 2
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -31,8 +31,10 @@ const unique = (ids: unknown[]) => new Set(ids).size === ids.length
 
 export function parseBackup(source: string): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || data.schemaVersion !== schemaVersion) throw new Error('Unsupported backup schema version.')
-  const { items, categories, services, deletedDefaults, prefs, exportedAt } = data
+  if (!object(data) || (data.schemaVersion !== 1 && data.schemaVersion !== schemaVersion)) throw new Error('Unsupported backup schema version.')
+  const { categories, services, deletedDefaults, prefs, exportedAt } = data
+  const items = data.schemaVersion === 1 && Array.isArray(data.items)
+    ? data.items.map(item => object(item) ? normalizePurchaseIntent(item) : item) : data.items
   if (!Array.isArray(categories) || !categories.every(c => object(c) && text(c.id) && text(c.name) && integer(c.order) && typeof c.archived === 'boolean') ||
       !Array.isArray(items) || !items.every(validItem) || !Array.isArray(services) || !Array.isArray(deletedDefaults) ||
       !object(prefs) || !shape(prefs, defaultPrefs) || !iso(exportedAt)) throw new Error('The backup contains invalid or incomplete records.')
@@ -76,7 +78,8 @@ export function csv(items: Item[], data: Data) {
   return [['Category', ...fields], ...items.map(item => [names.get(item.categoryId), ...fields.map(field => item[field])])]
     .map(row => row.map(csvCell).join(',')).join('\r\n')
 }
-export function listText(items: Item[], data: Data) {
+export function listText(items: Item[], data: Data, format?: 'purchases') {
   const names = new Map(data.categories.map(category => [category.id, category.name]))
+  if (format === 'purchases') return items.map(item => `[ ] ${item.name} — ${names.get(item.categoryId)} · ${item.priority} · ${unitsNeeded(item)} remaining`).join('\n')
   return items.map(item => `${item.status === 'Owned' ? '[x]' : '[ ]'} ${item.name} — ${names.get(item.categoryId)} · ${item.priority} · ${item.status}`).join('\n')
 }

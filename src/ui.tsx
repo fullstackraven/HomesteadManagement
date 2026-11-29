@@ -7,19 +7,19 @@ export function Progress({ percent, label }: { percent: number; label: string })
     <span style={{ width: percent + '%' }} />
   </div>
 }
-export function CategoryHead({ name, items, open, onClick }: { name: string; items: Item[]; open?: boolean; onClick: () => void }) {
+export function CategoryHead({ name, items, open, onClick, actions }: { name: string; items: Item[]; open: boolean; onClick: () => void; actions: ReactNode }) {
   const { owned, total, percent } = coverage(items)
   return <div className="category-head">
-    <button type="button" aria-expanded={open} onClick={onClick}>
+    <div className="line category-heading"><button type="button" aria-expanded={open} onClick={onClick}>
       <span><strong>{name}</strong><small>{owned} of {total} owned</small></span>
-      {open === undefined ? <ChevronRight /> : <ChevronDown />}
-    </button>
+      <ChevronDown />
+    </button>{actions}</div>
     <Progress percent={percent} label={name + ' coverage'} />
   </div>
 }
 export function Row({ item, onOpen, onToggle }: { item: Item; onOpen: () => void; onToggle: () => void }) {
   const owned = item.status === 'Owned'
-  return <li className={'equipment-row' + (owned ? ' owned' : '')}>
+  return <li id={'equipment-' + item.id} className={'equipment-row' + (owned ? ' owned' : '')}>
     <label className="check-hit">
       <input type="checkbox" aria-label={'Own ' + item.name} checked={owned} disabled={item.archived || item.status === 'Not Applicable'} onChange={onToggle} />
       <span className="check-box"><Check size={15} /></span>

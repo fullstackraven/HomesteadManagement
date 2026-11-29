@@ -65,7 +65,11 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
       <section className="panel"><h2>Purchase information</h2><div className="form-grid">
         {text('purchaseDate', 'Purchase date', 'date')}{number('purchasePrice', 'Actual unit price (USD)', '0.01')}
         {number('estimatedCost', 'Estimated purchase unit cost (USD)', '0.01')}{number('replacementCost', 'Replacement unit cost (USD)', '0.01')}
-      </div></section>
+      </div>
+        <button type="button" className="secondary" disabled={!draft.plannedPurchase && (draft.archived || draft.status === 'Not Applicable')}
+          onClick={() => set('plannedPurchase', !draft.plannedPurchase)}>{draft.plannedPurchase ? 'Remove from Purchases' : 'Add to Purchases'}</button>
+        {draft.plannedPurchase && <p className="muted">Set a desired quantity to track a partial purchase.</p>}
+      </section>
       <section className="panel" id="maintenance"><h2>Maintenance</h2><div className="form-grid">
         {text('lastService', 'Last service date', 'date')}{text('nextService', 'Next service date', 'date')}{number('interval', 'Recurring interval (days)')}
       </div>{text('serviceNotes', 'Maintenance notes')}
@@ -84,7 +88,7 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
     {existing && <section className="panel actions">
       <button className="secondary" onClick={() => { if ((!dirty || confirm('Discard unsaved changes and continue?'))) void run(() => db.patchItem(item.id, { archived: !item.archived }), item.archived ? 'Equipment restored.' : 'Equipment archived.').then(ok => { if (ok) close() }) }}>{item.archived ? 'Restore archived item' : 'Archive item'}</button>
       <button className="secondary" onClick={() => { if (!dirty || confirm('Discard unsaved changes and duplicate the saved record?')) replace({
-        ...item, id: crypto.randomUUID(), name: item.name + ' (copy)', catalog: false, archived: false,
+        ...item, id: crypto.randomUUID(), name: item.name + ' (copy)', catalog: false, archived: false, plannedPurchase: false,
         created: new Date().toISOString(), modified: new Date().toISOString(),
       }) }}>Duplicate item</button>
       {!item.archived && item.status !== 'Not Applicable' && <button className="secondary" onClick={() => setMergeOpen(!mergeOpen)}>Merge equipment</button>}

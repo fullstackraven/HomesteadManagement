@@ -15,7 +15,7 @@ export type Item = {
   replacementCost: number | null; estimatedCost: number | null; interval: number | null
   location: string; brand: string; model: string; serial: string; purchaseDate: string
   condition: string; lastService: string; nextService: string; notes: string; serviceNotes: string
-  pinned: boolean; archived: boolean; catalog: boolean; created: string; modified: string
+  plannedPurchase: boolean; pinned: boolean; archived: boolean; catalog: boolean; created: string; modified: string
 }
 export type Service = { id: string; itemId: string; date: string; notes: string; cost: number | null; hours: number | null }
 export type Preferences = {
@@ -34,7 +34,7 @@ export function newItem(categoryId: string, id = crypto.randomUUID() as string, 
     id, categoryId, name: '', priority: 'Recommended', status: 'Unreviewed', quantity: null, desired: null,
     purchasePrice: null, replacementCost: null, estimatedCost: null, interval: null,
     location: '', brand: '', model: '', serial: '', purchaseDate: '', condition: '',
-    lastService: '', nextService: '', notes: '', serviceNotes: '', pinned: false,
+    lastService: '', nextService: '', notes: '', serviceNotes: '', plannedPurchase: false, pinned: false,
     archived: false, catalog: false, created: timestamp, modified: timestamp,
   }
 }
@@ -49,8 +49,8 @@ export function initialData(): Data {
   return { categories, items, services: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
-export const future = (item: Item) => item.status === 'Future' || (item.status === 'Needed' && item.priority === 'Future')
-export const shopping = (items: Item[]) => applicable(items).filter(item => item.status === 'Needed' || future(item))
+export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase)
+export const normalizePurchaseIntent = <T extends object>(item: T) => ({ ...item, plannedPurchase: false })
 export function coverage(items: Item[]) {
   const active = applicable(items)
   const owned = active.filter(item => item.status === 'Owned').length

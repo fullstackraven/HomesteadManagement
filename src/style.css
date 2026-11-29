@@ -93,7 +93,6 @@ main { padding: 23px 0 calc(var(--nav) + env(safe-area-inset-bottom) + 24px); ou
 .category-head strong { overflow-wrap: anywhere; letter-spacing: -.02em; font-size: 1.06rem }
 .category-head small { margin-top: 4px; color: var(--muted) }
 .category-head svg { width: 17px; color: var(--muted) }
-.category-head [aria-expanded=true] svg { transform: rotate(180deg) }
 .category .progress { height: 4px }
 .equipment-list, .plain-list { padding: 0; list-style: none; margin: 5px 0 0 }
 .equipment-row { display: grid; grid-template-columns: 38px minmax(0,1fr) 19px 36px; align-items: center; min-height: 44px }
@@ -163,3 +162,12 @@ fieldset, .inset, .banner, .toast { background: var(--inset); border: 1px solid 
   .app { border-inline: 1px solid var(--line) }
   main { min-height: 76dvh }
 }
+
+.inventory-header-actions { display: flex; align-items: center; gap: 2px; flex: none }
+.inventory-header-actions .secondary { gap: 4px; white-space: nowrap }
+.category-heading > button { flex: 1; min-width: 0 }
+.category-heading .menu-wrap > .icon { display: grid; place-items: center; width: 44px; padding: 0 }
+.category-heading .action-menu button { padding: 6px 10px; background: transparent }
+.category-heading .action-menu button:hover { background: var(--inset) }
+.category-heading > button[aria-expanded=true] svg { transform: rotate(180deg) }
+.purchase-category { display: block }
