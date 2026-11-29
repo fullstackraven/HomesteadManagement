@@ -21,9 +21,8 @@ export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: ()
   const filtered = !!query.trim() || ownership !== 'All' || priority !== 'All' || review
   const stats = coverage(items)
   const visible = sortItems(items, sort, categories)
-  function expand(ids: string[]) {
-    setExpanded(new Set(ids))
-    if (prefs.rememberExpanded) void preferences({ expanded: ids })
+  async function expand(ids: string[]) {
+    if (!prefs.rememberExpanded || await preferences({ expanded: ids })) setExpanded(new Set(ids))
   }
   function add() {
     const category = categories.find(category => !category.archived)
