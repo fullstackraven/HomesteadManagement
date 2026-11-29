@@ -6,7 +6,7 @@ export type Context = {
   run: (action: () => unknown | Promise<unknown>, message?: string) => Promise<boolean>
   preferences: (patch: Partial<Preferences>) => Promise<boolean>
   exportCsv: (items?: Item[]) => void
-  copy: (items?: Item[]) => void
+  copy: (items?: Item[], format?: 'purchases') => void
   exportBackup: () => void
   toggleOwnership: (item: Item) => Promise<void>
   openItem: (item: Item) => void

@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie'
-import { validItem } from './backup'
-import { initialData, type Data, type Item, type Category, type Service, type Preferences, defaultPrefs } from './model'
+import { validDate, validItem } from './backup'
+import { initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type Preferences, defaultPrefs } from './model'
 
 interface Meta { id: 'inventory'; prefs: Preferences; deletedDefaults: string[] }
 export class InventoryDatabase extends Dexie {
@@ -14,6 +14,12 @@ export class InventoryDatabase extends Dexie {
     super(name)
     // Add schema changes as new versions and migrate them with Dexie upgrade callbacks.
     this.version(1).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId', meta: 'id', recovery: 'id' })
+    this.version(2).upgrade(async transaction => {
+      await transaction.table<Item>('items').toCollection().modify({ plannedPurchase: false })
+      await transaction.table<{ data: Data }>('recovery').toCollection().modify(snapshot => {
+        snapshot.data.items = snapshot.data.items.map(normalizePurchaseIntent)
+      })
+    })
   }
 
   async read(): Promise<Data> {
@@ -84,12 +90,14 @@ export class InventoryDatabase extends Dexie {
         if (merged[key] === null) merged[key] = source[key]
       }
       if (source.status === 'Owned' || target.status === 'Unreviewed') merged.status = source.status
+      merged.plannedPurchase = target.plannedPurchase || source.plannedPurchase
+      if (source.plannedPurchase && !target.plannedPurchase) merged.desired = source.desired
       merged.pinned = target.pinned || source.pinned
       if (source.notes.trim() && source.notes !== target.notes) {
         merged.notes = [target.notes, `From ${source.name}:\n${source.notes}`].filter(Boolean).join('\n\n')
       }
       await this.items.put(merged)
-      await this.items.update(sourceId, { archived: true, modified: merged.modified })
+      await this.items.update(sourceId, { archived: true, plannedPurchase: false, modified: merged.modified })
       await this.services.where('itemId').equals(sourceId).modify({ itemId: targetId })
     })
   }
@@ -102,6 +110,46 @@ export class InventoryDatabase extends Dexie {
       }
       await this.services.where('itemId').equals(item.id).delete()
       await this.items.delete(item.id)
+    })
+  }
+
+  async recordPurchase(id: string, quantity: number, purchaseDate: string, purchasePrice: number | null) {
+    await this.transaction('rw', this.items, async () => {
+      const item = await this.items.get(id)
+      if (!item || !item.plannedPurchase || item.archived || item.status === 'Not Applicable') {
+        throw new Error('This item is no longer planned for purchase.')
+      }
+      const next: Item = {
+        ...item, quantity, purchaseDate, purchasePrice, status: 'Owned',
+        plannedPurchase: item.desired !== null && quantity < item.desired,
+        modified: new Date().toISOString(),
+      }
+      if (!validItem(next) || quantity <= (item.quantity ?? 0) || !validDate(purchaseDate) || purchaseDate > localDate()) {
+        throw new Error('Enter an increased total quantity, a valid date and an optional unit price.')
+      }
+      await this.items.put(next)
+    })
+  }
+
+  async saveCategory(name: string, id?: string, expand = false) {
+    return this.transaction('rw', this.categories, this.meta, async () => {
+      const trimmed = name.trim()
+      if (!trimmed) throw new Error('Enter a list name.')
+      const categories = await this.categories.toArray()
+      if (categories.some(category => category.id !== id && category.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+        throw new Error('A list with that name already exists.')
+      }
+      const current = categories.find(category => category.id === id)
+      if (id && !current) throw new Error('This list was removed.')
+      const category = current ? { ...current, name: trimmed } : {
+        id: crypto.randomUUID(), name: trimmed, archived: false, order: Math.max(-1, ...categories.map(c => c.order)) + 1,
+      }
+      await this.categories.put(category)
+      if (expand) {
+        const meta = await this.meta.get('inventory')
+        if (meta) await this.meta.put({ ...meta, prefs: { ...meta.prefs, expanded: [...new Set([...meta.prefs.expanded, category.id])] } })
+      }
+      return category
     })
   }
 

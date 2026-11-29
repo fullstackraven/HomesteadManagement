@@ -6,6 +6,7 @@ import { initialData, priorities, shopping, sorts, type Category, type Data, typ
 import { rentals } from './recommendations'
 import { db } from './storage'
 import { Field } from './ui'
+import { CategoryNameForm, CategoryRemoval } from './CategoryForms'
 import packageInfo from '../package.json'
 
 export function Settings({ manage, offlineReady }: { manage: boolean; offlineReady: boolean }) {
@@ -74,7 +75,7 @@ export function Settings({ manage, offlineReady }: { manage: boolean; offlineRea
       }, 'Recovery download started.')}>Download recovery snapshot</button></div>}
       <div className="actions"><button className="secondary" onClick={() => exportCsv()}>Export inventory CSV</button>
         <button className="secondary" onClick={() => copy()}>Copy complete inventory</button>
-        <button className="secondary" onClick={() => copy(shopping(data.items))}>Copy remaining shopping list</button></div>
+        <button className="secondary" onClick={() => copy(shopping(data.items), 'purchases')}>Copy remaining shopping list</button></div>
       <Field label="Backup reminder"><select value={prefs.reminder} onChange={e => void preferences({ reminder: Number(e.target.value) })}>
         <option value="0">Off</option><option value="7">After 7 days</option><option value="30">After 30 days</option><option value="90">After 90 days</option>
       </select></Field>
@@ -101,17 +102,10 @@ export function Settings({ manage, offlineReady }: { manage: boolean; offlineRea
 }
 function CategoryManager() {
   const { data, run } = useInventory()
-  const [newName, setNewName] = useState('')
   const [removing, setRemoving] = useState('')
-  const [target, setTarget] = useState('')
   const update = (category: Category, patch: Partial<Category>) => run(() => db.categories.update(category.id, patch))
   return <>
-    <form className="actions" onSubmit={e => {
-      e.preventDefault()
-      const name = newName.trim()
-      if (!name) return
-      void run(() => db.categories.add({ id: crypto.randomUUID(), name, archived: false, order: Math.max(-1, ...data.categories.map(c => c.order)) + 1 }), 'Category added.').then(ok => { if (ok) setNewName('') })
-    }}><Field label="New category"><input required value={newName} onChange={e => setNewName(e.target.value)} /></Field><button className="primary">Add category</button></form>
+    <CategoryNameForm label="New category" submit="Add category" />
     <ul className="plain-list">{data.categories.map((category, index) => {
       const destinations = data.categories.filter(c => c.id !== category.id && !c.archived)
       return <li key={category.id} className="category-edit">
@@ -119,15 +113,10 @@ function CategoryManager() {
           <button className="icon" aria-label={'Move up ' + category.name} disabled={!index} onClick={() => void run(() => db.moveCategory(category.id, -1))}><ArrowUp size={17} /></button>
           <button className="icon" aria-label={'Move down ' + category.name} disabled={index === data.categories.length - 1} onClick={() => void run(() => db.moveCategory(category.id, 1))}><ArrowDown size={17} /></button>
         </div></div>
-        <form className="actions compact" key={category.name} onSubmit={e => {
-          e.preventDefault()
-          const name = String(new FormData(e.currentTarget).get('name')).trim()
-          if (name) void update(category, { name })
-        }}><input name="name" aria-label={'New name for ' + category.name} required defaultValue={category.name} /><button className="secondary">Rename</button></form>
+        <CategoryNameForm key={category.name} category={category} label={'New name for ' + category.name} submit="Rename" />
         <div className="actions compact"><button className="secondary" onClick={() => void update(category, { archived: !category.archived })}>{category.archived ? 'Restore category' : 'Archive category'}</button>
-          <button className="secondary" disabled={!destinations.length} onClick={() => { setRemoving(category.id); setTarget(destinations[0]?.id ?? '') }}>Remove category</button></div>
-        {removing === category.id && <div className="inset"><Field label="Move all equipment to"><select value={target} onChange={e => setTarget(e.target.value)}>{destinations.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-          <div className="actions"><button className="danger" onClick={() => void run(() => db.removeCategory(category.id, target), 'Equipment moved and category removed.').then(ok => { if (ok) setRemoving('') })}>Reassign and remove</button><button className="secondary" onClick={() => setRemoving('')}>Cancel</button></div></div>}
+          <button className="secondary" disabled={!destinations.length} onClick={() => setRemoving(category.id)}>Remove category</button></div>
+        {removing === category.id && <CategoryRemoval category={category} cancel={() => setRemoving('')} />}
       </li>
     })}</ul>
   </>

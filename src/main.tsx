@@ -83,10 +83,8 @@ function App() {
     } catch { /* Preferences remain available through IndexedDB. */ }
   }, [data])
   useEffect(() => {
-    if (!focus.category && !manage) return
-    const id = manage ? 'manage-categories' : focus.category!
-    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }))
-  }, [focus, manage])
+    if (manage) requestAnimationFrame(() => document.getElementById('manage-categories')?.scrollIntoView({ block: 'start' }))
+  }, [manage])
   async function run(action: () => unknown | Promise<unknown>, message?: string) {
     try {
       await action()
@@ -140,8 +138,8 @@ function App() {
     data, run, openItem, toggleOwnership,
     preferences: (patch: Partial<Preferences>) => run(() => db.preferences(patch)),
     exportCsv: (items?: Item[]) => void run(() => download(csv(items ?? data.items, data), `HomesteadManagement-${items ? 'Purchases' : 'Inventory'}-${localDate()}.csv`, 'text/csv;charset=utf-8'), 'CSV download started.'),
-    copy: (items?: Item[]) => {
-      const text = listText(items ?? data.items, data)
+    copy: (items?: Item[], format?: 'purchases') => {
+      const text = listText(items ?? data.items, data, format)
       if (!text) { setNotice({ text: 'There are no items to copy.', error: false }); return }
       if (!navigator.clipboard) { setCopyText(text); return }
       void navigator.clipboard.writeText(text).then(() => setNotice({ text: 'Copied to clipboard.', error: false })).catch(() => setCopyText(text))
@@ -159,7 +157,7 @@ function App() {
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
         {item ? <Details key={item.id} item={item} close={closeDetails} replace={setItem} /> :
           page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} manage={() => navigate('Settings', {}, true)} /> :
-          page === 'Overview' ? <Overview category={id => navigate('Inventory', { category: id })} review={() => navigate('Inventory', { review: true })} purchase={() => {
+          page === 'Overview' ? <Overview review={() => navigate('Inventory', { review: true })} purchase={() => {
             navigate('Purchases')
             requestAnimationFrame(() => document.getElementById('essential-purchases')?.scrollIntoView())
           }} /> :
