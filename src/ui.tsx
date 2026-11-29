@@ -7,13 +7,16 @@ export function Progress({ percent, label }: { percent: number; label: string })
     <span style={{ width: percent + '%' }} />
   </div>
 }
-export function CategoryHead({ name, items, open, onClick, actions }: { name: string; items: Item[]; open: boolean; onClick: () => void; actions: ReactNode }) {
+export function CategoryHead({ name, items, open, onClick, actions }: {
+  name: string; items: Item[]; open?: boolean; onClick?: () => void; actions: ReactNode
+}) {
   const { owned, total, percent } = coverage(items)
+  const summary = <span><strong>{name}</strong><small>{owned} of {total} owned</small></span>
   return <div className="category-head">
-    <div className="line category-heading"><button type="button" aria-expanded={open} onClick={onClick}>
-      <span><strong>{name}</strong><small>{owned} of {total} owned</small></span>
-      <ChevronDown />
-    </button>{actions}</div>
+    <div className="line category-heading">
+      {onClick ? <button type="button" aria-expanded={open} onClick={onClick}>{summary}<ChevronDown /></button> : summary}
+      {actions}
+    </div>
     <Progress percent={percent} label={name + ' coverage'} />
   </div>
 }

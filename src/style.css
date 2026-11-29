@@ -125,7 +125,7 @@ summary { cursor: pointer; font-weight: 700; min-height: 44px; padding: 8px 0 }
 .danger { color: var(--danger) }
 .compact button { padding-inline: 8px }
 .field { display: grid; gap: 5px; margin: 0 0 12px; min-width: 0; color: var(--muted); font-size: .9rem; font-weight: 550 }
-.field :is(input,select,textarea), .category-edit input { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); padding: 8px 10px; min-width: 0; min-height: 44px; max-width: 100%; font-size: 1rem; font-weight: 400 }
+.field :is(input,select,textarea) { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); padding: 8px 10px; min-width: 0; min-height: 44px; max-width: 100%; font-size: 1rem; font-weight: 400 }
 input[type=date] { display: block; width: 100% }
 textarea { resize: vertical }
 .form-grid, .stats { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 12px }
@@ -152,7 +152,6 @@ fieldset, .inset, .banner, .toast { background: var(--inset); border: 1px solid 
 .file-button:focus-within { outline: 2px solid var(--accent) }
 .skip-link { position: absolute; top: 0; left: 0; transform: translateY(-120%); padding: 8px; background: var(--surface); z-index: 5 }
 .skip-link:focus { transform: none }
-.rental-list { line-height: 1.65 }
 @media (max-width: 430px) {
   .form-grid { grid-template-columns: minmax(0,1fr) }
   .equipment-row { grid-template-columns: 34px minmax(0,1fr) 18px 34px }
@@ -234,3 +233,21 @@ fieldset, .inset, .banner, .toast { background: var(--inset); border: 1px solid 
 @media (max-width: 375px) { .bottom-nav a { font-size: .75rem } }
 
 .calendar-schedule { gap: 5px }
+
+.inventory-title .inventory-header-actions { gap: 4px }
+.inventory-title .inventory-header-actions .secondary { padding-inline: 8px }
+.inventory-reorder-title {
+  position: sticky; top: env(safe-area-inset-top); z-index: 2; margin-bottom: 0;
+  padding: 6px 0; background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.reorder-instructions { font-size: .9rem }
+.reorder-list { list-style: none; padding: 0; margin: 0 }
+.reorder-category .category-heading, .reorder-lifted .category-heading { padding-bottom: 9px }
+.reorder-category .category-heading > span, .reorder-lifted .category-heading > span { min-width: 0 }
+.reorder-grip { flex: 0 0 44px; min-height: 44px; color: var(--muted); display: grid; place-items: center }
+button.reorder-grip { cursor: grab; touch-action: none; user-select: none }
+button.reorder-grip:active { cursor: grabbing }
+.reorder-lifted {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  padding-inline: 8px; box-shadow: 0 3px 12px #0003; pointer-events: none;
+}

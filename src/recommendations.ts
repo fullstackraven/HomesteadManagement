@@ -26,4 +26,3 @@ export const recommendations = [
   ['Freezer temperature alarm', 'Alerts you when the freezer begins warming.'],
   ['Food dehydrator', 'Dries herbs and produce for compact storage.'],
 ] as const
-export const rentals = ['Mini excavator', 'Skid steer', 'Large wood chipper', 'Stump grinder', 'Walk-behind trencher', 'Commercial aerator', 'Large log splitter', 'Portable sawmill', 'Concrete mixer', 'Commercial hay equipment']

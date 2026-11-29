@@ -26,7 +26,6 @@ function App() {
     ownershipUpdates[item.id] === undefined ? item : { ...item, status: ownershipUpdates[item.id] }) : stored.items }
   const [page, setPage] = useState<Page>()
   const [focus, setFocus] = useState<InventoryFocus>({})
-  const [manage, setManage] = useState(false)
   const [item, setItem] = useState<Item>()
   const [notice, setNotice] = useState({ text: '', error: false })
   const [copyText, setCopyText] = useState<string>()
@@ -51,7 +50,7 @@ function App() {
     }).catch(fail)
     const hashChanged = () => {
       const next = route()
-      if (next) { setPage(next); setFocus({}); setManage(false) }
+      if (next) { setPage(next); setFocus({}) }
     }
     window.addEventListener('hashchange', hashChanged)
     return () => { active = false; unsubscribe?.(); window.removeEventListener('hashchange', hashChanged) }
@@ -84,9 +83,6 @@ function App() {
       void navigator.storage?.persist?.().catch(() => undefined)
     } catch { /* Preferences remain available through IndexedDB. */ }
   }, [data])
-  useEffect(() => {
-    if (manage) requestAnimationFrame(() => document.getElementById('manage-categories')?.scrollIntoView({ block: 'start' }))
-  }, [manage])
   async function run(action: () => unknown | Promise<unknown>, message?: string) {
     try {
       await action()
@@ -97,11 +93,10 @@ function App() {
       return false
     }
   }
-  function navigate(next: Page, nextFocus: InventoryFocus = {}, manageCategories = false) {
+  function navigate(next: Page, nextFocus: InventoryFocus = {}) {
     const hash = '#' + next.toLowerCase()
     if (location.hash !== hash) history.pushState(null, '', hash)
     setFocus(nextFocus)
-    setManage(manageCategories)
     setPage(next)
     window.scrollTo(0, 0)
   }
@@ -158,12 +153,12 @@ function App() {
         {remind && !item && <div className="banner"><span>It’s time to back up your inventory.</span><button className="secondary" onClick={exportBackup}>Back up now</button></div>}
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
         {item ? <Details key={item.id} item={item} close={closeDetails} replace={setItem} /> :
-          page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} manage={() => navigate('Settings', {}, true)} /> :
+          page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} /> :
           page === 'Overview' ? <Overview review={() => navigate('Inventory', { review: true })} purchase={() => {
             navigate('Purchases')
             requestAnimationFrame(() => document.getElementById('essential-purchases')?.scrollIntoView())
           }} /> :
-          page === 'Purchases' ? <Purchases /> : page === 'Calendar' ? <Calendar date={calendarDate} select={selectCalendarDate} /> : <Settings manage={manage} offlineReady={offlineReady} />}
+          page === 'Purchases' ? <Purchases /> : page === 'Calendar' ? <Calendar date={calendarDate} select={selectCalendarDate} /> : <Settings offlineReady={offlineReady} />}
       </main>
       {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
         const Icon = icons[index]
