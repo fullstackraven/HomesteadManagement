@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { liveQuery } from 'dexie'
 import { useOffline } from './offline'
-import { ClipboardList, House, LayoutGrid, Settings as SettingsIcon, ShoppingCart } from 'lucide-react'
+import { CalendarDays, ClipboardList, House, LayoutGrid, Settings as SettingsIcon, ShoppingCart } from 'lucide-react'
 import { AppContext } from './context'
 import { Inventory, type InventoryFocus } from './Inventory'
 import { Details } from './Details'
 import { Overview } from './Overview'
+import { Calendar } from './Calendar'
 import { Purchases } from './Purchases'
 import { Settings } from './Settings'
 import { csv, download, downloadBackup, listText } from './backup'
@@ -14,10 +15,11 @@ import { localDate, pages, type Data, type Item, type Page, type Preferences } f
 import { db } from './storage'
 import './style.css'
 
-const icons = [LayoutGrid, ClipboardList, ShoppingCart, SettingsIcon]
+const icons = [LayoutGrid, ClipboardList, ShoppingCart, CalendarDays, SettingsIcon]
 const route = () => pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
 
 function App() {
+  const [calendarDate, selectCalendarDate] = useState(localDate)
   const [stored, setData] = useState<Data>()
   const [ownershipUpdates, setOwnershipUpdates] = useState<Record<string, Item['status']>>({})
   const data = stored && { ...stored, items: Object.keys(ownershipUpdates).length ? stored.items.map(item =>
@@ -161,7 +163,7 @@ function App() {
             navigate('Purchases')
             requestAnimationFrame(() => document.getElementById('essential-purchases')?.scrollIntoView())
           }} /> :
-          page === 'Purchases' ? <Purchases /> : <Settings manage={manage} offlineReady={offlineReady} />}
+          page === 'Purchases' ? <Purchases /> : page === 'Calendar' ? <Calendar date={calendarDate} select={selectCalendarDate} /> : <Settings manage={manage} offlineReady={offlineReady} />}
       </main>
       {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
         const Icon = icons[index]

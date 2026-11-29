@@ -110,7 +110,7 @@ main { padding: 23px 0 calc(var(--nav) + env(safe-area-inset-bottom) + 24px); ou
 .priority { color: var(--muted); font-size: .82rem; font-weight: 660; text-align: center }
 .row-detail { width: 36px; color: var(--muted) }
 .bottom-nav { position: fixed; z-index: 3; inset: auto 0 0; background: var(--bg); border-top: 1px solid var(--line); padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
-.bottom-nav > div { max-width: var(--width); display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin: auto }
+.bottom-nav > div { max-width: var(--width); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); margin: auto }
 .bottom-nav a { text-decoration: none; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: var(--nav); font-size: .82rem }
 .bottom-nav [aria-current=page] { color: var(--accent); font-weight: 690 }
 .muted, .empty { color: var(--muted) }
@@ -166,8 +166,71 @@ fieldset, .inset, .banner, .toast { background: var(--inset); border: 1px solid 
 .inventory-header-actions { display: flex; align-items: center; gap: 2px; flex: none }
 .inventory-header-actions .secondary { gap: 4px; white-space: nowrap }
 .category-heading > button { flex: 1; min-width: 0 }
-.category-heading .menu-wrap > .icon { display: grid; place-items: center; width: 44px; padding: 0 }
-.category-heading .action-menu button { padding: 6px 10px; background: transparent }
-.category-heading .action-menu button:hover { background: var(--inset) }
 .category-heading > button[aria-expanded=true] svg { transform: rotate(180deg) }
 .purchase-category { display: block }
+
+.contextual-menu {
+  --menu-safe-top: env(safe-area-inset-top);
+  --menu-safe-right: env(safe-area-inset-right);
+  --menu-safe-bottom: env(safe-area-inset-bottom);
+  --menu-safe-left: env(safe-area-inset-left);
+  position: fixed; inset: auto; z-index: 12; width: 240px; min-width: 0;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.contextual-menu :focus-visible { outline-offset: -3px }
+.category-heading > .icon { flex: 0 0 44px; padding: 0; display: grid; place-items: center }
+.swipe-header { position: relative; overflow: hidden; border-radius: 5px }
+.swipe-surface { position: relative; background: var(--bg); touch-action: pan-y; transition: transform 180ms ease-out }
+.swipe-surface.dragging { transition: none; user-select: none }
+.swipe-actions { position: absolute; right: 0; top: 0; bottom: 0; display: flex; width: 144px }
+.swipe-actions button { width: 72px; display: grid; justify-items: center; align-content: center; gap: 3px; padding: 3px; border: 0; color: white; font-size: .75rem }
+.swipe-archive { background: #685a42 }
+.swipe-delete { background: #982f33 }
+.swipe-actions[data-visible=false] { visibility: hidden; transition: visibility 0s 180ms }
+@media (prefers-reduced-motion: reduce) { .swipe-surface, .swipe-actions[data-visible=false] { transition: none } }
+
+.calendar-new, .calendar-controls { display: flex; align-items: center; gap: 5px }
+.calendar-new { white-space: nowrap }
+.calendar-month { margin-top: 16px }
+.calendar-agenda h2, .calendar-month h2 { margin: 0 }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 10px 0 }
+.calendar-grid abbr { text-align: center; padding: 6px 0; color: var(--muted); text-decoration: none; font-weight: 600 }
+.calendar-grid button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0;
+  border: 1px solid transparent; background: transparent; border-radius: var(--radius); padding: 3px 0;
+  min-height: clamp(44px, 12vw, 60px); font-weight: 650;
+}
+.calendar-grid button[aria-current=date] { border-color: var(--accent); color: var(--accent) }
+.calendar-grid button[aria-pressed=true] { background: var(--selected); color: var(--accent) }
+.calendar-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; min-height: 5px; max-width: 100% }
+.calendar-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 5px 12px; padding: 0; margin: 12px 0; color: var(--muted); font-size: .8rem }
+.calendar-legend li { display: flex; align-items: center; gap: 5px }
+.calendar-dots i, .calendar-legend i { width: 5px; height: 5px; border-radius: 50%; background: var(--event-color) }
+.calendar-legend i { width: 8px; height: 8px }
+.event-purchase { --event-color: var(--accent) }
+.event-maintenance { --event-color: #8f601d }
+.event-cleaning { --event-color: #48748a }
+.event-repair, .event-replacement { --event-color: #a05242 }
+.event-inspection { --event-color: #735d8d }
+.event-other { --event-color: #686f68 }
+[data-theme=dark] .event-maintenance { --event-color: #dfb66f }
+[data-theme=dark] .event-cleaning { --event-color: #8fbccd }
+[data-theme=dark] :is(.event-repair, .event-replacement) { --event-color: #e39a87 }
+[data-theme=dark] .event-inspection { --event-color: #bea9d4 }
+[data-theme=dark] .event-other { --event-color: #adb6ad }
+.calendar-agenda select { max-width: 42%; min-height: 44px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px; font-size: 1rem }
+.calendar-event {
+  display: flex; width: 100%; min-width: 0; align-items: center; gap: 9px; background: transparent; border: 0;
+  padding: 4px 0; text-align: left;
+}
+.calendar-event > span:nth-last-child(2) { flex: 1; min-width: 0 }
+.calendar-event small { display: block; margin-top: 3px; color: var(--muted) }
+.calendar-event time { width: 46px; flex: none; color: var(--muted); font-size: .8rem }
+.event-icon { display: grid; place-items: center; width: 33px; height: 33px; flex: none; border-radius: 8px; background: var(--inset); color: var(--event-color) }
+.event-notes { white-space: pre-wrap; overflow-wrap: anywhere }
+.equipment-results { margin-bottom: 10px; max-height: 220px; overflow-y: auto }
+.calendar-panel .field { margin-top: 9px }
+.calendar-panel button > svg:first-child { margin-right: 3px }
+@media (max-width: 375px) { .bottom-nav a { font-size: .75rem } }
+
+.calendar-schedule { gap: 5px }

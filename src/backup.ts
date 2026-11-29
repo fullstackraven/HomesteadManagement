@@ -1,6 +1,6 @@
-import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, type Data, type Item } from './model'
+import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type Item } from './model'
 
-const schemaVersion = 2
+const schemaVersion = 3
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -27,22 +27,40 @@ export function validItem(value: unknown): value is Item {
     (value.interval === null || (integer(value.interval) && Number(value.interval) >= 1 && Number(value.interval) <= 36525)) &&
     iso(value.created) && iso(value.modified)
 }
+export function validEvent(value: unknown): value is ManualEvent {
+  if (!object(value)) return false
+  const rule = value.recurrence
+  return text(value.id) && text(value.title) && members(eventTypes, value.type) && validDate(value.date) &&
+    (value.itemId === null || text(value.itemId)) && string(value.equipmentName) && string(value.notes) &&
+    (value.completedDate === '' || validDate(value.completedDate)) && Number.isInteger(value.anchorDay) &&
+    Number(value.anchorDay) >= 1 && Number(value.anchorDay) <= 31 &&
+    (rule === null || (object(rule) && (rule.unit === 'days' || rule.unit === 'months') &&
+      integer(rule.step) && Number(rule.step) >= 1 && Number(rule.step) <= 365))
+}
 const unique = (ids: unknown[]) => new Set(ids).size === ids.length
 
 export function parseBackup(source: string): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (data.schemaVersion !== 1 && data.schemaVersion !== schemaVersion)) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, prefs, exportedAt } = data
   const items = data.schemaVersion === 1 && Array.isArray(data.items)
     ? data.items.map(item => object(item) ? normalizePurchaseIntent(item) : item) : data.items
   if (!Array.isArray(categories) || !categories.every(c => object(c) && text(c.id) && text(c.name) && integer(c.order) && typeof c.archived === 'boolean') ||
       !Array.isArray(items) || !items.every(validItem) || !Array.isArray(services) || !Array.isArray(deletedDefaults) ||
       !object(prefs) || !shape(prefs, defaultPrefs) || !iso(exportedAt)) throw new Error('The backup contains invalid or incomplete records.')
+  const events = data.schemaVersion === schemaVersion ? data.events : []
+  const purchases = data.schemaVersion === schemaVersion ? data.purchases : []
+  if (!Array.isArray(events) || !events.every(validEvent) || !Array.isArray(purchases) ||
+      !purchases.every(p => object(p) && text(p.id) && validDate(p.date) && text(p.equipmentName) && amount(p.price))) {
+    throw new Error('The backup contains invalid calendar records.')
+  }
   const categoryIds = new Set(categories.map(category => category.id))
   const itemIds = new Set(items.map(item => item.id))
-  if (categoryIds.size !== categories.length || itemIds.size !== items.length ||
+  const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
+  if (!events.every(event => validLink(event.itemId)) || !purchases.every(p => validLink(p.itemId)) ||
+      !unique(events.map(event => event.id)) || !unique(purchases.map(p => p.id)) || categoryIds.size !== categories.length || itemIds.size !== items.length ||
       !items.every(item => categoryIds.has(item.categoryId)) ||
-      !services.every(s => object(s) && text(s.id) && string(s.itemId) && itemIds.has(s.itemId) && validDate(s.date) && string(s.notes) && amount(s.cost) && amount(s.hours)) ||
+      !services.every(s => object(s) && text(s.id) && validLink(s.itemId) && (s.itemId !== null || text(s.equipmentName)) && validDate(s.date) && string(s.notes) && amount(s.cost) && amount(s.hours)) ||
       !unique(services.map(s => s.id)) || !unique(deletedDefaults) ||
       !deletedDefaults.every(id => string(id) && /^default-\d+-\d+-\d+$/.test(id) && !itemIds.has(id))) {
     throw new Error('The backup contains duplicate IDs or broken record references.')
@@ -53,7 +71,7 @@ export function parseBackup(source: string): Data {
       (prefs.lastBackup !== '' && !iso(prefs.lastBackup)) || !integer(prefs.reminder) || Number(prefs.reminder) > 3650) {
     throw new Error('The backup contains invalid preferences.')
   }
-  return { items, categories, services, deletedDefaults, prefs } as Data
+  return { items, categories, services, events, purchases, deletedDefaults, prefs } as Data
 }
 
 export function download(content: string, filename: string, type: string) {

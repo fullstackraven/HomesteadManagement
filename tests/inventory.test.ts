@@ -2,8 +2,9 @@ import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
+import { calendarEntries, monthCells, monthDate, nextOccurrence } from '../src/calendar'
 import { backup, csv, parseBackup, validDate } from '../src/backup'
-import { addDays, coverage, dueStatus, initialData, knownTotal, shopping, unitsNeeded, type Service } from '../src/model'
+import { addDays, coverage, dueStatus, initialData, knownTotal, shopping, unitsNeeded, type ManualEvent, type Service } from '../src/model'
 import { InventoryDatabase } from '../src/storage'
 
 if (!globalThis.CustomEvent) {
@@ -123,7 +124,7 @@ describe('IndexedDB and exports', () => {
     const data = await db.read()
     const payload = backup(data)
     expect(() => parseBackup('not JSON')).toThrow()
-    expect(() => parseBackup(JSON.stringify({ ...payload, schemaVersion: 3 }))).toThrow(/Unsupported/)
+    expect(() => parseBackup(JSON.stringify({ ...payload, schemaVersion: 4 }))).toThrow(/Unsupported/)
     expect(() => parseBackup(JSON.stringify({ ...payload, categories: [] }))).toThrow(/references/)
     expect(() => parseBackup(JSON.stringify({ ...payload, items: [{ ...data.items[0], quantity: -3 }] }))).toThrow(/invalid/)
     expect(await db.read()).toEqual(data)
@@ -139,7 +140,9 @@ describe('IndexedDB and exports', () => {
 
 
 it('updates a real version 1 database and normalizes legacy downloads without inferring intent', async () => {
-  const now = initialData()
+  const { events, purchases, ...now } = initialData()
+  expect(events).toEqual([])
+  expect(purchases).toEqual([])
   const [item, removed] = now.items
   const { plannedPurchase, ...legacyItem } = { ...item, status: 'Needed', pinned: true, estimatedCost: 27, quantity: 2, purchasePrice: 19, purchaseDate: '2025-01-08' }
   expect(plannedPurchase).toBe(false)
@@ -157,7 +160,7 @@ it('updates a real version 1 database and normalizes legacy downloads without in
   old.close()
   const db = database(name)
   await db.initialize()
-  const expected = { ...legacy, items: [{ ...legacyItem, plannedPurchase: false }] }
+  const expected = { ...legacy, events: [], purchases: [], items: [{ ...legacyItem, plannedPurchase: false }] }
   expect(await db.read()).toEqual(expected)
   expect((await db.recovery.get('latest'))?.data).toEqual(expected)
   const imported = parseBackup(JSON.stringify({ ...legacy, schemaVersion: 1, exportedAt: item.created }))
@@ -178,4 +181,89 @@ it('records a partial purchase and clears intent only once the target is reached
   await expect(db.recordPurchase(item.id, 3, '2025-01-01', 10)).rejects.toThrow(/increased/)
   await db.recordPurchase(item.id, 5, '2025-01-02', 11)
   expect(await db.items.get(item.id)).toMatchObject({ plannedPurchase: false, status: 'Owned', quantity: 5, purchasePrice: 11, purchaseDate: '2025-01-02' })
+})
+
+it('migrates version 2 records and calendar-free recovery snapshots', async () => {
+  const name = randomUUID()
+  const old = new Dexie(name)
+  old.version(2).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId', meta: 'id', recovery: 'id' })
+  const { events, purchases, ...data } = initialData()
+  data.items[0].plannedPurchase = true
+  await old.table('items').bulkPut(data.items)
+  await old.table('categories').bulkPut(data.categories)
+  await old.table('meta').put({ id: 'inventory', prefs: data.prefs, deletedDefaults: data.deletedDefaults })
+  await old.table('recovery').put({ id: 'latest', data })
+  old.close()
+  const db = database(name)
+  await db.initialize()
+  const expected = { ...data, events, purchases }
+  expect(await db.read()).toEqual(expected)
+  expect((await db.recovery.get('latest'))?.data).toEqual(expected)
+  expect(parseBackup(JSON.stringify({ ...data, schemaVersion: 2, exportedAt: new Date().toISOString() }))).toEqual(expected)
+})
+
+const manual: ManualEvent = {
+  id: 'manual-test', title: 'Check filters', type: 'Inspection', date: '2024-01-31',
+  itemId: null, equipmentName: '', notes: '', completedDate: '', recurrence: { unit: 'months', step: 1 }, anchorDay: 31,
+}
+
+it('handles leap days, year boundaries and completion-based or fixed recurrences', () => {
+  expect(monthDate('2025-12-31', 1)).toBe('2026-01-31')
+  expect(monthCells('2024-02-10').at(-1)).toBe('2024-02-29')
+  expect(nextOccurrence(manual, '2024-02-01')).toBe('2024-02-29')
+  expect(nextOccurrence({ ...manual, date: '2024-02-29' }, '2024-03-03')).toBe('2024-03-31')
+  expect(nextOccurrence(manual, '2024-05-01')).toBe('2024-05-31')
+  expect(nextOccurrence({ ...manual, type: 'Maintenance' }, '2024-05-08')).toBe('2024-06-08')
+  expect(nextOccurrence({ ...manual, recurrence: { unit: 'days', step: 7 } }, '2024-02-02')).toBe('2024-02-07')
+})
+
+it('records one future recurrence and preserves the completed occurrence after editing the schedule', async () => {
+  const db = database()
+  await db.initialize()
+  await db.saveEvent(manual)
+  await Promise.all([db.completeEvent(manual.id, '2024-02-02'), db.completeEvent(manual.id, '2024-02-02')])
+  const events = (await db.read()).events
+  expect(events).toHaveLength(2)
+  expect(events.find(e => e.id === manual.id)?.completedDate).toBe('2024-02-02')
+  const scheduled = events.find(e => !e.completedDate)!
+  expect(scheduled.date).toBe('2024-02-29')
+  await db.saveEvent({ ...scheduled, recurrence: null })
+  await db.completeEvent(scheduled.id, '2024-02-28')
+  expect((await db.read()).events).toHaveLength(2)
+})
+
+it('preserves purchases and service history across merge, archive, deletion and recovery', async () => {
+  const db = database()
+  await db.initialize()
+  const [source, target] = (await db.read()).items
+  await db.saveItem({ ...source, plannedPurchase: true, desired: 4, purchaseDate: '2025-01-01', purchasePrice: 40,
+    quantity: 1, interval: 15, nextService: '2025-04-08', lastService: '2025-02-10' })
+  await db.recordPurchase(source.id, 2, '2025-01-15', 30)
+  await db.saveEvent({ ...manual, itemId: source.id })
+  await db.completeService(source.id, '2025-04-08', {
+    id: 'calendar-service', itemId: source.id, date: '2025-04-08', notes: 'Changed oil', cost: 15, hours: 90,
+  })
+  const count = async () => calendarEntries(await db.read()).filter(entry => entry.itemId === source.id)
+  expect((await count()).filter(entry => entry.type === 'Purchase').map(entry => entry.date)).toEqual(['2025-01-01', '2025-01-15'])
+  expect((await count()).filter(entry => entry.source === 'service')).toHaveLength(2)
+  expect((await count()).find(entry => entry.source === 'scheduled')?.date).toBe('2025-04-23')
+  await db.patchItem(source.id, { archived: true })
+  expect((await count()).some(entry => entry.source === 'scheduled')).toBe(false)
+  expect((await count()).filter(entry => entry.done)).toHaveLength(4)
+  await db.patchItem(source.id, { archived: false })
+  await db.saveItem({ ...target, purchaseDate: '2025-01-20', purchasePrice: 60 })
+  await db.mergeItems(source.id, target.id)
+  const merged = await db.read()
+  expect(calendarEntries(merged).some(entry => entry.itemId === source.id)).toBe(false)
+  expect(calendarEntries(merged).filter(entry => entry.type === 'Purchase')).toHaveLength(3)
+  expect(merged.events[0].itemId).toBe(target.id)
+  await db.removeItem(target)
+  const detached = await db.read()
+  expect(calendarEntries(detached).filter(entry => entry.done)).toHaveLength(5)
+  expect(detached.events[0].itemId).toBeNull()
+  expect(detached.services).toContainEqual(expect.objectContaining({ itemId: null, notes: 'Changed oil' }))
+  const payload = backup(detached)
+  expect(parseBackup(JSON.stringify(payload))).toEqual(detached)
+  await db.replace(initialData())
+  expect((await db.recovery.get('latest'))?.data).toEqual(detached)
 })

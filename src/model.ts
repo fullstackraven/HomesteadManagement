@@ -3,7 +3,7 @@ import { catalog } from './catalog'
 export const priorities = ['Essential', 'Recommended', 'Future'] as const
 export const statuses = ['Unreviewed', 'Owned', 'Needed', 'Future', 'Not Applicable'] as const
 export const sorts = ['Catalog order', 'Equipment name', 'Priority', 'Category', 'Estimated cost', 'Date added'] as const
-export const pages = ['Overview', 'Inventory', 'Purchases', 'Settings'] as const
+export const pages = ['Overview', 'Inventory', 'Purchases', 'Calendar', 'Settings'] as const
 export type Priority = typeof priorities[number]
 export type Status = typeof statuses[number]
 export type Sort = typeof sorts[number]
@@ -17,13 +17,22 @@ export type Item = {
   condition: string; lastService: string; nextService: string; notes: string; serviceNotes: string
   plannedPurchase: boolean; pinned: boolean; archived: boolean; catalog: boolean; created: string; modified: string
 }
-export type Service = { id: string; itemId: string; date: string; notes: string; cost: number | null; hours: number | null }
+export type Service = { id: string; itemId: string | null; equipmentName?: string; date: string; notes: string; cost: number | null; hours: number | null }
+export const eventTypes = ['Purchase', 'Maintenance', 'Cleaning', 'Repair', 'Replacement', 'Inspection', 'Other'] as const
+export type EventType = typeof eventTypes[number]
+export type Recurrence = { unit: 'days' | 'months'; step: number }
+export type ManualEvent = {
+  id: string; title: string; type: EventType; date: string; notes: string
+  itemId: string | null; equipmentName: string; completedDate: string
+  recurrence: Recurrence | null; anchorDay: number
+}
+export type PurchaseHistory = { id: string; itemId: string | null; equipmentName: string; date: string; price: number | null }
 export type Preferences = {
   appearance: 'System' | 'Light' | 'Dark'; page: Page; sort: Sort; priority: Priority | 'All'
   showExcluded: boolean; showArchived: boolean; rememberExpanded: boolean; expanded: string[]
   lastBackup: string; reminder: number; spotlight: boolean
 }
-export type Data = { items: Item[]; categories: Category[]; services: Service[]; deletedDefaults: string[]; prefs: Preferences }
+export type Data = { items: Item[]; categories: Category[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseHistory[]; deletedDefaults: string[]; prefs: Preferences }
 export const defaultPrefs: Preferences = {
   appearance: 'System', page: 'Inventory', sort: 'Catalog order', priority: 'All',
   showExcluded: false, showArchived: false, rememberExpanded: true, expanded: ['category-1'],
@@ -46,7 +55,7 @@ export function initialData(): Data {
       ...newItem(categories[index].id, `default-${index + 1}-${priorityIndex + 1}-${position + 1}`, timestamp),
       name: name[0].toUpperCase() + name.slice(1), priority: priorities[priorityIndex], catalog: true,
     }))))
-  return { categories, items, services: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
+  return { categories, items, services: [], events: [], purchases: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
 export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase)

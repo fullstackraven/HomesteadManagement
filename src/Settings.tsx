@@ -66,7 +66,7 @@ export function Settings({ manage, offlineReady }: { manage: boolean; offlineRea
           void run(async () => setPreview({ name: file.name, data: parseBackup(await file.text()) }))
         }} /></label></div>
       {preview && <div className="inset"><h3>Import preview</h3><p>{preview.name}</p>
-        <p>{preview.data.items.length} equipment records, {preview.data.categories.length} categories, {preview.data.services.length} service records, {preview.data.items.filter(item => item.archived).length} archived items and {preview.data.deletedDefaults.length} deleted defaults.</p>
+        <p>{preview.data.items.length} equipment records, {preview.data.categories.length} categories, {preview.data.services.length} service records, {preview.data.events.length} calendar events, {preview.data.purchases.length} past purchase records, {preview.data.items.filter(item => item.archived).length} archived items and {preview.data.deletedDefaults.length} deleted defaults.</p>
         <p>Replacing inventory saves a local recovery snapshot before importing the backup. This snapshot replaces any previous recovery snapshot.</p>
         <div className="actions"><button className="danger" disabled={busy} onClick={() => void replace(preview.data, 'Backup restored.')}>Replace current inventory</button><button className="secondary" onClick={() => setPreview(null)}>Cancel import</button></div></div>}
       {recovery && <div className="actions"><button className="secondary" onClick={() => void run(async () => {
@@ -82,7 +82,7 @@ export function Settings({ manage, offlineReady }: { manage: boolean; offlineRea
       <div className="actions"><button className="secondary" onClick={() => {
         if (confirm('Restore missing default equipment? Your existing records and edits will be kept. Previously deleted defaults will be added as unreviewed.')) void run(() => db.restoreCatalog(), 'Missing default equipment restored.')
       }}>Restore default catalog</button><button className="danger" onClick={() => setReset(true)}>Reset application data</button></div>
-      {reset && <div className="inset"><p>Reset replaces your records, service history and preferences with a fresh catalog. Type RESET to continue.</p>
+      {reset && <div className="inset"><p>Reset replaces your inventory, calendar, history and preferences with a fresh catalog. Type RESET to continue.</p>
         <Field label="Reset confirmation"><input value={resetText} onChange={e => setResetText(e.target.value)} /></Field>
         <div className="actions"><button className="danger" disabled={busy || resetText !== 'RESET'} onClick={() => void replace(initialData(), 'Application data reset.')}>Reset inventory</button><button className="secondary" onClick={() => { setReset(false); setResetText('') }}>Cancel reset</button></div></div>}
     </section>

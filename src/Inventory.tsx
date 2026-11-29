@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, Ellipsis, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, Plus, Search, X } from 'lucide-react'
 import { useInventory } from './context'
 import { coverage, newItem, priorities, shopping, sortItems, sorts, type Item, type Priority, type Sort } from './model'
 import { CategoryHead, Empty, Progress, Row } from './ui'
 import { CategoryNameForm, CategoryRemoval } from './CategoryForms'
 import { QuickAdd } from './QuickAdd'
 import { db } from './storage'
+import { ContextMenu } from './ContextMenu'
+import { SwipeHeader } from './SwipeHeader'
 
 export type InventoryFocus = { review?: boolean }
 export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: () => void }) {
@@ -23,6 +25,16 @@ export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: ()
   const [expanded, setExpanded] = useState(() => new Set(prefs.rememberExpanded ? prefs.expanded : ['category-1']))
   const [newList, setNewList] = useState(false)
   const [listMenu, setListMenu] = useState('')
+  const [swipe, setSwipe] = useState('')
+  useEffect(() => {
+    if (!swipe) return
+    const close = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element && !target.closest('.swipe-header')?.closest('.category')?.matches('[data-swiped="true"]')) setSwipe('')
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [swipe])
   const [listAction, setListAction] = useState<{ id: string; action: 'add' | 'rename' | 'remove' }>()
   const [revealItem, setRevealItem] = useState('')
   const [scrollTarget, setScrollTarget] = useState('')
@@ -64,17 +76,14 @@ export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: ()
       ? [{ category, all, matches }] : []
   })
   return <>
-    <div className="title-line"><h1>Homestead Inventory</h1><div className="inventory-header-actions"><button className="secondary" aria-expanded={newList} onClick={() => setNewList(!newList)}><Plus size={16} /> New List</button><div className="menu-wrap">
-      <button className="icon" aria-label="Inventory actions" aria-expanded={menu} onClick={() => setMenu(!menu)}><Ellipsis /></button>
-      {menu && <div className="action-menu" onKeyDown={event => { if (event.key === 'Escape') setMenu(false) }}>
+    <div className="title-line"><h1>Homestead Inventory</h1><div className="inventory-header-actions"><button className="secondary" aria-expanded={newList} onClick={() => setNewList(!newList)}><Plus size={16} /> New List</button><ContextMenu label="Inventory actions" open={menu} change={open => { setMenu(open); setListMenu(''); setSwipe('') }}>
         {[
           ['Add custom equipment', add], ['Manage categories', manage], ['Sort equipment', () => setSorting(!sorting)],
           ['Expand all categories', () => { setCollapsedResults([]); expand(categories.map(c => c.id)) }], ['Collapse all categories', () => { setCollapsedResults(categories.map(c => c.id)); expand([]) }],
           ['Copy remaining shopping list', () => copy(shopping(items), 'purchases')], ['Copy complete inventory', () => copy()],
           ['Export inventory', () => exportCsv()],
-        ].map(([label, action]) => <button key={label as string} onClick={() => { setMenu(false); (action as () => void)() }}>{label as string}</button>)}
-      </div>}
-    </div></div></div>
+        ].map(([label, action]) => <button role="menuitem" key={label as string} onClick={() => { setMenu(false); (action as () => void)() }}>{label as string}</button>)}
+    </ContextMenu></div></div>
     {newList && <div className="inset"><CategoryNameForm label="List name" submit="Create" expand
       cancel={() => setNewList(false)} onSave={category => {
         clearFilters()
@@ -111,25 +120,35 @@ export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: ()
           void expand([...expanded, category.id])
         }
       }
-      return <section className="category" id={category.id} key={category.id}>
+      const archive = () => {
+        setSwipe('')
+        void run(() => db.categories.update(category.id, { archived: !category.archived }))
+      }
+      const remove = () => {
+        setSwipe('')
+        if (all.length) begin('remove')
+        else if (confirm('Delete this empty list?')) void run(() => db.removeCategory(category.id), 'List removed.')
+      }
+      return <section className="category" id={category.id} key={category.id} data-swiped={swipe === category.id}>
+        <SwipeHeader open={swipe === category.id} setOpen={value => {
+          setSwipe(value ? category.id : '')
+          setListMenu('')
+          setMenu(false)
+        }} archive={archive} remove={remove} archived={category.archived}>
         <CategoryHead name={category.name + (category.archived ? ' (archived)' : '')} items={all} open={open}
           onClick={() => {
             if (revealing) setCollapsedResults(previous => open ? [...previous, category.id] : previous.filter(id => id !== category.id))
             void expand(open ? [...expanded].filter(id => id !== category.id) : [...expanded, category.id])
-          }} actions={<div className="menu-wrap" onKeyDown={event => { if (event.key === 'Escape') setListMenu('') }}>
-            <button className="icon" aria-label={'List actions for ' + category.name} aria-expanded={listMenu === category.id}
-              onClick={() => setListMenu(listMenu === category.id ? '' : category.id)}><Ellipsis /></button>
-            {listMenu === category.id && <div className="action-menu">
-              {!category.archived && <button onClick={() => begin('add')}>Add item</button>}
-              <button onClick={() => begin('rename')}>Rename list</button>
-              <button disabled={index === 0} onClick={() => { setListMenu(''); void run(() => db.moveCategory(category.id, -1)) }}>Move list up</button>
-              <button disabled={index === categories.length - 1} onClick={() => { setListMenu(''); void run(() => db.moveCategory(category.id, 1)) }}>Move list down</button>
-              <button onClick={() => { setListMenu(''); void run(() => db.categories.update(category.id, { archived: !category.archived })) }}>
-                {category.archived ? 'Restore list' : 'Archive list'}
-              </button>
-              <button disabled={!categories.some(c => c.id !== category.id && !c.archived)} onClick={() => begin('remove')}>Remove list</button>
-            </div>}
-          </div>} />
+          }} actions={<ContextMenu label={'List actions for ' + category.name} open={listMenu === category.id}
+            change={value => { setListMenu(value ? category.id : ''); setMenu(false); setSwipe('') }}>
+            {!category.archived && <button role="menuitem" onClick={() => begin('add')}>Add item</button>}
+            <button role="menuitem" onClick={() => begin('rename')}>Rename list</button>
+            <button role="menuitem" disabled={index === 0} onClick={() => void run(() => db.moveCategory(category.id, -1))}>Move list up</button>
+            <button role="menuitem" disabled={index === categories.length - 1} onClick={() => void run(() => db.moveCategory(category.id, 1))}>Move list down</button>
+            <button role="menuitem" onClick={archive}>{category.archived ? 'Restore list' : 'Archive list'}</button>
+            <button role="menuitem" disabled={!!all.length && !categories.some(c => c.id !== category.id && !c.archived)} onClick={remove}>Remove list</button>
+          </ContextMenu>} />
+        </SwipeHeader>
         {action === 'rename' && <CategoryNameForm category={category} label="List name" submit="Save name" onSave={() => setListAction(undefined)} cancel={() => setListAction(undefined)} />}
         {action === 'remove' && <CategoryRemoval category={category} cancel={() => setListAction(undefined)} />}
         {open && <>
