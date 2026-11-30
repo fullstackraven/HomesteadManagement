@@ -36,13 +36,16 @@ export type ManualEvent = EventFields & {
   id: string; recurrence: Recurrence | null; anchorDay: number; cutoff: number | null; exceptions: OccurrenceException[]
 }
 export type EventScope = 'one' | 'future' | 'series'
-export type PurchaseHistory = { id: string; itemId: string | null; equipmentName: string; date: string; price: number | null }
+export type LegacyPurchase = { id: string; itemId: string | null; equipmentName: string; date: string; price: number | null }
+export type PurchaseTransaction = LegacyPurchase & {
+  categoryName: string; quantity: number | null; retailer: string; notes: string; recordedAt: string
+}
 export type Preferences = {
   appearance: 'System' | 'Light' | 'Dark'; page: Page; sort: Sort; priority: Priority | 'All'
   showExcluded: boolean; showArchived: boolean; rememberExpanded: boolean; expanded: string[]
   lastBackup: string; reminder: number; spotlight: boolean
 }
-export type Data = { items: Item[]; categories: Category[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseHistory[]; deletedDefaults: string[]; prefs: Preferences }
+export type Data = { items: Item[]; categories: Category[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; deletedDefaults: string[]; prefs: Preferences }
 export const defaultPrefs: Preferences = {
   appearance: 'System', page: 'Inventory', sort: 'Catalog order', priority: 'All',
   showExcluded: false, showArchived: false, rememberExpanded: true, expanded: ['category-1'],

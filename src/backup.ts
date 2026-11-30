@@ -1,8 +1,10 @@
-import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type Item } from './model'
+import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item } from './model'
 
 import { migrateEvent } from './recurrence'
 
-const schemaVersion = 4
+import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
+
+const schemaVersion = 5
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -58,9 +60,19 @@ export function validEvent(value: unknown): value is ManualEvent {
     (rule.count === null || boundedInteger(rule.count, 1, 10_000_000)))) && validEventFields(value)
 }
 
+function validLegacyPurchase(value: unknown): value is LegacyPurchase {
+  return object(value) && text(value.id) && (value.itemId === null || text(value.itemId)) &&
+    text(value.equipmentName) && validDate(value.date) && amount(value.price)
+}
+export function validPurchase(value: unknown): value is PurchaseTransaction {
+  return object(value) && string(value.categoryName) && string(value.retailer) && string(value.notes) &&
+    (value.recordedAt === '' || iso(value.recordedAt)) &&
+    (value.quantity === null || boundedInteger(value.quantity, 1, MAX_PURCHASE_VALUE)) && validLegacyPurchase(value)
+}
+
 export function parseBackup(source: string): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, prefs, exportedAt } = data
   const items = data.schemaVersion === 1 && Array.isArray(data.items)
     ? data.items.map(item => object(item) ? normalizePurchaseIntent(item) : item) : data.items
@@ -70,11 +82,12 @@ export function parseBackup(source: string): Data {
   const rawEvents = data.schemaVersion >= 3 ? data.events : []
   const events = data.schemaVersion === 3 && Array.isArray(rawEvents)
     ? rawEvents.map(event => validLegacyEvent(event) ? migrateEvent(event) : null) : rawEvents
-  const purchases = data.schemaVersion >= 3 ? data.purchases : []
-  if (!Array.isArray(events) || !events.every(validEvent) || !Array.isArray(purchases) ||
-      !purchases.every(p => object(p) && text(p.id) && validDate(p.date) && text(p.equipmentName) && amount(p.price))) {
+  const rawPurchases = data.schemaVersion >= 3 ? data.purchases : []
+  if (!Array.isArray(events) || !events.every(validEvent) || !Array.isArray(rawPurchases) ||
+      !rawPurchases.every(data.schemaVersion < schemaVersion ? validLegacyPurchase : validPurchase)) {
     throw new Error('The backup contains invalid calendar records.')
   }
+  const purchases = data.schemaVersion < schemaVersion ? legacyLedger(items, categories, rawPurchases as LegacyPurchase[]) : rawPurchases as PurchaseTransaction[]
   const categoryIds = new Set(categories.map(category => category.id))
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
@@ -92,7 +105,7 @@ export function parseBackup(source: string): Data {
       (prefs.lastBackup !== '' && !iso(prefs.lastBackup)) || !integer(prefs.reminder) || Number(prefs.reminder) > 3650) {
     throw new Error('The backup contains invalid preferences.')
   }
-  return { items, categories, services, events, purchases, deletedDefaults, prefs } as Data
+  return { items: synchronizePurchaseSummaries(items, purchases), categories, services, events, purchases, deletedDefaults, prefs } as Data
 }
 
 export function download(content: string, filename: string, type: string) {
@@ -121,4 +134,19 @@ export function listText(items: Item[], data: Data, format?: 'purchases') {
   const names = new Map(data.categories.map(category => [category.id, category.name]))
   if (format === 'purchases') return items.map(item => `[ ] ${item.name} — ${names.get(item.categoryId)} · ${item.priority} · ${unitsNeeded(item)} remaining`).join('\n')
   return items.map(item => `${item.status === 'Owned' ? '[x]' : '[ ]'} ${item.name} — ${names.get(item.categoryId)} · ${item.priority} · ${item.status}`).join('\n')
+}
+
+export function purchaseCsv(records: PurchaseTransaction[]) {
+  const rows = [['Date', 'Equipment', 'Category', 'Quantity purchased', 'Unit price (USD)', 'Transaction total (USD)', 'Retailer', 'Notes'],
+    ...records.map(record => [record.date, record.equipmentName, record.categoryName, record.quantity,
+      record.price, decimalCents(actualCents(record)), record.retailer, record.notes])]
+  return rows.map(row => row.map(csvCell).join(',')).join('\r\n')
+}
+
+export function plannedCsv(items: Item[], data: Data) {
+  const names = new Map(data.categories.map(category => [category.id, category.name]))
+  const rows = [['Equipment', 'Category', 'Priority', 'Quantity remaining', 'Estimated unit price (USD)', 'Estimated remaining total (USD)', 'Pinned'],
+    ...items.map(item => [item.name, names.get(item.categoryId) ?? '', item.priority, unitsNeeded(item), item.estimatedCost,
+      decimalCents(plannedCents(item)), item.pinned])]
+  return rows.map(row => row.map(csvCell).join(',')).join('\r\n')
 }

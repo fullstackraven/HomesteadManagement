@@ -1,4 +1,4 @@
-import { addDays, type Data, type EventType, type EventFields, type Item, type ManualEvent, type PurchaseHistory, type Service } from './model'
+import { addDays, type Data, type EventType, type EventFields, type Item, type ManualEvent, type PurchaseTransaction, type Service } from './model'
 
 import { occurrences, type DateRange, type Occurrence } from './recurrence'
 export { dateLabel, monthCells, monthDate } from './dates'
@@ -6,14 +6,10 @@ export { dateLabel, monthCells, monthDate } from './dates'
 type Entry = { id: string; date: string; title: string; type: EventType; itemId: string | null; equipmentName: string; done: boolean; projected?: boolean }
 export type CalendarEntry = Entry & (
   { source: 'manual'; series: ManualEvent; occurrence: Occurrence } |
-  { source: 'purchase'; price: number | null } |
+  { source: 'purchase'; purchase: PurchaseTransaction } |
   { source: 'service'; service?: Service } |
   { source: 'scheduled'; item: Item }
 )
-
-export function purchaseSnapshot(item: Item): PurchaseHistory {
-  return { id: crypto.randomUUID(), itemId: item.id, equipmentName: item.name, date: item.purchaseDate, price: item.purchasePrice }
-}
 
 export function calendarEntries(data: Data, range: DateRange, options: { upcoming?: boolean; type?: EventType | ''; cap?: number } = {}): CalendarEntry[] {
   const names = new Map(data.items.map(item => [item.id, item.name]))
@@ -34,10 +30,11 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
     }
   }
   const serviceDates = new Set<string>()
-  const purchase = (id: string, itemId: string | null, name: string, date: string, price: number | null) => {
-    if (!upcoming && inRange(date)) entries.push({ id, itemId, equipmentName: name, date, price, title: 'Equipment purchased', type: 'Purchase', done: true, source: 'purchase' })
+  if (!upcoming) for (const purchase of data.purchases) {
+    if (inRange(purchase.date)) entries.push({ id: 'purchase-' + purchase.id, itemId: purchase.itemId,
+      equipmentName: purchase.equipmentName, date: purchase.date, title: 'Equipment purchased',
+      type: 'Purchase', done: true, source: 'purchase', purchase })
   }
-  for (const history of data.purchases) purchase('purchase-' + history.id, history.itemId, names.get(history.itemId ?? '') ?? history.equipmentName, history.date, history.price)
   for (const service of data.services) {
     serviceDates.add(service.itemId + ':' + service.date)
     if (!upcoming && inRange(service.date)) entries.push({ id: 'service-' + service.id, date: service.date, title: 'Maintenance completed', type: 'Maintenance',
@@ -45,7 +42,6 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
   }
   for (const item of data.items) {
     const equipment = { itemId: item.id, equipmentName: item.name }
-    if (item.purchaseDate) purchase('current-purchase-' + item.id, item.id, item.name, item.purchaseDate, item.purchasePrice)
     if (!upcoming && inRange(item.lastService) && item.lastService && !serviceDates.has(item.id + ':' + item.lastService)) {
       entries.push({ ...equipment, id: 'last-service-' + item.id, date: item.lastService, title: 'Maintenance completed', type: 'Maintenance', done: true, source: 'service' })
     }

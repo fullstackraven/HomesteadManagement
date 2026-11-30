@@ -9,7 +9,7 @@ import { Empty, Field } from './ui'
 type TextKey = 'name' | 'location' | 'brand' | 'model' | 'serial' | 'purchaseDate' | 'condition' | 'lastService' | 'nextService' | 'notes' | 'serviceNotes'
 type NumberKey = 'quantity' | 'desired' | 'purchasePrice' | 'replacementCost' | 'estimatedCost' | 'interval'
 export function Details({ item, close, replace }: { item: Item; close: () => void; replace: (item: Item) => void }) {
-  const { data, run } = useInventory()
+  const { data, run, openPurchases } = useInventory()
   const [draft, setDraft] = useState(item)
   const [service, setService] = useState<Service | null>(null)
   const [busy, setBusy] = useState(false)
@@ -34,7 +34,7 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
         const next = { ...draft, name: draft.name.trim() }
         if (!validItem(next)) throw new Error('Check the equipment name, dates and numeric fields.')
         if (draft.purchaseDate > localDate() || draft.lastService > localDate()) throw new Error('Purchase and last service dates must be today or earlier.')
-        await db.saveItem(next, service ?? undefined)
+        await db.saveItem(next, service ?? undefined, item)
       }, service ? 'Service recorded.' : 'Equipment saved.')
       if (saved) close()
     } finally { setBusy(false) }
@@ -59,9 +59,16 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
         {text('purchaseDate', 'Purchase date', 'date')}{number('purchasePrice', 'Actual unit price (USD)', '0.01')}
         {number('estimatedCost', 'Estimated purchase unit cost (USD)', '0.01')}{number('replacementCost', 'Replacement unit cost (USD)', '0.01')}
       </div>
-        <button type="button" className="secondary" disabled={!draft.plannedPurchase && (draft.archived || draft.status === 'Not Applicable')}
-          onClick={() => set('plannedPurchase', !draft.plannedPurchase)}>{draft.plannedPurchase ? 'Remove from Purchases' : 'Add to Purchases'}</button>
-        {draft.plannedPurchase && <p className="muted">Set a desired quantity to track a partial purchase.</p>}
+        {!existing && <button type="button" className="secondary" disabled={!draft.plannedPurchase && (draft.archived || draft.status === 'Not Applicable')}
+          onClick={() => set('plannedPurchase', !draft.plannedPurchase)}>{draft.plannedPurchase ? 'Remove from Purchases' : 'Add to Purchases'}</button>}
+        {existing && <div className="actions compact">
+          <button type="button" className="secondary" disabled={item.archived || item.status === 'Not Applicable'}
+            onClick={() => { if (!dirty || confirm('Discard unsaved equipment changes?')) openPurchases({ mode: 'plan', itemId: item.id }) }}>Plan an additional purchase</button>
+          <button type="button" className="secondary"
+            onClick={() => { if (!dirty || confirm('Discard unsaved equipment changes?')) openPurchases({ mode: 'record', itemId: item.id }) }}>Record a completed purchase</button>
+          <button type="button" className="secondary"
+            onClick={() => { if (!dirty || confirm('Discard unsaved equipment changes?')) openPurchases({ mode: 'history', itemId: item.id }) }}>View purchase history</button>
+        </div>}
       </section>
       <section className="panel" id="maintenance"><h2>Maintenance</h2><div className="form-grid">
         {text('lastService', 'Last service date', 'date')}{text('nextService', 'Next service date', 'date')}{number('interval', 'Recurring interval (days)')}
@@ -81,7 +88,7 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
     {existing && <section className="panel actions">
       <button className="secondary" onClick={() => { if ((!dirty || confirm('Discard unsaved changes and continue?'))) void run(() => db.patchItem(item.id, { archived: !item.archived }), item.archived ? 'Equipment restored.' : 'Equipment archived.').then(ok => { if (ok) close() }) }}>{item.archived ? 'Restore archived item' : 'Archive item'}</button>
       <button className="secondary" onClick={() => { if (!dirty || confirm('Discard unsaved changes and duplicate the saved record?')) replace({
-        ...item, id: crypto.randomUUID(), name: item.name + ' (copy)', catalog: false, archived: false, plannedPurchase: false, purchaseDate: '', lastService: '', nextService: '',
+        ...item, id: crypto.randomUUID(), name: item.name + ' (copy)', catalog: false, archived: false, plannedPurchase: false, purchaseDate: '', purchasePrice: null, lastService: '', nextService: '',
         created: new Date().toISOString(), modified: new Date().toISOString(),
       }) }}>Duplicate item</button>
       {!item.archived && item.status !== 'Not Applicable' && <button className="secondary" onClick={() => setMergeOpen(!mergeOpen)}>Merge equipment</button>}

@@ -7,6 +7,7 @@ import { occurrences, occurrenceAt } from '../src/recurrence'
 import { backup, csv, parseBackup, validDate } from '../src/backup'
 import { addDays, coverage, dueStatus, initialData, knownTotal, shopping, unitsNeeded, type LegacyEvent, type ManualEvent, type Service } from '../src/model'
 import { InventoryDatabase } from '../src/storage'
+import { actualCents, extendedCents, plannedCents, spending } from '../src/purchaseLedger'
 
 if (!globalThis.CustomEvent) {
   globalThis.CustomEvent = class CustomEvent<T> extends Event {
@@ -125,7 +126,7 @@ describe('IndexedDB and exports', () => {
     const data = await db.read()
     const payload = backup(data)
     expect(() => parseBackup('not JSON')).toThrow()
-    expect(() => parseBackup(JSON.stringify({ ...payload, schemaVersion: 5 }))).toThrow(/Unsupported/)
+    expect(() => parseBackup(JSON.stringify({ ...payload, schemaVersion: 6 }))).toThrow(/Unsupported/)
     expect(() => parseBackup(JSON.stringify({ ...payload, categories: [] }))).toThrow(/references/)
     expect(() => parseBackup(JSON.stringify({ ...payload, items: [{ ...data.items[0], quantity: -3 }] }))).toThrow(/invalid/)
     expect(await db.read()).toEqual(data)
@@ -161,7 +162,10 @@ it('updates a real version 1 database and normalizes legacy downloads without in
   old.close()
   const db = database(name)
   await db.initialize()
-  const expected = { ...legacy, events: [], purchases: [], items: [{ ...legacyItem, plannedPurchase: false }] }
+  const expected = { ...legacy, events: [], items: [{ ...legacyItem, plannedPurchase: false }], purchases: [{
+    id: 'legacy-current:' + item.id, itemId: item.id, equipmentName: item.name, categoryName: now.categories[0].name,
+    date: legacyItem.purchaseDate, price: legacyItem.purchasePrice, quantity: null, retailer: '', notes: '', recordedAt: '',
+  }] }
   expect(await db.read()).toEqual(expected)
   expect((await db.recovery.get('latest'))?.data).toEqual(expected)
   const imported = parseBackup(JSON.stringify({ ...legacy, schemaVersion: 1, exportedAt: item.created }))
@@ -177,10 +181,10 @@ it('records a partial purchase and clears intent only once the target is reached
   await db.initialize()
   const [item] = (await db.read()).items
   await db.patchItem(item.id, { desired: 5, quantity: 1, plannedPurchase: true, purchasePrice: 12 })
-  await db.recordPurchase(item.id, 3, '2025-01-01', 10)
+  await db.recordPurchase({ item, create: false }, { quantity: 2, date: '2025-01-01', price: 10, retailer: '', notes: '' }, true)
   expect(await db.items.get(item.id)).toMatchObject({ plannedPurchase: true, status: 'Owned', quantity: 3, purchasePrice: 10 })
-  await expect(db.recordPurchase(item.id, 3, '2025-01-01', 10)).rejects.toThrow(/increased/)
-  await db.recordPurchase(item.id, 5, '2025-01-02', 11)
+  await expect(db.recordPurchase({ item, create: false }, { quantity: 0, date: '2025-01-01', price: 10, retailer: '', notes: '' }, true)).rejects.toThrow(/valid quantity/)
+  await db.recordPurchase({ item, create: false }, { quantity: 2, date: '2025-01-02', price: 11, retailer: '', notes: '' }, true)
   expect(await db.items.get(item.id)).toMatchObject({ plannedPurchase: false, status: 'Owned', quantity: 5, purchasePrice: 11, purchaseDate: '2025-01-02' })
 })
 
@@ -340,7 +344,7 @@ it('preserves purchases and service history across merge, archive, deletion and 
   const [source, target] = (await db.read()).items
   await db.saveItem({ ...source, plannedPurchase: true, desired: 4, purchaseDate: '2025-01-01', purchasePrice: 40,
     quantity: 1, interval: 15, nextService: '2025-04-08', lastService: '2025-02-10' })
-  await db.recordPurchase(source.id, 2, '2025-01-15', 30)
+  await db.recordPurchase({ item: source, create: false }, { quantity: 1, date: '2025-01-15', price: 30, retailer: '', notes: '' }, true)
   await db.saveEvent({ ...manual, itemId: source.id, recurrence: null })
   await db.completeService(source.id, '2025-04-08', {
     id: 'calendar-service', itemId: source.id, date: '2025-04-08', notes: 'Changed oil', cost: 15, hours: 90,
@@ -386,4 +390,72 @@ it('persists an active category permutation without changing archived slots or o
   expect({ ...after, categories: before.categories }).toEqual(before)
   expect(parseBackup(JSON.stringify(backup(after)))).toEqual(after)
   await expect(db.saveCategoryOrder(active, active)).rejects.toThrow(/changed elsewhere/)
+})
+
+it('migrates existing purchase summaries and history without fabricating quantities or repeating migration', async () => {
+  const name = randomUUID()
+  const old = new Dexie(name)
+  old.version(4).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId', meta: 'id',
+    recovery: 'id', events: 'id,itemId', purchases: 'id,itemId' })
+  const { purchases: _, ...data } = initialData()
+  const item = data.items[0]
+  Object.assign(item, { purchaseDate: '2025-05-20', purchasePrice: 25, quantity: 15, desired: 20, plannedPurchase: true })
+  const previous = { id: 'previous-receipt', itemId: item.id, equipmentName: item.name, date: '2025-04-20', price: 20 }
+  const legacy = { ...data, purchases: [previous], events: [manual] }
+  await old.table('items').bulkPut(legacy.items)
+  await old.table('categories').bulkPut(legacy.categories)
+  await old.table('events').bulkPut(legacy.events)
+  await old.table('purchases').put(previous)
+  await old.table('meta').put({ id: 'inventory', prefs: legacy.prefs, deletedDefaults: [] })
+  await old.table('recovery').put({ id: 'latest', data: legacy })
+  old.close()
+  const db = database(name)
+  await db.initialize()
+  const data5 = await db.read()
+  expect(data5.items).toEqual(legacy.items)
+  expect(data5.events).toEqual(legacy.events)
+  expect(data5.purchases).toHaveLength(2)
+  expect(data5.purchases).toEqual(expect.arrayContaining([
+    expect.objectContaining({ ...previous, quantity: null }),
+    expect.objectContaining({ date: item.purchaseDate, price: 25, quantity: null }),
+  ]))
+  expect(spending(data5.purchases, actualCents)).toEqual({ total: null, incomplete: 2 })
+  expect(parseBackup(JSON.stringify({ ...legacy, schemaVersion: 4, exportedAt: new Date().toISOString() })).purchases)
+    .toEqual(expect.arrayContaining(data5.purchases))
+  expect((await db.recovery.get('latest'))?.data.purchases).toEqual(expect.arrayContaining(data5.purchases))
+  db.close()
+  const reopened = database(name)
+  await reopened.initialize()
+  expect(await reopened.read()).toEqual(data5)
+})
+
+it('uses a transaction ledger for partial purchases, date corrections and explicit stock reconciliation', async () => {
+  const db = database()
+  await db.initialize()
+  const item = (await db.read()).items[0]
+  const target = { item, create: false }
+  const fields = { quantity: 5, date: '2025-06-12', price: 20, retailer: 'Supply shop', notes: 'Order 40' }
+  await db.planPurchase(target, 20, 25, 'Essential')
+  const first = await db.recordPurchase(target, fields, true)
+  const second = await db.recordPurchase(target, { ...fields, price: 24 }, true)
+  let state = await db.read()
+  expect(spending(state.purchases, actualCents)).toEqual({ total: 22000n, incomplete: 0 })
+  expect(spending(shopping(state.items), plannedCents)).toEqual({ total: 25000n, incomplete: 0 })
+  expect(state.items[0]).toMatchObject({ purchasePrice: 24, quantity: 10, plannedPurchase: true })
+  expect(calendarEntries(state, { from: fields.date, to: fields.date }).filter(event => event.type === 'Purchase')).toHaveLength(2)
+  const historical = await db.recordPurchase(target, { ...fields, quantity: 2, price: 12.34, date: '2025-01-03' }, false)
+  expect(await db.items.get(item.id)).toMatchObject({ purchasePrice: 24, quantity: 10, plannedPurchase: true })
+  await db.editPurchase(historical.id, { ...fields, quantity: 3, date: '2025-01-02' })
+  expect(await db.items.get(item.id)).toMatchObject({ quantity: 10, purchasePrice: 24 })
+  await db.saveItem({ ...(await db.items.get(item.id))!, purchasePrice: 25 })
+  expect((await db.purchases.get(second.id))?.price).toBe(25)
+  expect((await db.purchases.get(first.id))?.price).toBe(20)
+  expect(await db.purchases.count()).toBe(3)
+  await db.deletePurchase(historical.id, 8)
+  expect(await db.items.get(item.id)).toMatchObject({ quantity: 8, purchasePrice: 25 })
+  await db.recordPurchase(target, { ...fields, quantity: 12 }, true)
+  expect(await db.items.get(item.id)).toMatchObject({ quantity: 20, plannedPurchase: false })
+  state = await db.read()
+  expect(parseBackup(JSON.stringify(backup(state)))).toEqual(state)
+  expect(extendedCents(999999999.99, 1000000000)).toBe(99999999999000000000n)
 })

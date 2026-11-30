@@ -85,13 +85,15 @@ test('equipment purchases and service sources stay synchronized with Calendar', 
   await page.getByLabel('Actual unit price (USD)').fill('28')
   await page.getByLabel('Last service date').fill('2026-11-27')
   await page.getByLabel('Recurring interval (days)').fill('14')
-  await page.getByRole('button', { name: 'Add to Purchases', exact: true }).click()
   await page.getByRole('button', { name: 'Save changes' }).click()
   await page.getByRole('link', { name: 'Purchases', exact: true }).click()
-  await page.getByRole('button', { name: 'Mark purchased' }).click()
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.getByRole('button', { name: /^Record a purchase/ }).click()
+  await page.getByLabel('Find existing equipment').fill('fire extinguishers')
+  await page.getByRole('button', { name: equipment, exact: true }).click()
   await page.getByLabel('Actual unit price (USD)').fill('35')
   await page.getByRole('button', { name: 'Save purchase' }).click()
-  await expect(page.getByText(/No purchases planned/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'History', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('link', { name: 'Calendar', exact: true }).click()
   await calendarDay(page, 'Friday, November 27, 2026').click()
   await expect(agenda(page).getByRole('button')).toHaveCount(2)
@@ -131,8 +133,11 @@ test('equipment purchases and service sources stay synchronized with Calendar', 
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Export JSON backup' }).click()
   const backup = JSON.parse(await readFile((await (await download).path())!, 'utf8'))
-  expect(backup.schemaVersion).toBe(4)
-  expect(backup.purchases).toMatchObject([{ date: '2026-11-27', price: 28 }])
+  expect(backup.schemaVersion).toBe(5)
+  expect(backup.purchases).toEqual(expect.arrayContaining([
+    expect.objectContaining({ date: '2026-11-27', price: 28, quantity: null }),
+    expect.objectContaining({ date: '2026-11-26', price: 35, quantity: 1 }),
+  ]))
   expect(backup.services).toEqual(expect.arrayContaining([
     expect.objectContaining({ date, notes: 'Checked bracket and pressure.' }),
     expect.objectContaining({ date: '2026-11-27', notes: '', cost: null, hours: null }),
