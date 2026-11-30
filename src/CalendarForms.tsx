@@ -1,10 +1,13 @@
 import { useState } from 'react'
 import { useInventory } from './context'
-import { applicable, eventTypes, localDate, type Item, type ManualEvent, type Recurrence } from './model'
+import { addDays, applicable, eventTypes, localDate, type Item, type ManualEvent, type Recurrence, type RecurrenceInterval, type EventScope } from './model'
+import { validDate } from './backup'
+import { dateLabel } from './dates'
+import { occurrences, reviseSeries, type Occurrence } from './recurrence'
 import { db } from './storage'
 import { Field } from './ui'
 
-const rules: Record<string, Recurrence> = {
+const rules: Record<string, RecurrenceInterval> = {
   Weekly: { unit: 'days', step: 7 }, Monthly: { unit: 'months', step: 1 },
   'Every three months': { unit: 'months', step: 3 }, 'Every six months': { unit: 'months', step: 6 },
   Annually: { unit: 'months', step: 12 },
@@ -24,49 +27,142 @@ export function EquipmentPicker({ label, selected, select }: {
       </li>) : <li className="muted">No equipment matches.</li>}</ul>}</>
 }
 
-export function EventForm({ date, event, close }: { date: string; event?: ManualEvent; close: (savedDate?: string) => void }) {
+const scopes: Record<EventScope, string> = {
+  one: 'This event only', future: 'This and future events', series: 'Entire series',
+}
+
+type EventFormProps = { date: string; series?: ManualEvent; occurrence?: Occurrence; close: (savedDate?: string) => void }
+
+export function EventForm(props: EventFormProps) {
+  const [scope, setScope] = useState<EventScope>(props.series?.recurrence ? 'one' : 'series')
+  return <div className="panel">
+    <h2>{props.series ? 'Edit event' : 'New event'}</h2>
+    {props.series?.recurrence && <Field label="Apply changes to"><select value={scope} onChange={e => setScope(e.target.value as EventScope)}>
+      {Object.entries(scopes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select></Field>}
+    <EventEditor key={scope} {...props} scope={scope} />
+  </div>
+}
+
+function EventEditor({ date, series, occurrence, scope, close }: EventFormProps & { scope: EventScope }) {
   const { data, run } = useInventory()
+  const event = scope === 'series' ? series : occurrence?.event
+  const rule = series?.recurrence
   const [itemId, setItemId] = useState(event?.itemId ?? null)
   const [type, setType] = useState(event?.type ?? 'Other')
-  const [repeat, setRepeat] = useState(() => !event?.recurrence ? 'Never' : Object.keys(rules).find(key =>
-    rules[key].step === event.recurrence?.step && rules[key].unit === event.recurrence.unit) ?? 'Custom interval')
+  const [start, setStart] = useState(event?.date ?? date)
+  const [repeat, setRepeat] = useState(() => !rule ? 'Never' : Object.keys(rules).find(key =>
+    rules[key].step === rule.step && rules[key].unit === rule.unit) ?? 'Custom interval')
+  const [unit, setUnit] = useState<RecurrenceInterval['unit']>(rule?.unit ?? 'days')
+  const [step, setStep] = useState(rule?.step ?? 1)
+  const [basis, setBasis] = useState<Recurrence['basis']>(rule?.basis ?? 'scheduled')
+  const [end, setEnd] = useState(rule?.until ? 'date' : rule?.count ? 'count' : 'never')
+  const [until, setUntil] = useState(rule?.until ?? '')
+  const [count, setCount] = useState(rule?.count ? Math.max(1, rule.count - (scope === 'future' ? occurrence?.index ?? 0 : 0)) : 5)
   const [busy, setBusy] = useState(false)
   const item = data.items.find(record => record.id === itemId)
+  const interval = repeat === 'Custom interval' ? { unit, step } : rules[repeat]
+  const recurrence: Recurrence | null = interval && scope !== 'one' ? {
+    ...interval, basis, until: end === 'date' ? until : '', count: end === 'count' ? count : null,
+  } : null
+  const anchorDay = series && start === event?.date && (scope === 'series' || (rule?.basis === 'scheduled' && rule.unit === 'months'))
+    ? series.anchorDay : Number(start.slice(8))
+  const previewDraft: ManualEvent = {
+    id: 'preview', title: '', date: start, type, itemId, equipmentName: '', notes: '',
+    recurrence, anchorDay, cutoff: null, exceptions: [],
+  }
+  const previewSeries = series && occurrence ? reviseSeries(previewDraft, series, occurrence.index, scope) : previewDraft
+  const preview = recurrence && validDate(start) && (end !== 'date' || (validDate(until) && until >= start)) &&
+      (end !== 'count' || count >= 1) && interval.step >= 1 && interval.step <= 365
+    ? occurrences(previewSeries, { from: addDays(start, 1), to: '9999-12-31' }, 4, true)
+    : []
+  return <form onSubmit={async e => {
+    e.preventDefault()
+    if (busy) return
+    const fields = new FormData(e.currentTarget)
+    const next: ManualEvent = {
+      id: series?.id ?? crypto.randomUUID(), title: String(fields.get('title')).trim(), type, date: start,
+      notes: String(fields.get('notes')), itemId, equipmentName: item?.name ?? (event?.itemId === null ? event.equipmentName : ''),
+      recurrence, anchorDay, cutoff: null, exceptions: [],
+    }
+    setBusy(true)
+    try {
+      if (await run(() => series && occurrence ? db.editEvent(series.id, occurrence.index, scope, next) : db.saveEvent(next), 'Event saved.')) close(start)
+    } finally { setBusy(false) }
+  }}>
+    <Field label="Event name"><input required name="title" defaultValue={event?.title} /></Field>
+    <div className="form-grid">
+      <Field label="Event type"><select value={type} onChange={e => setType(e.target.value as ManualEvent['type'])}>{eventTypes.map(value => <option key={value}>{value}</option>)}</select></Field>
+      <Field label="Event date"><input required type="date" value={start} onChange={e => setStart(e.target.value)} /></Field>
+    </div>
+    <EquipmentPicker label="Find equipment (optional)" selected={item} select={next => setItemId(next?.id ?? null)} />
+    {item && <button className="text-button" type="button" onClick={() => setItemId(null)}>Remove equipment link</button>}
+    {scope !== 'one' && <Field label="Repeat"><select value={repeat} onChange={e => setRepeat(e.target.value)}>
+      {['Never', ...Object.keys(rules), 'Custom interval'].map(value => <option key={value}>{value}</option>)}
+    </select></Field>}
+    {scope !== 'one' && repeat === 'Custom interval' && <div className="form-grid">
+      <Field label="Repeat every"><input type="number" required min="1" max="365" value={Number.isFinite(step) ? step : ''} onChange={e => setStep(e.target.valueAsNumber)} /></Field>
+      <Field label="Interval unit"><select value={unit} onChange={e => setUnit(e.target.value as typeof unit)}><option value="days">Days</option><option value="months">Months</option></select></Field>
+    </div>}
+    {recurrence && <>
+      <fieldset className="repeat-basis"><legend>Repeat based on</legend>
+        <label className="switch"><input type="radio" name="basis" checked={basis === 'scheduled'} onChange={() => setBasis('scheduled')} />Scheduled date</label>
+        <label className="switch"><input type="radio" name="basis" checked={basis === 'completion'} onChange={() => setBasis('completion')} />Actual completion date</label>
+      </fieldset>
+      <Field label="End repeat"><select value={end} onChange={e => setEnd(e.target.value)}>
+        <option value="never">Never</option><option value="date">On a date</option><option value="count">After a number of occurrences</option>
+      </select></Field>
+      {end === 'date' && <Field label="Repeat through"><input type="date" min={start} required value={until} onChange={e => setUntil(e.target.value)} /></Field>}
+      {end === 'count' && <Field label="Number of occurrences"><input type="number" required min="1" max="10000000" value={Number.isFinite(count) ? count : ''} onChange={e => setCount(e.target.valueAsNumber)} /></Field>}
+      {!!preview.length && <div className="panel"><h3>Next occurrences</h3><ul className="plain-list">{preview.map(value =>
+        <li className="line" key={value.index}><span>{dateLabel(value.event.date, { dateStyle: 'medium' })}</span>
+          <small className="muted">{value.status === 'projected' ? 'Projected' : 'Scheduled'}</small></li>)}</ul></div>}
+    </>}
+    <Field label="Event notes (optional)"><textarea name="notes" rows={3} defaultValue={event?.notes} /></Field>
+    <div className="actions"><button className="primary" disabled={busy}>Save event</button><button className="secondary" type="button" onClick={() => close()}>Cancel</button></div>
+  </form>
+}
+
+export function EventCompletionForm({ series, occurrence, close }: { series: ManualEvent; occurrence: Occurrence; close: () => void }) {
+  const { run } = useInventory()
+  const [busy, setBusy] = useState(false)
   return <form className="panel" onSubmit={async e => {
     e.preventDefault()
     if (busy) return
     const fields = new FormData(e.currentTarget)
-    const nextDate = String(fields.get('date'))
-    const recurrence = repeat === 'Custom interval'
-      ? { unit: fields.get('unit') as Recurrence['unit'], step: Number(fields.get('step')) }
-      : rules[repeat] ?? null
-    const next: ManualEvent = {
-      id: event?.id ?? crypto.randomUUID(), title: String(fields.get('title')).trim(), type, date: nextDate,
-      notes: String(fields.get('notes')), itemId, equipmentName: item?.name ?? (event?.itemId === null ? event.equipmentName : ''),
-      completedDate: '', recurrence, anchorDay: nextDate === event?.date ? event.anchorDay : Number(nextDate.slice(8)),
-    }
     setBusy(true)
-    try { if (await run(() => db.saveEvent(next), 'Event saved.')) close(nextDate) }
-    finally { setBusy(false) }
+    try {
+      if (await run(() => db.completeEvent(series.id, occurrence.index, String(fields.get('date')), String(fields.get('notes')),
+        occurrence.status === 'completed', occurrence.scheduledDate), 'Completion saved.')) close()
+    } finally { setBusy(false) }
   }}>
-    <h2>{event ? 'Edit event' : 'New event'}</h2>
-    <Field label="Event name"><input required name="title" defaultValue={event?.title} /></Field>
-    <div className="form-grid">
-      <Field label="Event type"><select value={type} onChange={e => setType(e.target.value as ManualEvent['type'])}>{eventTypes.map(value => <option key={value}>{value}</option>)}</select></Field>
-      <Field label="Event date"><input required name="date" type="date" defaultValue={event?.date ?? date} /></Field>
-    </div>
-    <EquipmentPicker label="Find equipment (optional)" selected={item} select={next => setItemId(next?.id ?? null)} />
-    {item && <button className="text-button" type="button" onClick={() => setItemId(null)}>Remove equipment link</button>}
-    <Field label="Repeat"><select value={repeat} onChange={e => setRepeat(e.target.value)}>
-      {['Never', ...Object.keys(rules), 'Custom interval'].map(value => <option key={value}>{value}</option>)}
-    </select></Field>
-    {repeat === 'Custom interval' && <div className="form-grid">
-      <Field label="Repeat every"><input type="number" required min="1" max="365" name="step" defaultValue={event?.recurrence?.step ?? 1} /></Field>
-      <Field label="Interval unit"><select name="unit" defaultValue={event?.recurrence?.unit ?? 'days'}><option value="days">Days</option><option value="months">Months</option></select></Field>
-    </div>}
-    <Field label="Event notes (optional)"><textarea name="notes" rows={3} defaultValue={event?.notes} /></Field>
-    <div className="actions"><button className="primary" disabled={busy}>Save event</button><button className="secondary" type="button" onClick={() => close()}>Cancel</button></div>
+    <h2>{occurrence.status === 'completed' ? 'Correct completion' : 'Complete event'}</h2>
+    <p>{occurrence.event.title}</p>
+    <Field label="Actual completion date"><input name="date" type="date" required max={localDate()} defaultValue={occurrence.completedDate ?? localDate()} /></Field>
+    <Field label="Completion notes (optional)"><textarea name="notes" defaultValue={occurrence.completionNotes} rows={3} /></Field>
+    <div className="actions"><button className="primary" disabled={busy}>Save completion</button><button className="secondary" type="button" onClick={close}>Cancel</button></div>
   </form>
+}
+
+export function DeleteEventForm({ series, occurrence, close }: { series: ManualEvent; occurrence: Occurrence; close: () => void }) {
+  const { run } = useInventory()
+  const [busy, setBusy] = useState(false)
+  async function remove(scope: EventScope) {
+    if (busy || (scope === 'series' && !confirm('Delete the entire series schedule? Completed history will be kept.'))) return
+    setBusy(true)
+    try { if (await run(() => db.removeEvent(series.id, occurrence.index, scope), 'Event schedule updated.')) close() }
+    finally { setBusy(false) }
+  }
+  return <div className="panel">
+    <h2>Delete recurring event</h2>
+    <p className="muted">Completed history is kept.</p>
+    <div className="actions">
+      <button className="danger" disabled={busy} onClick={() => void remove('one')}>Delete this event only</button>
+      <button className="danger" disabled={busy} onClick={() => void remove('future')}>Delete this and future events</button>
+      <button className="danger" disabled={busy} onClick={() => void remove('series')}>Delete entire series</button>
+      <button className="secondary" onClick={close}>Cancel</button>
+    </div>
+  </div>
 }
 
 export function ScheduleForm({ date, item: initial, close }: { date: string; item?: Item; close: (date?: string) => void }) {

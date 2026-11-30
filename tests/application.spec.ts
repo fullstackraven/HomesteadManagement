@@ -150,7 +150,7 @@ test('backs up, rejects invalid imports, replaces explicitly, and preserves the 
   expect(data.items).toHaveLength(528)
   expect(data.prefs.lastBackup).toBeTruthy()
   const input = page.getByLabel('Import JSON backup', { exact: true })
-  await input.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{"schemaVersion":4}') })
+  await input.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{"schemaVersion":5}') })
   await expect(page.getByRole('alert')).toHaveText(/Unsupported backup schema version/)
   await expect(page.getByRole('heading', { name: 'Import preview' })).toHaveCount(0)
   await page.getByRole('link', { name: 'Inventory' }).click()

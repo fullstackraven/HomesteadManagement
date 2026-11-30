@@ -20,12 +20,22 @@ export type Item = {
 export type Service = { id: string; itemId: string | null; equipmentName?: string; date: string; notes: string; cost: number | null; hours: number | null }
 export const eventTypes = ['Purchase', 'Maintenance', 'Cleaning', 'Repair', 'Replacement', 'Inspection', 'Other'] as const
 export type EventType = typeof eventTypes[number]
-export type Recurrence = { unit: 'days' | 'months'; step: number }
-export type ManualEvent = {
-  id: string; title: string; type: EventType; date: string; notes: string
-  itemId: string | null; equipmentName: string; completedDate: string
-  recurrence: Recurrence | null; anchorDay: number
+export type RecurrenceInterval = { unit: 'days' | 'months'; step: number }
+export type Recurrence = RecurrenceInterval & { basis: 'scheduled' | 'completion'; until: string; count: number | null }
+export type EventFields = {
+  title: string; type: EventType; date: string; notes: string; itemId: string | null; equipmentName: string
 }
+export type LegacyEvent = EventFields & {
+  id: string; completedDate: string; recurrence: RecurrenceInterval | null; anchorDay: number
+}
+export type OccurrenceException =
+  { index: number; scheduledDate: string; kind: 'delete' | 'skip' } |
+  { index: number; scheduledDate: string; kind: 'override'; event: EventFields } |
+  { index: number; scheduledDate: string; kind: 'complete'; event: EventFields; completedDate: string; completionNotes: string }
+export type ManualEvent = EventFields & {
+  id: string; recurrence: Recurrence | null; anchorDay: number; cutoff: number | null; exceptions: OccurrenceException[]
+}
+export type EventScope = 'one' | 'future' | 'series'
 export type PurchaseHistory = { id: string; itemId: string | null; equipmentName: string; date: string; price: number | null }
 export type Preferences = {
   appearance: 'System' | 'Light' | 'Dark'; page: Page; sort: Sort; priority: Priority | 'All'

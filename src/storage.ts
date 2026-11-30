@@ -1,7 +1,8 @@
 import Dexie, { type Table } from 'dexie'
 import { validDate, validEvent, validItem } from './backup'
-import { applyService, nextOccurrence, purchaseSnapshot } from './calendar'
-import { initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type ManualEvent, type PurchaseHistory, type Preferences, defaultPrefs } from './model'
+import { applyService, purchaseSnapshot } from './calendar'
+import { eventFields, migrateEvent, occurrenceAt, reviseSeries } from './recurrence'
+import { initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type PurchaseHistory, type Preferences, defaultPrefs } from './model'
 
 interface Meta { id: 'inventory'; prefs: Preferences; deletedDefaults: string[] }
 export class InventoryDatabase extends Dexie {
@@ -28,6 +29,13 @@ export class InventoryDatabase extends Dexie {
         snapshot.data.events = []
         snapshot.data.purchases = []
       }))
+    this.version(4).upgrade(async transaction => {
+      const events = transaction.table<LegacyEvent>('events')
+      const records = await events.toArray()
+      await transaction.table<ManualEvent>('events').bulkPut(records.map(migrateEvent))
+      await transaction.table<{ data: Omit<Data, 'events'> & { events: LegacyEvent[] } }>('recovery')
+        .toCollection().modify(snapshot => { Object.assign(snapshot.data, { events: snapshot.data.events.map(migrateEvent) }) })
+    })
   }
 
   async read(): Promise<Data> {
@@ -108,31 +116,93 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
+  private async validateEventLink(event: EventFields) {
+    if (!event.itemId) return
+    const item = await this.items.get(event.itemId)
+    if (!item || (event.type === 'Maintenance' && (item.archived || item.status === 'Not Applicable'))) {
+      throw new Error('Choose active equipment for this event.')
+    }
+  }
+
   async saveEvent(event: ManualEvent) {
     await this.transaction('rw', this.events, this.items, async () => {
-      const item = event.itemId ? await this.items.get(event.itemId) : undefined
-      if (!validEvent(event) || (event.itemId && !item)) throw new Error('Enter valid Calendar event details.')
-      if (event.type === 'Maintenance' && item && (item.archived || item.status === 'Not Applicable')) {
-        throw new Error('Choose active equipment for maintenance.')
-      }
-      const current = await this.events.get(event.id)
-      if (current?.completedDate) throw new Error('This event is already complete.')
-      await this.events.put(event)
+      if (!validEvent(event)) throw new Error('Enter valid Calendar event details.')
+      await this.validateEventLink(event)
+      await this.events.add(event)
     })
   }
 
-  async completeEvent(id: string, completedDate = localDate()) {
-    await this.transaction('rw', this.events, async () => {
-      const event = await this.events.get(id)
-      if (!event || event.completedDate) return
-      if (!validDate(completedDate)) throw new Error('Enter a valid completion date.')
-      const date = nextOccurrence(event, completedDate)
-      await this.events.update(id, { completedDate })
-      if (date) {
-        await this.events.add({ ...event, id: crypto.randomUUID(), date, completedDate: '',
-          anchorDay: event.type === 'Maintenance' ? Number(completedDate.slice(8)) : event.anchorDay })
+  async editEvent(id: string, index: number, scope: EventScope, draft: ManualEvent) {
+    await this.transaction('rw', this.events, this.items, async () => {
+      const series = await this.events.get(id)
+      const current = series && occurrenceAt(series, index)
+      if (!series || !current || current.status === 'completed' || current.status === 'skipped') {
+        throw new Error('This occurrence can no longer be edited.')
+      }
+      if (!validEvent(draft)) throw new Error('Enter valid Calendar event details.')
+      await this.validateEventLink(draft)
+      if (scope === 'one' && series.recurrence) {
+        await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index),
+          { kind: 'override', index, scheduledDate: current.scheduledDate, event: eventFields(draft) }] })
+      } else if (scope === 'future' && index > 0 && series.recurrence) {
+        const successor = reviseSeries({ ...draft, id: crypto.randomUUID() }, series, index, scope)
+        await this.events.put({ ...series, cutoff: index, exceptions: series.exceptions.filter(e => e.index < index) })
+        await this.events.add(successor)
+      } else {
+        await this.events.put(reviseSeries({ ...draft, id }, series, index, scope))
       }
     })
+  }
+
+  async completeEvent(id: string, index: number, completedDate: string, completionNotes = '', correct = false, expectedDate?: string) {
+    await this.transaction('rw', this.events, async () => {
+      if (!validDate(completedDate) || completedDate > localDate()) throw new Error('Enter a completion date no later than today.')
+      const series = await this.events.get(id)
+      const current = series && occurrenceAt(series, index)
+      if (!series || !current || (expectedDate && expectedDate !== current.scheduledDate)) {
+        throw new Error('This occurrence has changed. Reopen it to try again.')
+      }
+      if (current.status === 'completed' && !correct) return
+      if (current.status !== 'scheduled' && !(correct && current.status === 'completed')) {
+        throw new Error('Only the current scheduled occurrence can be completed.')
+      }
+      if (series.recurrence?.basis === 'completion' && series.exceptions.some(e =>
+        e.kind === 'complete' && ((e.index < index && e.completedDate > completedDate) ||
+          (e.index > index && e.completedDate < completedDate)))) {
+        throw new Error('The completion date must stay in order with the recorded history.')
+      }
+      const completion: OccurrenceException = { kind: 'complete', index, scheduledDate: current.scheduledDate,
+        event: current.event, completedDate, completionNotes }
+      await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index), completion] })
+    })
+  }
+
+  async removeEvent(id: string, index: number, scope: EventScope, skip = false) {
+    await this.transaction('rw', this.events, async () => {
+      const series = await this.events.get(id)
+      const current = series && occurrenceAt(series, index)
+      if (!series || !current) return
+      if (scope === 'one' && current.status === 'completed') throw new Error('Completed history is preserved.')
+      if (!series.recurrence && !series.exceptions.length) { await this.events.delete(id); return }
+      if (scope === 'one') {
+        await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index),
+          { kind: skip ? 'skip' : 'delete', index, scheduledDate: current.scheduledDate }] })
+      } else {
+        const cutoff = scope === 'series' ? 0 : index
+        await this.events.put({ ...series, cutoff, exceptions: series.exceptions.filter(e => e.kind === 'complete' || e.index < cutoff) })
+      }
+    })
+  }
+
+  private async relinkEvents(previous: Item, destination: Item | null) {
+    const reassign = <T extends EventFields>(event: T): T => event.itemId === previous.id
+      ? { ...event, itemId: destination?.id ?? null, equipmentName: destination?.name ?? previous.name } : event
+    const changed = (await this.events.toArray()).filter(series => series.itemId === previous.id ||
+      series.exceptions.some(exception => 'event' in exception && exception.event.itemId === previous.id))
+    await this.events.bulkPut(changed.map(series => ({
+      ...reassign(series), exceptions: series.exceptions.map(exception => 'event' in exception
+        ? { ...exception, event: reassign(exception.event) } : exception),
+    })))
   }
 
   private async preserveLegacyService(item: Item, destination: string | null, other?: Item) {
@@ -168,7 +238,7 @@ export class InventoryDatabase extends Dexie {
       if (!target.purchaseDate && source.purchaseDate) merged.purchasePrice = source.purchasePrice
       if (target.lastService) await this.preserveLegacyService(source, targetId, target)
       await this.purchases.where('itemId').equals(sourceId).modify({ itemId: targetId })
-      await this.events.where('itemId').equals(sourceId).modify({ itemId: targetId })
+      await this.relinkEvents(source, target)
       await this.items.put(merged)
       await this.items.update(sourceId, { archived: true, plannedPurchase: false, purchaseDate: '', lastService: '', nextService: '', modified: merged.modified })
       await this.services.where('itemId').equals(sourceId).modify({ itemId: targetId })
@@ -187,7 +257,7 @@ export class InventoryDatabase extends Dexie {
       await this.preserveLegacyService(current, null)
       await this.services.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
       await this.purchases.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
-      await this.events.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
+      await this.relinkEvents(current, null)
       await this.items.delete(item.id)
     })
   }
