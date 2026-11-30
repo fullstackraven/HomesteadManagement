@@ -1,4 +1,4 @@
-import type { Item } from './model'
+import type { Category, Item } from './model'
 
 export const species = ['Sheep', 'Pig', 'Chicken', 'Turkey', 'Cattle', 'Goat', 'Duck', 'Goose', 'Rabbit', 'Other'] as const
 export const sexes = ['Unknown', 'Female', 'Male', 'Mixed'] as const
@@ -79,3 +79,6 @@ export function livestockTitle(record: LivestockRecord) {
   if (record.kind === 'movement') return record.movement
   return 'Weight recorded'
 }
+
+export const livestockParent = (category: Category) =>
+  category.livestockRoot === true || category.name.trim().toLowerCase() === 'livestock'
