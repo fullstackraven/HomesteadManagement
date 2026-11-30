@@ -1,88 +1,171 @@
-import { useState } from 'react'
-import { Pin } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ChevronRight, Pin, Plus, Receipt, ShoppingCart } from 'lucide-react'
+import { ContextMenu } from './ContextMenu'
 import { useInventory } from './context'
-import { applicable, knownTotal, localDate, money, priorities, shopping, sortItems, sorts, unitsNeeded, type Item, type Sort } from './model'
+import { download, plannedCsv, purchaseCsv } from './backup'
+import { localDate, priorities, shopping, unitsNeeded, type PurchaseTransaction } from './model'
+import { actualCents, moneyCents, plannedCents, spending } from './purchaseLedger'
+import { PurchasePlanForm, PurchaseRecordForm } from './PurchaseForms'
+import { historySorts, PurchaseHistoryList, PurchaseTransactionDetails, type HistorySort } from './PurchaseHistory'
 import { db } from './storage'
-import { Empty, Field } from './ui'
-import { QuickAdd } from './QuickAdd'
+import { Empty } from './ui'
 
-export function Purchases() {
-  const { data, copy, exportCsv, openItem, run } = useInventory()
-  const [sort, setSort] = useState<Sort>('Priority')
-  const [recording, setRecording] = useState('')
+export type PurchaseFocus = { mode: 'plan' | 'record' | 'history' | 'essentials'; itemId: string }
+const plannedSorts = ['Priority', 'Equipment name', 'Estimated remaining cost', 'Category'] as const
+type PlannedSort = typeof plannedSorts[number]
+type Panel = { mode: 'plan' | 'record' | 'estimate' | 'details'; id?: string }
+
+export function Purchases({ focus }: { focus?: PurchaseFocus }) {
+  const { data, copy, openItem, run } = useInventory()
+  const [segment, setSegment] = useState<'planned' | 'history'>(() =>
+    focus?.mode === 'history' || (!focus && history.state?.purchaseSegment === 'history') ? 'history' : 'planned')
+  const [linked, setLinked] = useState(focus?.mode === 'history' ? focus.itemId : '')
+  const [panel, setPanel] = useState<Panel | undefined>(focus?.mode === 'plan' || focus?.mode === 'record' ? { mode: focus.mode, id: focus.itemId } : undefined)
   const [adding, setAdding] = useState(false)
-  const [creating, setCreating] = useState(false)
-  const [query, setQuery] = useState('')
-  const purchases = sortItems(shopping(data.items), sort, data.categories).sort((a, b) => Number(b.pinned) - Number(a.pinned))
-  const groups = priorities.map(priority => ({
-    priority, items: purchases.filter(item => item.priority === priority),
-  })).filter(group => group.items.length)
-  const ordered = groups.flatMap(group => group.items)
-  const total = knownTotal(ordered, item => item.estimatedCost, unitsNeeded)
-  const results = query.trim() ? applicable(data.items).filter(item => !item.plannedPurchase &&
-    item.name.toLowerCase().includes(query.trim().toLowerCase())) : []
-  function closePicker() {
+  const [menu, setMenu] = useState('')
+  const [period, setPeriod] = useState<string>(() => {
+    if (focus) return focus.mode === 'history' ? 'all' : 'year'
+    const saved: unknown = history.state?.purchasePeriod
+    return typeof saved === 'string' && /^(month|year|all|\d{4})$/.test(saved) ? saved : 'year'
+  })
+  const [plannedSort, setPlannedSort] = useState<PlannedSort>('Priority')
+  const [historySort, setHistorySort] = useState<HistorySort>('Newest first')
+  const [recent, setRecent] = useState('')
+  const today = localDate()
+  const year = today.slice(0, 4)
+  const years = [...new Set([...data.purchases.map(record => record.date.slice(0, 4)), period]
+    .filter(value => /^\d{4}$/.test(value) && value < year))].sort().reverse()
+  const matchesPeriod = (record: PurchaseTransaction) => period === 'all' || record.date.startsWith(
+    period === 'month' ? today.slice(0, 7) : period === 'year' ? year : period)
+  const filtered = data.purchases.filter(matchesPeriod)
+  const visibleHistory = linked ? filtered.filter(record => record.itemId === linked) : filtered
+  const categories = new Map(data.categories.map(category => [category.id, category.name]))
+  const planned = shopping(data.items)
+  const grouped = priorities.map(priority => ({ priority, items: planned.filter(item => item.priority === priority).sort((a, b) => {
+    const pinned = Number(b.pinned) - Number(a.pinned)
+    const byName = a.name.localeCompare(b.name)
+    if (pinned) return pinned
+    if (plannedSort === 'Category') return (categories.get(a.categoryId) ?? '').localeCompare(categories.get(b.categoryId) ?? '') || byName
+    if (plannedSort === 'Estimated remaining cost') {
+      const left = plannedCents(a), right = plannedCents(b)
+      return left === right ? byName : left === null ? 1 : right === null || left > right ? -1 : 1
+    }
+    return plannedSort === 'Equipment name' ? byName : 0
+  }) })).filter(group => group.items.length)
+  const ordered = grouped.flatMap(group => group.items)
+  const actual = spending(filtered, actualCents)
+  const estimate = spending(ordered, plannedCents)
+  const item = data.items.find(item => item.id === panel?.id)
+  const record = data.purchases.find(record => record.id === panel?.id)
+
+  useEffect(() => {
+    if (focus?.mode === 'essentials') document.getElementById('essential-purchases')?.scrollIntoView({ block: 'start' })
+  }, [focus])
+
+  useEffect(() => {
+    history.replaceState({ ...history.state, purchaseSegment: segment, purchasePeriod: period }, '')
+  }, [segment, period])
+
+  useEffect(() => {
+    if (recent && data.purchases.some(record => record.id === recent)) {
+      document.getElementById('purchase-' + recent)?.scrollIntoView({ block: 'nearest' })
+      setRecent('')
+    }
+  }, [recent, data.purchases])
+
+  function switchSegment(next: typeof segment) {
+    setSegment(next)
+    setPanel(undefined)
     setAdding(false)
-    setCreating(false)
-    setQuery('')
+    setMenu('')
   }
+  function showSaved(saved?: PurchaseTransaction) {
+    setPanel(undefined)
+    if (!saved) return
+    setSegment('history')
+    if (linked !== saved.itemId) setLinked('')
+    if (!matchesPeriod(saved)) setPeriod(saved.date.startsWith(year) ? 'year' : saved.date.slice(0, 4))
+    setRecent(saved.id)
+  }
+  const apply = (id: string, patch: Parameters<typeof db.patchItem>[1]) => void run(() => db.patchItem(id, patch))
+  const periodLabel = period === 'all' ? 'All time' : period === 'month' ? 'This month' : 'In ' + (period === 'year' ? year : period)
   return <>
-    <div className="title-line"><h1>Purchases</h1><button className="primary" aria-expanded={adding} onClick={() => adding ? closePicker() : setAdding(true)}>Add Purchase</button></div>
-    {adding && <section className="panel"><h2>Add to Purchases</h2>
-      {creating ? <QuickAdd planned onAdd={closePicker} cancel={() => setCreating(false)} /> : <>
-        <Field label="Find existing equipment"><input type="search" value={query} onChange={event => setQuery(event.target.value)} /></Field>
-        {query.trim() && (results.length ? <ul className="plain-list">{results.slice(0, 10).map(item => <li key={item.id} className="line">
-          <span>{item.name}<small className="purchase-category muted">{data.categories.find(c => c.id === item.categoryId)?.name}</small></span>
-          <button className="secondary" aria-label={'Add ' + item.name + ' to Purchases'} onClick={async () => {
-            if (await run(() => db.patchItem(item.id, { plannedPurchase: true }), 'Purchase planned.')) closePicker()
-          }}>Add</button>
-        </li>)}</ul> : <Empty>No eligible equipment matches.</Empty>)}
-        {results.length > 10 && <p className="muted">Showing 10 matches. Refine your search for more specific results.</p>}
-        <div className="actions"><button className="secondary" onClick={() => setCreating(true)}>Create new equipment</button><button className="secondary" onClick={closePicker}>Cancel</button></div>
-      </>}
-    </section>}
-    <div className="summary"><strong>{purchases.some(item => item.estimatedCost !== null && unitsNeeded(item) > 0) ? money(total.amount) : '—'}</strong>
-      <span>Estimated outstanding purchase cost</span>
-      <small>{total.unknown} {total.unknown === 1 ? 'item without a price' : 'items without prices'}</small></div>
-    <Field label="Sort purchases"><select value={sort} onChange={e => setSort(e.target.value as Sort)}>{sorts.map(value => <option key={value}>{value}</option>)}</select></Field>
-    <div className="actions"><button className="secondary" onClick={() => copy(ordered, 'purchases')}>Copy purchasing list</button><button className="secondary" onClick={() => exportCsv(ordered)}>Export purchases CSV</button></div>
-    {!groups.length && <Empty>No purchases planned. Use Add Purchase to plan your first item.</Empty>}
-    {groups.map(({ priority, items }) => <section className="subsection" id={priority === 'Essential' ? 'essential-purchases' : undefined} key={priority}>
-      <h2>{priority} purchases <small className="count">{items.length}</small></h2>
-      <ul className="plain-list">{items.map(item =>
-        <li key={item.id} className="purchase-row">
-          <div className="line"><button className="text-button item-link" onClick={() => openItem(item)}>{item.name}</button>
-            <button className="icon" aria-label={(item.pinned ? 'Unpin ' : 'Pin ') + item.name} aria-pressed={item.pinned} onClick={() => void run(() => db.patchItem(item.id, { pinned: !item.pinned }))}><Pin size={18} /></button></div>
-          <small className="muted">{data.categories.find(c => c.id === item.categoryId)?.name} · {item.estimatedCost === null ? 'Price unknown' : money(item.estimatedCost) + ' per unit'} · {unitsNeeded(item)} remaining</small>
-          {recording === item.id ? <PurchaseForm item={item} close={() => setRecording('')} /> :
-            <div className="actions compact">
-              <button className="secondary" onClick={() => setRecording(item.id)}>Mark purchased</button>
-              <button className="secondary" onClick={() => openItem(item)}>Edit estimate</button>
-              <button className="secondary" onClick={() => void run(() => db.patchItem(item.id, { plannedPurchase: false }), 'Purchase removed.')}>Remove from Purchases</button>
-              <button className="secondary" onClick={() => void run(() => db.patchItem(item.id, { status: 'Not Applicable', plannedPurchase: false }))}>Not applicable</button>
-            </div>}
-        </li>)}</ul>
-    </section>)}
+    <div className="title-line"><h1>Purchases</h1>
+      <div className="inventory-header-actions">
+        <ContextMenu label="Purchase actions" open={menu === 'page'} change={open => { setMenu(open ? 'page' : ''); setAdding(false) }}>
+          {(segment === 'planned' ? plannedSorts : historySorts).map(sort => <button key={sort} role="menuitemradio"
+            aria-checked={sort === (segment === 'planned' ? plannedSort : historySort)} onClick={() => {
+              if (segment === 'planned') setPlannedSort(sort as PlannedSort)
+              else setHistorySort(sort as HistorySort)
+            }}>{sort}</button>)}
+          {segment === 'planned' ? <>
+            <button role="menuitem" onClick={() => copy(ordered, 'purchases')}>Copy purchasing list</button>
+            <button role="menuitem" onClick={() => void run(() => download(plannedCsv(ordered, data), `HomesteadManagement-Planned-${today}.csv`,
+              'text/csv;charset=utf-8'), 'Planned CSV download started.')}>Export planned CSV</button>
+          </> : <button role="menuitem" onClick={() => void run(() => download(purchaseCsv(visibleHistory), `HomesteadManagement-History-${today}.csv`,
+            'text/csv;charset=utf-8'), 'History CSV download started.')}>Export history CSV</button>}
+        </ContextMenu>
+        <button className="primary purchase-add" aria-expanded={adding} onClick={() => { setAdding(!adding); setPanel(undefined); setMenu('') }}><Plus size={17} /> Add</button>
+      </div>
+    </div>
+    {adding && <div className="inset purchase-add-options">
+      <button className="history-row" onClick={() => { setAdding(false); setPanel({ mode: 'plan' }) }}>
+        <ShoppingCart size={19} /><span><strong>Plan a purchase</strong><small>Add equipment you intend to buy</small></span><ChevronRight size={16} />
+      </button>
+      <button className="history-row" onClick={() => { setAdding(false); setPanel({ mode: 'record' }) }}>
+        <Receipt size={19} /><span><strong>Record a purchase</strong><small>Log equipment you already bought</small></span><ChevronRight size={16} />
+      </button>
+    </div>}
+    {(panel?.mode === 'plan' || panel?.mode === 'estimate') && <PurchasePlanForm key={panel.mode + (panel.id ?? '')}
+      item={item} fixed={panel.mode === 'estimate'} close={saved => { setPanel(undefined); if (saved) setSegment('planned') }} />}
+    {panel?.mode === 'record' && <PurchaseRecordForm key={panel.id ?? 'new'} item={item} fixed={!!panel.id} close={showSaved} />}
+    {panel?.mode === 'details' && record && <PurchaseTransactionDetails key={record.id} record={record} close={showSaved} />}
+    <div className="purchase-summaries">
+      <section className="purchase-summary actual-summary" aria-label="Actual spending"><h2>Actual spending</h2>
+        <strong>{moneyCents(actual.total)}</strong><small>{periodLabel} · {filtered.length} {filtered.length === 1 ? 'purchase' : 'purchases'}</small>
+        {!!actual.incomplete && <small>{actual.incomplete} incomplete · known totals only</small>}</section>
+      <section className="purchase-summary" aria-label="Planned spending"><h2>Planned spending</h2>
+        <strong>{moneyCents(estimate.total)}</strong><small>{planned.length} planned {planned.length === 1 ? 'item' : 'items'}</small>
+        {!!estimate.incomplete && <small>{estimate.incomplete} without an estimate</small>}</section>
+    </div>
+    <label className="line spending-period"><span>Spending period</span><select value={period} onChange={e => setPeriod(e.target.value)}>
+      <option value="month">This month</option><option value="year">This year</option>
+      {years.map(value => <option key={value}>{value}</option>)}<option value="all">All time</option>
+    </select></label>
+    <div className="segmented purchase-tabs" aria-label="Purchase view" role="group">
+      <button aria-pressed={segment === 'planned'} onClick={() => switchSegment('planned')}>Planned ({planned.length})</button>
+      <button aria-pressed={segment === 'history'} onClick={() => switchSegment('history')}>History</button>
+    </div>
+    {segment === 'planned' ? <>
+      {!grouped.length && <Empty>No purchases planned.</Empty>}
+      {grouped.map(({ priority, items }) => {
+        const subtotal = spending(items, plannedCents)
+        return <section className="subsection purchase-group" id={priority === 'Essential' ? 'essential-purchases' : undefined} key={priority}>
+          <div className="line purchase-group-head"><h2>{priority} <small className="muted">{items.length} {items.length === 1 ? 'item' : 'items'}</small></h2>
+            <div><strong>{subtotal.total === null ? 'Estimate unknown' : moneyCents(subtotal.total)}</strong>
+              {subtotal.total !== null && !!subtotal.incomplete && <small className="muted">{subtotal.incomplete} without an estimate</small>}</div></div>
+          <ul className="plain-list">{items.map(item => <li key={item.id} className="purchase-row">
+            <div><button className="text-button item-link" onClick={() => openItem(item)}>{item.name}
+              {item.pinned && <Pin size={14} aria-label="Pinned" />}</button>
+              <small className="muted purchase-category">{categories.get(item.categoryId)}</small>
+              <small className="muted">{unitsNeeded(item)} remaining</small></div>
+            <div className="purchase-row-end"><strong>{moneyCents(plannedCents(item))}</strong>
+              <ContextMenu label={'Actions for ' + item.name} open={menu === item.id} change={open => setMenu(open ? item.id : '')}>
+                <button role="menuitem" onClick={() => { setPanel({ mode: 'record', id: item.id }); setAdding(false); window.scrollTo(0, 0) }}>Record purchase</button>
+                <button role="menuitem" onClick={() => { setPanel({ mode: 'estimate', id: item.id }); setAdding(false); window.scrollTo(0, 0) }}>Edit estimate</button>
+                <button role="menuitem" onClick={() => apply(item.id, { pinned: !item.pinned })}>{item.pinned ? 'Unpin' : 'Pin'}</button>
+                <button role="menuitem" onClick={() => apply(item.id, { plannedPurchase: false })}>Remove from planned purchases</button>
+                <button role="menuitem" onClick={() => { if (confirm('Mark this equipment Not Applicable in inventory and remove its purchase plan?'))
+                  apply(item.id, { status: 'Not Applicable', plannedPurchase: false }) }}>Not applicable</button>
+              </ContextMenu>
+            </div>
+          </li>)}</ul>
+        </section>
+      })}
+    </> : <>
+      {linked && <div className="line"><span>{data.items.find(item => item.id === linked)?.name}</span>
+        <button className="text-button" onClick={() => setLinked('')}>Show all equipment</button></div>}
+      <PurchaseHistoryList records={visibleHistory} sort={historySort} select={record => { setPanel({ mode: 'details', id: record.id }); window.scrollTo(0, 0) }} />
+    </>}
   </>
-}
-function PurchaseForm({ item, close }: { item: Item; close: () => void }) {
-  const { run } = useInventory()
-  const [busy, setBusy] = useState(false)
-  return <form className="purchase-form" onSubmit={async e => {
-    e.preventDefault()
-    if (busy) return
-    const fields = new FormData(e.currentTarget)
-    const quantity = Number(fields.get('quantity'))
-    const price = fields.get('price')
-    setBusy(true)
-    const ok = await run(() => db.recordPurchase(item.id, quantity, String(fields.get('date')), price === '' ? null : Number(price)), 'Purchase recorded.')
-    setBusy(false)
-    if (ok) close()
-  }}>
-    <div className="form-grid">
-      <Field label="Total quantity owned"><input name="quantity" type="number" required min={(item.quantity ?? 0) + 1} max="1000000000" step="1" defaultValue={(item.quantity ?? 0) + Math.max(1, unitsNeeded(item))} /></Field>
-      <Field label="Actual unit price (USD)"><input name="price" type="number" min="0" max="1000000000" step="0.01" defaultValue={item.purchasePrice ?? ''} /></Field>
-      <Field label="Purchase date"><input name="date" type="date" required max={localDate()} defaultValue={localDate()} /></Field>
-    </div><div className="actions"><button className="primary" disabled={busy}>Save purchase</button><button type="button" className="secondary" onClick={close}>Cancel</button></div>
-  </form>
 }

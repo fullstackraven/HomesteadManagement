@@ -5,6 +5,7 @@ import { CompleteServiceForm, DeleteEventForm, EventCompletionForm, EventForm, S
 import { useInventory } from './context'
 import { addDays, eventTypes, localDate, money, type EventType } from './model'
 import { db } from './storage'
+import { actualCents, moneyCents } from './purchaseLedger'
 import { Empty } from './ui'
 import { occurrences, recurrenceLabel } from './recurrence'
 
@@ -69,7 +70,11 @@ export function Calendar({ date, select }: { date: string; select: (date: string
         <h2>{entry.title}</h2>
         <p>{dateLabel(entry.date)}</p>
         <p className="muted">{[entry.type, entry.equipmentName, status(entry)].filter(Boolean).join(' · ')}</p>
-        {entry.source === 'purchase' && entry.price !== null && <p>Unit price {money(entry.price)}</p>}
+        {entry.source === 'purchase' && <>
+          {entry.purchase.price !== null && <p>Unit price {money(entry.purchase.price)}</p>}
+          {entry.purchase.quantity !== null && <p>Quantity purchased {entry.purchase.quantity}</p>}
+          <p>Transaction total {actualCents(entry.purchase) === null ? 'unknown' : moneyCents(actualCents(entry.purchase))}</p>
+        </>}
         {service && <>{service.cost !== null && <p>Service cost {money(service.cost)}</p>}
           {service.hours !== null && <p>Operating hours {service.hours}</p>}{service.notes && <p className="event-notes">{service.notes}</p>}</>}
         {entry.source === 'manual' && <>

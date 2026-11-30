@@ -254,3 +254,37 @@ button.reorder-grip:active { cursor: grabbing }
 
 .repeat-basis { border: 0; padding: 0; margin: 0 0 8px }
 .repeat-basis legend { color: var(--muted); font-weight: 600 }
+
+.purchase-add { gap: 4px }
+.purchase-summaries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0 }
+.purchase-summary { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px }
+.purchase-summary h2 { margin: 0; font-size: .9rem; color: var(--muted) }
+.purchase-summary > strong { font-size: clamp(1.15rem, 5.8vw, 1.8rem); overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+.purchase-summary small { color: var(--muted); line-height: 1.25 }
+.actual-summary { background: var(--selected); border-color: transparent }
+.actual-summary h2 { color: var(--accent) }
+.spending-period { margin: 10px 0; color: var(--muted); font-weight: 600 }
+.spending-period select { min-height: 44px; max-width: 55%; border: 1px solid var(--line); background: var(--surface); border-radius: 14px; padding: 0 8px; font-size: 1rem }
+.purchase-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); margin: 14px 0 }
+.purchase-group { scroll-margin-top: 12px }
+.purchase-group-head { align-items: flex-start }
+.purchase-group-head h2 { margin: 0; min-width: 0 }
+.purchase-group-head h2 small { font-weight: 500; margin-left: 4px }
+.purchase-group-head > div { min-width: 0; text-align: right; overflow-wrap: anywhere }
+.purchase-group-head > div small { display: block }
+.purchase-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(44px, 37%); gap: 10px; align-items: center }
+.purchase-row-end { display: grid; justify-items: end; gap: 2px; min-width: 0 }
+.purchase-row-end strong { overflow-wrap: anywhere; text-align: right }
+.purchase-row .item-link { min-height: 34px }
+.purchase-row small { display: block }
+.history-row { width: 100%; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 6px 0; text-align: left }
+.history-row > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.history-row small { display: block; color: var(--muted); margin-top: 4px }
+.history-amount { font-weight: 650; max-width: 35%; text-align: right; overflow-wrap: anywhere }
+.purchase-add-options .history-row + .history-row { border-top: 1px solid var(--line) }
+.purchase-add-options .history-row > svg:first-child { color: var(--accent) }
+.purchase-form { padding-block: 16px }
+.purchase-selection { gap: 10px; overflow-wrap: anywhere; margin-bottom: 12px }
+.purchase-facts { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; overflow-wrap: anywhere }
+.purchase-facts dt { color: var(--muted) }
+.purchase-facts dd { margin: 0 }

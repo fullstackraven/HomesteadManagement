@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { liveQuery } from 'dexie'
 import { useOffline } from './offline'
@@ -8,13 +8,14 @@ import { Inventory, type InventoryFocus } from './Inventory'
 import { Details } from './Details'
 import { Overview } from './Overview'
 import { Calendar } from './Calendar'
-import { Purchases } from './Purchases'
+import type { PurchaseFocus } from './Purchases'
 import { Settings } from './Settings'
 import { csv, download, downloadBackup, listText } from './backup'
 import { localDate, pages, type Data, type Item, type Page, type Preferences } from './model'
 import { db } from './storage'
 import './style.css'
 
+const Purchases = lazy(() => import('./Purchases').then(module => ({ default: module.Purchases })))
 const icons = [LayoutGrid, ClipboardList, ShoppingCart, CalendarDays, SettingsIcon]
 const route = () => pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
 
@@ -25,6 +26,7 @@ function App() {
   const data = stored && { ...stored, items: Object.keys(ownershipUpdates).length ? stored.items.map(item =>
     ownershipUpdates[item.id] === undefined ? item : { ...item, status: ownershipUpdates[item.id] }) : stored.items }
   const [page, setPage] = useState<Page>()
+  const [purchaseFocus, setPurchaseFocus] = useState<PurchaseFocus>()
   const [focus, setFocus] = useState<InventoryFocus>({})
   const [item, setItem] = useState<Item>()
   const [notice, setNotice] = useState({ text: '', error: false })
@@ -50,7 +52,7 @@ function App() {
     }).catch(fail)
     const hashChanged = () => {
       const next = route()
-      if (next) { setPage(next); setFocus({}) }
+      if (next) { setPage(next); setFocus({}); setPurchaseFocus(undefined) }
     }
     window.addEventListener('hashchange', hashChanged)
     return () => { active = false; unsubscribe?.(); window.removeEventListener('hashchange', hashChanged) }
@@ -97,10 +99,12 @@ function App() {
     const hash = '#' + next.toLowerCase()
     if (location.hash !== hash) history.pushState(null, '', hash)
     setFocus(nextFocus)
+    setPurchaseFocus(undefined)
     setPage(next)
     window.scrollTo(0, 0)
   }
-  function openItem(next: Item) {
+  function openItem(next: Item, returnTo?: PurchaseFocus) {
+    if (returnTo) setPurchaseFocus(returnTo)
     scrollBeforeDetails = window.scrollY
     setItem(next)
     window.scrollTo(0, 0)
@@ -133,6 +137,11 @@ function App() {
   }, 'Backup download started.')
   return <AppContext.Provider value={{
     data, run, openItem, toggleOwnership,
+    openPurchases: (focus: PurchaseFocus) => {
+      setItem(undefined)
+      navigate('Purchases')
+      setPurchaseFocus(focus)
+    },
     preferences: (patch: Partial<Preferences>) => run(() => db.preferences(patch)),
     exportCsv: (items?: Item[]) => void run(() => download(csv(items ?? data.items, data), `HomesteadManagement-${items ? 'Purchases' : 'Inventory'}-${localDate()}.csv`, 'text/csv;charset=utf-8'), 'CSV download started.'),
     copy: (items?: Item[], format?: 'purchases') => {
@@ -156,9 +165,9 @@ function App() {
           page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} /> :
           page === 'Overview' ? <Overview review={() => navigate('Inventory', { review: true })} purchase={() => {
             navigate('Purchases')
-            requestAnimationFrame(() => document.getElementById('essential-purchases')?.scrollIntoView())
+            setPurchaseFocus({ mode: 'essentials', itemId: '' })
           }} /> :
-          page === 'Purchases' ? <Purchases /> : page === 'Calendar' ? <Calendar date={calendarDate} select={selectCalendarDate} /> : <Settings offlineReady={offlineReady} />}
+          page === 'Purchases' ? <Suspense fallback={<p role="status">Opening purchases…</p>}><Purchases key={JSON.stringify(purchaseFocus)} focus={purchaseFocus} /></Suspense> : page === 'Calendar' ? <Calendar date={calendarDate} select={selectCalendarDate} /> : <Settings offlineReady={offlineReady} />}
       </main>
       {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
         const Icon = icons[index]

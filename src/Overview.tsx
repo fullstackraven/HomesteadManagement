@@ -1,6 +1,7 @@
 import { useInventory } from './context'
 import { Empty, Progress } from './ui'
-import { applicable, coverage, dueStatus, knownTotal, localDate, money, shopping, unitsNeeded, initialData } from './model'
+import { applicable, coverage, dueStatus, knownTotal, localDate, money, shopping, initialData } from './model'
+import { moneyCents, plannedCents, spending } from './purchaseLedger'
 import { recommendations } from './recommendations'
 
 const defaultIds = new Map(initialData().items.map(item => [item.name, item.id]))
@@ -14,7 +15,7 @@ export function Overview({ review, purchase }: { review: () => void; purchase: (
   const unreviewed = active.filter(item => item.status === 'Unreviewed')
   const coverageStats = coverage(active)
   const replacement = knownTotal(owned, item => item.replacementCost, item => item.quantity)
-  const estimate = knownTotal(planned, item => item.estimatedCost, unitsNeeded)
+  const estimate = spending(planned, plannedCents)
   const upcoming = active.filter(item => item.nextService).sort((a, b) => a.nextService.localeCompare(b.nextService))
   const overdue = upcoming.find(item => item.nextService < localDate())
   const labels = [
@@ -34,7 +35,7 @@ export function Overview({ review, purchase }: { review: () => void; purchase: (
     <dl className="stats">{labels.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <dl className="stats values">
       <div><dt>Estimated replacement value</dt><dd>{owned.some(item => item.replacementCost !== null && !!item.quantity) ? money(replacement.amount) : '—'}</dd><small>{replacement.unknown} missing cost or quantity</small></div>
-      <div><dt>Estimated outstanding purchase cost</dt><dd>{planned.some(item => item.estimatedCost !== null && unitsNeeded(item) > 0) ? money(estimate.amount) : '—'}</dd><small>{estimate.unknown} without prices</small></div>
+      <div><dt>Estimated outstanding purchase cost</dt><dd>{moneyCents(estimate.total)}</dd><small>{estimate.incomplete} without prices</small></div>
     </dl>
     <section className="panel"><h2>Next actions</h2><ul className="plain-list">
       <li><button className="text-button" onClick={review}>Review unreviewed essential equipment ({unreviewed.filter(i => i.priority === 'Essential').length})</button></li>

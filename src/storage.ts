@@ -1,8 +1,12 @@
 import Dexie, { type Table } from 'dexie'
-import { validDate, validEvent, validItem } from './backup'
-import { applyService, purchaseSnapshot } from './calendar'
+import { validDate, validEvent, validItem, validPurchase } from './backup'
+import { applyService } from './calendar'
 import { eventFields, migrateEvent, occurrenceAt, reviseSeries } from './recurrence'
-import { initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type PurchaseHistory, type Preferences, defaultPrefs } from './model'
+import { currentPurchase, legacyLedger, MAX_PURCHASE_VALUE, synchronizePurchaseSummaries } from './purchaseLedger'
+import { initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, defaultPrefs } from './model'
+
+export type PurchaseFields = Pick<PurchaseTransaction, 'date' | 'quantity' | 'price' | 'retailer' | 'notes'>
+type PurchaseTarget = { item: Item; create: boolean }
 
 interface Meta { id: 'inventory'; prefs: Preferences; deletedDefaults: string[] }
 export class InventoryDatabase extends Dexie {
@@ -10,7 +14,7 @@ export class InventoryDatabase extends Dexie {
   categories!: Table<Category, string>
   services!: Table<Service, string>
   events!: Table<ManualEvent, string>
-  purchases!: Table<PurchaseHistory, string>
+  purchases!: Table<PurchaseTransaction, string>
   meta!: Table<Meta, string>
   recovery!: Table<{ id: 'latest'; data: Data }, string>
 
@@ -35,6 +39,20 @@ export class InventoryDatabase extends Dexie {
       await transaction.table<ManualEvent>('events').bulkPut(records.map(migrateEvent))
       await transaction.table<{ data: Omit<Data, 'events'> & { events: LegacyEvent[] } }>('recovery')
         .toCollection().modify(snapshot => { Object.assign(snapshot.data, { events: snapshot.data.events.map(migrateEvent) }) })
+    })
+    this.version(5).upgrade(async transaction => {
+      const [items, categories, history] = await Promise.all([
+        transaction.table<Item>('items').toArray(), transaction.table<Category>('categories').toArray(),
+        transaction.table<LegacyPurchase>('purchases').toArray(),
+      ])
+      const purchases = legacyLedger(items, categories, history)
+      await transaction.table<PurchaseTransaction>('purchases').bulkPut(purchases)
+      await transaction.table<Item>('items').bulkPut(synchronizePurchaseSummaries(items, purchases))
+      await transaction.table<{ data: Omit<Data, 'purchases'> & { purchases: LegacyPurchase[] } }>('recovery')
+        .toCollection().modify(snapshot => {
+          const records = legacyLedger(snapshot.data.items, snapshot.data.categories, snapshot.data.purchases)
+          Object.assign(snapshot.data, { items: synchronizePurchaseSummaries(snapshot.data.items, records), purchases: records })
+        })
     })
   }
 
@@ -83,11 +101,30 @@ export class InventoryDatabase extends Dexie {
     if (!await this.items.update(id, { ...patch, modified: new Date().toISOString() })) throw new Error('This equipment record was removed.')
   }
 
-  async saveItem(item: Item, service?: Service) {
-    await this.transaction('rw', this.items, this.categories, this.services, async () => {
+  async saveItem(item: Item, service?: Service, baseline?: Pick<Item, 'purchaseDate' | 'purchasePrice'>) {
+    await this.transaction('rw', [this.items, this.categories, this.services, this.purchases], async () => {
       if (!validItem(item)) throw new Error('This equipment record contains invalid fields.')
-      if (!await this.categories.get(item.categoryId)) throw new Error('Choose an existing category.')
-      const update = service ? applyService(item, service) : item
+      const category = await this.categories.get(item.categoryId)
+      if (!category) throw new Error('Choose an existing category.')
+      const current = await this.items.get(item.id)
+      const previous = baseline ?? current
+      const latest = await this.latestPurchase(item.id)
+      if (item.purchaseDate !== (previous?.purchaseDate ?? '') || item.purchasePrice !== (previous?.purchasePrice ?? null)) {
+        if (!item.purchaseDate && latest) throw new Error('Delete the dated transaction in Purchase History to remove it.')
+        if (baseline && current && (baseline.purchaseDate !== current.purchaseDate || baseline.purchasePrice !== current.purchasePrice)) {
+          throw new Error('The latest purchase changed. Reopen equipment before editing it.')
+        }
+        if (item.purchaseDate) {
+          if (item.purchaseDate > localDate()) throw new Error('Purchase dates must be today or earlier.')
+          await this.purchases.put(latest ? { ...latest, date: item.purchaseDate, price: item.purchasePrice } :
+            await this.newTransaction(item, category.name, { date: item.purchaseDate, price: item.purchasePrice, quantity: null, retailer: '', notes: '' }))
+        }
+      }
+      const summary = await this.latestPurchase(item.id)
+      const withPurchase = summary ? { ...item, purchaseDate: summary.date, purchasePrice: summary.price } :
+        previous && baseline && item.purchaseDate === baseline.purchaseDate && item.purchasePrice === baseline.purchasePrice && current
+          ? { ...item, purchaseDate: current.purchaseDate, purchasePrice: current.purchasePrice } : item
+      const update = service ? applyService(withPurchase, service) : withPurchase
       if (service && (!validDate(service.date) || service.date > localDate() || service.itemId !== item.id)) {
         throw new Error('Enter a valid service date no later than today.')
       }
@@ -107,7 +144,7 @@ export class InventoryDatabase extends Dexie {
   }
 
   async completeService(id: string, expectedDate: string, service: Service) {
-    await this.transaction('rw', this.items, this.categories, this.services, async () => {
+    await this.transaction('rw', [this.items, this.categories, this.services, this.purchases], async () => {
       const item = await this.items.get(id)
       if (!item || item.archived || item.status === 'Not Applicable' || item.nextService !== expectedDate || service.date < item.lastService) {
         throw new Error('This maintenance schedule has changed.')
@@ -221,10 +258,10 @@ export class InventoryDatabase extends Dexie {
         throw new Error('Choose two different active, applicable equipment records.')
       }
       const merged: Item = { ...target, modified: new Date().toISOString() }
-      for (const key of ['location', 'brand', 'model', 'serial', 'purchaseDate', 'condition', 'lastService', 'nextService', 'serviceNotes'] as const) {
+      for (const key of ['location', 'brand', 'model', 'serial', 'condition', 'lastService', 'nextService', 'serviceNotes'] as const) {
         if (!merged[key]) merged[key] = source[key]
       }
-      for (const key of ['quantity', 'desired', 'purchasePrice', 'replacementCost', 'estimatedCost', 'interval'] as const) {
+      for (const key of ['quantity', 'desired', 'replacementCost', 'estimatedCost', 'interval'] as const) {
         if (merged[key] === null) merged[key] = source[key]
       }
       if (source.status === 'Owned' || target.status === 'Unreviewed') merged.status = source.status
@@ -234,13 +271,13 @@ export class InventoryDatabase extends Dexie {
       if (source.notes.trim() && source.notes !== target.notes) {
         merged.notes = [target.notes, `From ${source.name}:\n${source.notes}`].filter(Boolean).join('\n\n')
       }
-      if (source.purchaseDate && target.purchaseDate) await this.purchases.add({ ...purchaseSnapshot(source), itemId: targetId })
-      if (!target.purchaseDate && source.purchaseDate) merged.purchasePrice = source.purchasePrice
       if (target.lastService) await this.preserveLegacyService(source, targetId, target)
       await this.purchases.where('itemId').equals(sourceId).modify({ itemId: targetId })
       await this.relinkEvents(source, target)
+      if (!merged.purchaseDate && merged.purchasePrice === null && !source.purchaseDate) merged.purchasePrice = source.purchasePrice
       await this.items.put(merged)
-      await this.items.update(sourceId, { archived: true, plannedPurchase: false, purchaseDate: '', lastService: '', nextService: '', modified: merged.modified })
+      if (await this.latestPurchase(merged.id)) await this.updatePurchaseSummary(merged)
+      await this.items.update(sourceId, { archived: true, plannedPurchase: false, purchaseDate: '', purchasePrice: source.purchaseDate ? null : source.purchasePrice, lastService: '', nextService: '', modified: merged.modified })
       await this.services.where('itemId').equals(sourceId).modify({ itemId: targetId })
     })
   }
@@ -253,31 +290,116 @@ export class InventoryDatabase extends Dexie {
       }
       const current = await this.items.get(item.id)
       if (!current) return
-      if (current.purchaseDate) await this.purchases.add({ ...purchaseSnapshot(current), itemId: null })
       await this.preserveLegacyService(current, null)
       await this.services.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
-      await this.purchases.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
+      await this.purchases.where('itemId').equals(item.id).modify({ itemId: null })
       await this.relinkEvents(current, null)
       await this.items.delete(item.id)
     })
   }
 
-  async recordPurchase(id: string, quantity: number, purchaseDate: string, purchasePrice: number | null) {
-    await this.transaction('rw', this.items, this.purchases, async () => {
-      const item = await this.items.get(id)
-      if (!item || !item.plannedPurchase || item.archived || item.status === 'Not Applicable') {
-        throw new Error('This item is no longer planned for purchase.')
+  private async latestPurchase(itemId: string) {
+    return currentPurchase(await this.purchases.where('itemId').equals(itemId).toArray())
+  }
+
+  private async updatePurchaseSummary(item: Item) {
+    const latest = await this.latestPurchase(item.id)
+    await this.items.update(item.id, {
+      purchaseDate: latest?.date ?? '', purchasePrice: latest?.price ?? null, modified: new Date().toISOString(),
+    })
+  }
+
+  private async newTransaction(item: Item, categoryName: string, fields: PurchaseFields): Promise<PurchaseTransaction> {
+    const sameItem = await this.purchases.where('itemId').equals(item.id).toArray()
+    const newestTime = sameItem.reduce((latest, purchase) => Math.max(latest, Date.parse(purchase.recordedAt) || 0), 0)
+    return { ...fields, id: crypto.randomUUID(), itemId: item.id, equipmentName: item.name,
+      categoryName, recordedAt: new Date(Math.max(Date.now(), newestTime + 1)).toISOString() }
+  }
+
+  private async purchaseTarget(target: PurchaseTarget) {
+    const existing = await this.items.get(target.item.id)
+    const item = existing ?? (target.create ? { ...target.item, name: target.item.name.trim() } : undefined)
+    if (!item || !validItem(item)) throw new Error('Choose equipment or enter a name and category.')
+    const category = await this.categories.get(item.categoryId)
+    if (!category || (!existing && category.archived)) throw new Error('Choose an active category for new equipment.')
+    if (!existing) await this.items.add(item)
+    return { item, categoryName: category.name }
+  }
+
+  private validateTransaction(record: PurchaseTransaction) {
+    if (!validPurchase(record) || !validDate(record.date) || record.date > localDate()) {
+      throw new Error('Enter a purchase date no later than today, a valid quantity and an optional unit price.')
+    }
+  }
+
+  private async reconcileStock(item: Item, quantity: number) {
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > MAX_PURCHASE_VALUE) throw new Error('Enter a valid current stock quantity.')
+    const status = item.archived || item.status === 'Not Applicable' ? item.status : quantity > 0 ? 'Owned' : 'Needed'
+    await this.patchItem(item.id, {
+      quantity, status, plannedPurchase: item.plannedPurchase && (item.desired === null
+        ? quantity <= (item.quantity ?? 0) : quantity < item.desired),
+    })
+  }
+
+  async planPurchase(target: PurchaseTarget, remaining: number, estimate: number | null, priority: Priority) {
+    await this.transaction('rw', [this.items, this.categories], async () => {
+      const { item } = await this.purchaseTarget(target)
+      const next = { ...item, desired: (item.quantity ?? 0) + remaining, estimatedCost: estimate, priority, plannedPurchase: true }
+      if (item.archived || item.status === 'Not Applicable' || !Number.isSafeInteger(remaining) || remaining < 1 || !validItem(next)) {
+        throw new Error('Choose active equipment and enter a valid outstanding quantity and estimate.')
       }
-      const next: Item = {
-        ...item, quantity, purchaseDate, purchasePrice, status: 'Owned',
-        plannedPurchase: item.desired !== null && quantity < item.desired,
-        modified: new Date().toISOString(),
+      await this.patchItem(item.id, { desired: next.desired, estimatedCost: estimate, priority, plannedPurchase: true })
+    })
+  }
+
+  async recordPurchase(target: PurchaseTarget, fields: PurchaseFields, addStock: boolean, previousStock?: number) {
+    return this.transaction('rw', [this.items, this.categories, this.purchases], async () => {
+      const { item, categoryName } = await this.purchaseTarget(target)
+      const record = await this.newTransaction(item, categoryName, fields)
+      this.validateTransaction(record)
+      if (fields.quantity === null) throw new Error('Enter the quantity purchased in this transaction.')
+      if (addStock && (item.archived || item.status === 'Not Applicable')) throw new Error('Restore this equipment before adding inventory units.')
+      await this.purchases.add(record)
+      if (addStock) {
+        const starting = item.quantity ?? (item.status === 'Owned' ? previousStock : 0)
+        if (starting === undefined || !Number.isSafeInteger(starting) || starting < 0) {
+          throw new Error('Enter the known quantity owned before adding the purchased units.')
+        }
+        await this.reconcileStock(item, starting + fields.quantity)
       }
-      if (!validItem(next) || quantity <= (item.quantity ?? 0) || !validDate(purchaseDate) || purchaseDate > localDate()) {
-        throw new Error('Enter an increased total quantity, a valid date and an optional unit price.')
+      await this.updatePurchaseSummary(item)
+      return record
+    })
+  }
+
+  async editPurchase(id: string, fields: PurchaseFields, stock?: number) {
+    return this.transaction('rw', [this.items, this.purchases], async () => {
+      const previous = await this.purchases.get(id)
+      if (!previous) throw new Error('This purchase was removed.')
+      const record = { ...previous, ...fields }
+      this.validateTransaction(record)
+      await this.purchases.put(record)
+      const item = previous.itemId ? await this.items.get(previous.itemId) : undefined
+      if (stock !== undefined && !item) throw new Error('This purchase has no linked equipment to reconcile.')
+      if (item) {
+        if (stock !== undefined) await this.reconcileStock(item, stock)
+        await this.updatePurchaseSummary(item)
       }
-      if (item.purchaseDate) await this.purchases.add(purchaseSnapshot(item))
-      await this.items.put(next)
+      return record
+    })
+  }
+
+  async deletePurchase(id: string, stock?: number) {
+    await this.transaction('rw', [this.items, this.purchases], async () => {
+      const record = await this.purchases.get(id)
+      if (!record) return
+      const item = record.itemId ? await this.items.get(record.itemId) : undefined
+      if (stock !== undefined && !item) throw new Error('This purchase has no linked equipment to reconcile.')
+      await this.purchases.delete(id)
+      if (item) {
+        if (stock !== undefined) await this.reconcileStock(item, stock)
+        await this.updatePurchaseSummary(item)
+      }
     })
   }
 
