@@ -267,3 +267,21 @@ it('preserves purchases and service history across merge, archive, deletion and 
   await db.replace(initialData())
   expect((await db.recovery.get('latest'))?.data).toEqual(detached)
 })
+
+it('persists an active category permutation without changing archived slots or other records', async () => {
+  const db = database()
+  await db.initialize()
+  await db.categories.update('category-2', { archived: true })
+  await db.items.update('default-1-1-1', { status: 'Owned', plannedPurchase: true })
+  const before = await db.read()
+  const active = before.categories.filter(category => !category.archived).map(category => category.id)
+  const next = [active[1], active[0], ...active.slice(2)]
+  await expect(db.saveCategoryOrder([...next.slice(1), next[1]], active)).rejects.toThrow(/incomplete/)
+  await db.saveCategoryOrder(next, active)
+  const after = await db.read()
+  expect(after.categories.slice(0, 3).map(category => category.id)).toEqual(['category-3', 'category-2', 'category-1'])
+  expect(after.categories[1]).toEqual(before.categories[1])
+  expect({ ...after, categories: before.categories }).toEqual(before)
+  expect(parseBackup(JSON.stringify(backup(after)))).toEqual(after)
+  await expect(db.saveCategoryOrder(active, active)).rejects.toThrow(/changed elsewhere/)
+})

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Plus, Search, X } from 'lucide-react'
 import { useInventory } from './context'
 import { coverage, newItem, priorities, shopping, sortItems, sorts, type Item, type Priority, type Sort } from './model'
@@ -8,11 +8,14 @@ import { QuickAdd } from './QuickAdd'
 import { db } from './storage'
 import { ContextMenu } from './ContextMenu'
 import { SwipeHeader } from './SwipeHeader'
+import { CategoryOrder } from './CategoryOrder'
 
 export type InventoryFocus = { review?: boolean }
-export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: () => void }) {
+export function Inventory({ focus }: { focus: InventoryFocus }) {
   const { data, preferences, run, toggleOwnership, openItem, copy, exportCsv } = useInventory()
   const { prefs, items, categories } = data
+  const [editing, setEditing] = useState(false)
+  const editButton = useRef<HTMLButtonElement>(null)
   const [query, setQuery] = useState('')
   const [collapsedResults, setCollapsedResults] = useState<string[]>([])
   const search = (value: string) => { setQuery(value); setCollapsedResults([]); setRevealItem('') }
@@ -66,7 +69,7 @@ export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: ()
   function add() {
     const category = categories.find(category => !category.archived)
     if (category) openItem(newItem(category.id))
-    else manage()
+    else setNewList(true)
   }
   const groups = categories.flatMap(category => {
     if (category.archived && !prefs.showArchived) return []
@@ -75,10 +78,19 @@ export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: ()
     return matches.length || (!filtered && (!all.length || category.archived))
       ? [{ category, all, matches }] : []
   })
+  if (editing) return <CategoryOrder close={() => {
+    setEditing(false)
+    requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }))
+  }} />
   return <>
-    <div className="title-line"><h1>Homestead Inventory</h1><div className="inventory-header-actions"><button className="secondary" aria-expanded={newList} onClick={() => setNewList(!newList)}><Plus size={16} /> New List</button><ContextMenu label="Inventory actions" open={menu} change={open => { setMenu(open); setListMenu(''); setSwipe('') }}>
+    <div className="title-line inventory-title"><h1>Homestead Inventory</h1><div className="inventory-header-actions"><button className="secondary" aria-expanded={newList} onClick={() => setNewList(!newList)}><Plus size={16} /> New List</button><button ref={editButton} className="secondary" disabled={!categories.some(category => !category.archived)} onClick={() => {
+      setMenu(false)
+      setListMenu('')
+      setSwipe('')
+      setEditing(true)
+    }}>Edit</button><ContextMenu label="Inventory actions" open={menu} change={open => { setMenu(open); setListMenu(''); setSwipe('') }}>
         {[
-          ['Add custom equipment', add], ['Manage categories', manage], ['Sort equipment', () => setSorting(!sorting)],
+          ['Add custom equipment', add], ['Sort equipment', () => setSorting(!sorting)],
           ['Expand all categories', () => { setCollapsedResults([]); expand(categories.map(c => c.id)) }], ['Collapse all categories', () => { setCollapsedResults(categories.map(c => c.id)); expand([]) }],
           ['Copy remaining shopping list', () => copy(shopping(items), 'purchases')], ['Copy complete inventory', () => copy()],
           ['Export inventory', () => exportCsv()],
@@ -110,7 +122,6 @@ export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: ()
     <div className="categories">{groups.map(({ category, all, matches }) => {
       const revealing = !!query.trim() || review
       const open = revealing ? !collapsedResults.includes(category.id) : expanded.has(category.id)
-      const index = categories.indexOf(category)
       const action = listAction?.id === category.id ? listAction.action : undefined
       const begin = (next: 'add' | 'rename' | 'remove') => {
         setListMenu('')
@@ -143,8 +154,6 @@ export function Inventory({ focus, manage }: { focus: InventoryFocus; manage: ()
             change={value => { setListMenu(value ? category.id : ''); setMenu(false); setSwipe('') }}>
             {!category.archived && <button role="menuitem" onClick={() => begin('add')}>Add item</button>}
             <button role="menuitem" onClick={() => begin('rename')}>Rename list</button>
-            <button role="menuitem" disabled={index === 0} onClick={() => void run(() => db.moveCategory(category.id, -1))}>Move list up</button>
-            <button role="menuitem" disabled={index === categories.length - 1} onClick={() => void run(() => db.moveCategory(category.id, 1))}>Move list down</button>
             <button role="menuitem" onClick={archive}>{category.archived ? 'Restore list' : 'Archive list'}</button>
             <button role="menuitem" disabled={!!all.length && !categories.some(c => c.id !== category.id && !c.archived)} onClick={remove}>Remove list</button>
           </ContextMenu>} />

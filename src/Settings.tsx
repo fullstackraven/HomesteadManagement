@@ -1,15 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp } from 'lucide-react'
 import { downloadBackup, parseBackup } from './backup'
 import { useInventory } from './context'
-import { initialData, priorities, shopping, sorts, type Category, type Data, type Preferences } from './model'
-import { rentals } from './recommendations'
+import { initialData, priorities, shopping, sorts, type Data, type Preferences } from './model'
 import { db } from './storage'
 import { Field } from './ui'
-import { CategoryNameForm, CategoryRemoval } from './CategoryForms'
 import packageInfo from '../package.json'
 
-export function Settings({ manage, offlineReady }: { manage: boolean; offlineReady: boolean }) {
+export function Settings({ offlineReady }: { offlineReady: boolean }) {
   const { data, preferences, run, copy, exportCsv, exportBackup } = useInventory()
   const { prefs } = data
   const [preview, setPreview] = useState<{ data: Data; name: string } | null>(null)
@@ -54,7 +51,6 @@ export function Settings({ manage, offlineReady }: { manage: boolean; offlineRea
       {toggle('showExcluded', 'Show Not Applicable equipment')}{toggle('showArchived', 'Show archived equipment and categories')}
       {toggle('rememberExpanded', 'Remember expanded categories')}{toggle('spotlight', 'Show Recommended Equipment')}
     </div></section>
-    <details className="panel" id="manage-categories" open={manage || undefined}><summary>Category management</summary><CategoryManager /></details>
     <section className="panel"><h2>Data management</h2>
       <p className="muted">Last backup {prefs.lastBackup ? new Date(prefs.lastBackup).toLocaleString() : 'has not been exported yet'}.</p>
       <div className="actions"><button className="primary" onClick={exportBackup}>Export JSON backup</button>
@@ -93,31 +89,6 @@ export function Settings({ manage, offlineReady }: { manage: boolean; offlineRea
         await updateStorage()
         if (!granted) throw new Error('Your browser kept standard storage for this app.')
       }, 'Persistent storage granted.')}>Request persistent storage</button>}
-      <h3>Install on iPhone</h3><p>Open the app in Safari, tap Share, choose Add to Home Screen, then tap Add. Open the installed app while online once to prepare offline access.</p>
-      <h3>Privacy and storage</h3><p>Your inventory stays in this browser’s IndexedDB. You can work offline after the application files are cached. Backups in Files protect against device loss, browser data deletion and storage eviction.</p>
-      <a href="https://github.com/fullstackraven/HomesteadManagement" target="_blank" rel="noreferrer">GitHub repository</a>
     </section>
-    <details className="panel"><summary>Equipment worth renting</summary><ul className="rental-list">{rentals.map(name => <li key={name}>{name}</li>)}</ul></details>
-  </>
-}
-function CategoryManager() {
-  const { data, run } = useInventory()
-  const [removing, setRemoving] = useState('')
-  const update = (category: Category, patch: Partial<Category>) => run(() => db.categories.update(category.id, patch))
-  return <>
-    <CategoryNameForm label="New category" submit="Add category" />
-    <ul className="plain-list">{data.categories.map((category, index) => {
-      const destinations = data.categories.filter(c => c.id !== category.id && !c.archived)
-      return <li key={category.id} className="category-edit">
-        <div className="line"><strong>{category.name}{category.archived ? ' (archived)' : ''}</strong><div className="line">
-          <button className="icon" aria-label={'Move up ' + category.name} disabled={!index} onClick={() => void run(() => db.moveCategory(category.id, -1))}><ArrowUp size={17} /></button>
-          <button className="icon" aria-label={'Move down ' + category.name} disabled={index === data.categories.length - 1} onClick={() => void run(() => db.moveCategory(category.id, 1))}><ArrowDown size={17} /></button>
-        </div></div>
-        <CategoryNameForm key={category.name} category={category} label={'New name for ' + category.name} submit="Rename" />
-        <div className="actions compact"><button className="secondary" onClick={() => void update(category, { archived: !category.archived })}>{category.archived ? 'Restore category' : 'Archive category'}</button>
-          <button className="secondary" disabled={!destinations.length} onClick={() => setRemoving(category.id)}>Remove category</button></div>
-        {removing === category.id && <CategoryRemoval category={category} cancel={() => setRemoving('')} />}
-      </li>
-    })}</ul>
   </>
 }

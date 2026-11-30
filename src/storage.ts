@@ -233,15 +233,21 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async moveCategory(id: string, offset: -1 | 1) {
+  async saveCategoryOrder(order: string[], previous: string[]) {
     await this.transaction('rw', this.categories, async () => {
-      const categories = (await this.categories.toArray()).sort((a, b) => a.order - b.order)
-      const index = categories.findIndex(category => category.id === id)
-      const target = index + offset
-      if (index < 0 || target < 0 || target >= categories.length) return
-      const [category] = categories.splice(index, 1)
-      categories.splice(target, 0, category)
-      await this.categories.bulkPut(categories.map((value, order) => ({ ...value, order })))
+      const categories = (await this.categories.orderBy('id').toArray()).sort((a, b) => a.order - b.order)
+      const active = categories.filter(category => !category.archived)
+      if (active.length !== previous.length || active.some((category, index) => category.id !== previous[index])) {
+        throw new Error('The list order changed elsewhere. Cancel and reopen Edit to try again.')
+      }
+      if (order.length !== active.length || new Set(order).size !== order.length ||
+          order.some(id => !previous.includes(id))) throw new Error('The new list order is incomplete.')
+      // Keep archived lists in their relative slots and repair duplicate order values from older backups.
+      let next = 0
+      await this.categories.bulkUpdate(categories.map((category, index) => ({
+        key: category.archived ? category.id : order[next++],
+        changes: { order: index },
+      })))
     })
   }
 

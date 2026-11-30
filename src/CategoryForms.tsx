@@ -5,7 +5,7 @@ import { db } from './storage'
 import { Field } from './ui'
 
 export function CategoryNameForm({ category, label, submit, expand = false, onSave, cancel }: {
-  category?: Category; label: string; submit: string; expand?: boolean; onSave?: (category: Category) => void; cancel?: () => void
+  category?: Category; label: string; submit: string; expand?: boolean; onSave: (category: Category) => void; cancel?: () => void
 }) {
   const { run } = useInventory()
   const [name, setName] = useState(category?.name ?? '')
@@ -17,8 +17,7 @@ export function CategoryNameForm({ category, label, submit, expand = false, onSa
     try {
       let saved: Category | undefined
       if (await run(async () => { saved = await db.saveCategory(name, category?.id, expand) }, category ? 'List renamed.' : 'List created.') && saved) {
-        if (!category) setName('')
-        onSave?.(saved)
+        onSave(saved)
       }
     } finally { setBusy(false) }
   }}>
