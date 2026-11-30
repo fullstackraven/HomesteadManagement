@@ -8,6 +8,8 @@ import { backup, csv, parseBackup, validDate } from '../src/backup'
 import { addDays, coverage, dueStatus, initialData, knownTotal, shopping, unitsNeeded, type LegacyEvent, type ManualEvent, type Service } from '../src/model'
 import { InventoryDatabase } from '../src/storage'
 import { actualCents, extendedCents, plannedCents, spending } from '../src/purchaseLedger'
+import { finance } from '../src/sales'
+import { livestockDefaults } from '../src/livestock'
 
 if (!globalThis.CustomEvent) {
   globalThis.CustomEvent = class CustomEvent<T> extends Event {
@@ -126,7 +128,7 @@ describe('IndexedDB and exports', () => {
     const data = await db.read()
     const payload = backup(data)
     expect(() => parseBackup('not JSON')).toThrow()
-    expect(() => parseBackup(JSON.stringify({ ...payload, schemaVersion: 6 }))).toThrow(/Unsupported/)
+    expect(() => parseBackup(JSON.stringify({ ...payload, schemaVersion: 99 }))).toThrow(/Unsupported/)
     expect(() => parseBackup(JSON.stringify({ ...payload, categories: [] }))).toThrow(/references/)
     expect(() => parseBackup(JSON.stringify({ ...payload, items: [{ ...data.items[0], quantity: -3 }] }))).toThrow(/invalid/)
     expect(await db.read()).toEqual(data)
@@ -496,4 +498,44 @@ it('counts actionable fixed occurrences across long histories and applies except
       count: expected.length, preview: expected.slice(0, 3),
     })
   }
+})
+
+it('records authoritative standalone and stock-adjusting sales with atomic corrections', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const item = (await db.read()).items[0]
+    await db.patchItem(item.id, { quantity: 6, status: 'Owned' })
+    const fields = { itemId: item.id, itemName: item.name, itemType: 'Equipment & assets',
+      date: '2025-11-19', price: 100, quantity: 2, buyer: '', notes: '', adjusted: true }
+    const sale = await db.saveSale('sale', fields)
+    expect((await db.items.get(item.id))?.quantity).toBe(4)
+    await expect(db.saveSale('sale', fields)).rejects.toThrow(/changed/)
+    await expect(db.saveSale('sale', { ...fields, quantity: 7 }, sale.modified)).rejects.toThrow(/stock/)
+    expect((await db.sales.get('sale'))?.quantity).toBe(2)
+    await db.patchItem(item.id, { quantity: 5 })
+    const edited = await db.saveSale('sale', { ...fields, quantity: 3 }, sale.modified)
+    expect((await db.items.get(item.id))?.quantity).toBe(4)
+    await db.removeSale(edited, true)
+    expect((await db.items.get(item.id))?.quantity).toBe(7)
+    await db.saveSale('history', { ...fields, adjusted: false, quantity: 12, price: 100 })
+    await db.saveSale('standalone', { ...fields, itemId: null, itemName: 'Eggs', quantity: 1, price: null, adjusted: false })
+    await db.removeItem(item)
+    const state = await db.read()
+    expect(state.sales).toHaveLength(2)
+    expect(state.sales.every(record => record.itemId === null)).toBe(true)
+    expect(finance(state, 'year', '2025-11-30')).toMatchObject({ net: -120000n, incomplete: 1 })
+    expect(calendarEntries(state, { from: '2025-11-19', to: '2025-11-19' }).filter(entry => entry.source === 'sale')).toHaveLength(2)
+    expect(calendarAttention(state, '2025-11-30').overdue).toBe(0)
+    expect(parseBackup(JSON.stringify(backup(state))).sales).toEqual(state.sales)
+  } finally { await db.delete() }
+})
+
+it('preserves typed items across backup and keeps livestock outside readiness coverage', () => {
+  const data = initialData()
+  const [equipment, feed, flock] = data.items
+  data.items = [equipment, { ...feed, type: 'Consumables & supplies', unit: 'Bags', reorderAt: 2, status: 'Owned' },
+    { ...flock, type: 'Livestock', quantity: 12, status: 'Owned', livestock: { ...livestockDefaults, species: 'Chicken', tracking: 'Group' } }]
+  expect(coverage(data.items)).toEqual({ owned: 1, total: 2, percent: 50 })
+  expect(parseBackup(JSON.stringify(backup(data))).items).toEqual(data.items)
 })

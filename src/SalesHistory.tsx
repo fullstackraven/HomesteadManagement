@@ -1,0 +1,119 @@
+import { useState } from 'react'
+import { ChevronRight } from 'lucide-react'
+import { useInventory } from './context'
+import { dateLabel } from './calendar'
+import { itemTypes, localDate, type ItemType } from './model'
+import { extendedCents, moneyCents, spending, MAX_PURCHASE_VALUE } from './purchaseLedger'
+import { saleCents, type Sale } from './sales'
+import { db } from './storage'
+import { Empty } from './ui'
+
+export function SaleForm({ itemId, record, close }: { itemId?: string; record?: Sale; close: (saved?: Sale) => void }) {
+  const { data, run } = useInventory()
+  const [id] = useState(() => record?.id ?? crypto.randomUUID())
+  const [selected, select] = useState(record?.itemId ?? itemId ?? '')
+  const [query, search] = useState('')
+  const item = data.items.find(value => value.id === selected)
+  const [standalone, setStandalone] = useState(!!record && !record.itemId)
+  const [itemType, setItemType] = useState<ItemType>((record?.itemType as ItemType | undefined) ?? itemTypes[0])
+  const [name, setName] = useState(record?.itemName ?? '')
+  const [date, setDate] = useState(record?.date ?? localDate())
+  const [quantity, setQuantity] = useState(String(record?.quantity ?? 1))
+  const [price, setPrice] = useState(record?.price == null ? '' : String(record.price))
+  const [buyer, setBuyer] = useState(record?.buyer ?? '')
+  const [notes, setNotes] = useState(record?.notes ?? '')
+  const [adjusted, adjust] = useState(record?.adjusted ?? (!!item && !item.archived && item.status === 'Owned' && (item.quantity ?? 0) > 0))
+  const [busy, setBusy] = useState(false)
+  const editableStock = !!item && !item.archived && item.status !== 'Not Applicable' && item.quantity !== null
+  const available = item?.quantity == null ? null : item.quantity + (record?.adjusted ? record.quantity : 0)
+  return <form className="panel" onSubmit={async event => {
+    event.preventDefault()
+    setBusy(true)
+    let saved: Sale | undefined
+    const ok = await run(async () => {
+      saved = await db.saveSale(id, { itemId: selected || null, itemName: name, itemType: item?.type ?? itemType,
+        date, quantity: Number(quantity), price: price === '' ? null : Number(price), buyer: buyer.trim(), notes, adjusted }, record?.modified)
+    }, 'Sale saved.')
+    if (ok) close(saved)
+    else setBusy(false)
+  }}>
+    <h2>{record ? 'Edit sale' : 'Record a sale'}</h2>
+    {!record && !itemId && <div className="actions">
+      <button type="button" className="secondary" aria-pressed={!standalone} onClick={() => setStandalone(false)}>Choose inventory</button>
+      <button type="button" className="secondary" aria-pressed={standalone} onClick={() => { setStandalone(true); select(''); adjust(false) }}>Standalone sale</button>
+    </div>}
+    {standalone ? <><label className="field">Item name<input value={name} required onChange={e => setName(e.target.value)} /></label>
+      <label className="field">Item type<select value={itemType} disabled={!!record} onChange={e => setItemType(e.target.value as ItemType)}>
+        {itemTypes.map(type => <option key={type}>{type}</option>)}</select></label></> :
+      item ? <div className="line"><strong>{item.name}</strong>{!record && !itemId &&
+        <button type="button" className="text-button" onClick={() => { select(''); adjust(false) }}>Change item</button>}</div> :
+      !record && <><label className="field">Search inventory<input value={query} onChange={e => search(e.target.value)} /></label>
+        {query.trim() && <ul className="plain-list">{data.items.filter(value => value.name.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8).map(value =>
+          <li key={value.id}><button type="button" className="text-button" onClick={() => {
+            select(value.id); adjust(!value.archived && value.status === 'Owned' && (value.quantity ?? 0) > 0)
+          }}>{value.name}</button></li>)}</ul>}</>}
+    <label className="field">Sale date<input required type="date" value={date} max={localDate()} onChange={e => setDate(e.target.value)} /></label>
+    <div className="form-grid">
+      <label className="field">Quantity sold<input required type="number" min="1" max={MAX_PURCHASE_VALUE} value={quantity} onChange={e => setQuantity(e.target.value)} /></label>
+      <label className="field">Sale price per unit (USD)<input type="number" min="0" max={MAX_PURCHASE_VALUE} step="0.01" value={price} onChange={e => setPrice(e.target.value)} /></label>
+    </div>
+    <p className="line"><span>Total sale proceeds</span><strong>{moneyCents(extendedCents(price === '' ? null : Number(price), quantity === '' ? null : Number(quantity)))}</strong></p>
+    <label className="field">Buyer (optional)<input value={buyer} onChange={e => setBuyer(e.target.value)} /></label>
+    <label className="field">Notes (optional)<textarea value={notes} onChange={e => setNotes(e.target.value)} /></label>
+    {item && <><label className="switch"><input type="checkbox" disabled={!editableStock} checked={adjusted} onChange={e => adjust(e.target.checked)} /> Reduce owned inventory quantity</label>
+      <small className="muted">{editableStock ? available + ' available for this sale' : 'Enter a known quantity on the active inventory record before adjusting stock.'}</small></>}
+    <div className="actions"><button className="primary" disabled={busy || (!selected && !standalone)}>Save sale</button>
+      <button type="button" className="secondary" onClick={() => close()}>Cancel</button></div>
+  </form>
+}
+
+export function SalesList({ records, select }: { records: Sale[]; select: (record: Sale) => void }) {
+  const groups = new Map<string, Sale[]>()
+  for (const record of [...records].sort((a, b) => b.date.localeCompare(a.date) || b.created.localeCompare(a.created))) {
+    const month = record.date.slice(0, 7)
+    const group = groups.get(month) ?? []
+    group.push(record)
+    groups.set(month, group)
+  }
+  if (!groups.size) return <Empty>No sales recorded for this period.</Empty>
+  return <>{[...groups].map(([month, group]) => <section key={month} className="subsection purchase-group">
+    <header className="line purchase-group-head"><h2>{dateLabel(month + '-01', { month: 'long', year: 'numeric' })}</h2>
+      <strong>{moneyCents(spending(group, saleCents).total)}</strong></header>
+    <ul className="plain-list">{group.map(record => <li key={record.id} id={'sale-' + record.id}>
+      <button className="history-row" onClick={() => select(record)}><span><strong>{record.itemName}</strong>
+        <small>{dateLabel(record.date, { month: 'short', day: 'numeric' })} · {record.quantity} sold</small></span>
+        <strong className="sale-proceeds">{record.price === null ? 'Unknown' : '+' + moneyCents(saleCents(record))}</strong><ChevronRight size={16} />
+      </button>
+    </li>)}</ul>
+  </section>)}</>
+}
+
+export function SaleDetails({ record, close }: { record: Sale; close: (saved?: Sale) => void }) {
+  const { data, openItem, run } = useInventory()
+  const item = data.items.find(value => value.id === record.itemId)
+  const [editing, edit] = useState(false)
+  const [removing, remove] = useState(false)
+  const [reverse, setReverse] = useState(false)
+  if (editing) return <SaleForm record={record} close={saved => saved ? close(saved) : edit(false)} />
+  return <section className="panel">
+    <h2>{record.itemName}</h2>
+    <p>{dateLabel(record.date)}{record.categoryName && ' · ' + record.categoryName}</p>
+    <p>{record.quantity} sold · {moneyCents(record.price === null ? null : extendedCents(record.price, 1))} per unit</p>
+    <p>Total sale proceeds <strong>{moneyCents(saleCents(record))}</strong></p>
+    {record.buyer && <p>Buyer {record.buyer}</p>}
+    {record.notes && <p>{record.notes}</p>}
+    {record.adjusted && <p className="muted">This sale reduced inventory when recorded.</p>}
+    {removing ? <>
+      {item && record.adjusted && <label className="switch"><input type="checkbox" checked={reverse} onChange={e => setReverse(e.target.checked)} /> Return {record.quantity} to current inventory</label>}
+      <div className="actions"><button className="danger" onClick={async () => {
+        if (await run(() => db.removeSale(record, reverse), 'Sale deleted.')) close()
+      }}>Confirm delete sale</button><button className="secondary" onClick={() => remove(false)}>Cancel deletion</button></div>
+    </> : <div className="actions">
+      <button className="secondary" onClick={() => edit(true)}>Edit sale</button>
+      {item && <button className="secondary" onClick={() => openItem(item)}>Open inventory item</button>}
+      {item && !item.archived && item.quantity === 0 && <button className="secondary" onClick={() => void run(() => db.patchItem(item.id, { archived: true }), 'Item archived.')}>Archive sold-out item</button>}
+      <button className="secondary" onClick={() => remove(true)}>Delete sale</button>
+      <button className="secondary" onClick={() => close()}>Close</button>
+    </div>}
+  </section>
+}

@@ -5,7 +5,7 @@ const base = '/HomesteadManagement/'
 const equipment = 'ABC fire extinguishers'
 const actual = (page: Page) => page.getByRole('region', { name: 'Actual spending' })
 const planned = (page: Page) => page.getByRole('region', { name: 'Planned spending' })
-const switchHistory = (page: Page) => page.getByRole('button', { name: 'History', exact: true }).click()
+const switchHistory = (page: Page) => page.getByRole('button', { name: 'Purchases', exact: true }).click()
 const commonScenario = (page: Page) => page.clock.setFixedTime(new Date('2026-11-28T19:00:00Z'))
 const selectEquipment = async (page: Page) => {
   await page.getByRole('searchbox', { name: 'Find existing equipment' }).fill('fire extinguishers')
@@ -38,7 +38,7 @@ test('records an earlier purchase offline, groups history, edits the date and up
   await page.getByLabel('Actual unit price (USD)').fill('20')
   await page.screenshot({ path: info.outputPath('record-purchase-mobile.png') })
   await page.getByRole('button', { name: 'Save purchase' }).click()
-  await expect(page.getByRole('button', { name: 'History', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Purchases', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('heading', { name: 'May 2026' })).toBeVisible()
   await expect(actual(page)).toContainText('$100.00')
   await expect(planned(page)).toContainText('$375.00')
@@ -75,7 +75,7 @@ test('records an earlier purchase offline, groups history, edits the date and up
   await page.getByLabel('Retailer (optional)').fill('Local supply')
   await page.getByRole('button', { name: 'Save purchase' }).click()
   await expect(actual(page)).toContainText('$220.00')
-  await page.getByRole('button', { name: 'Purchase actions' }).click()
+  await page.getByRole('button', { name: 'Transaction actions' }).click()
   const downloaded = page.waitForEvent('download')
   await page.getByRole('menuitem', { name: 'Export history CSV' }).click()
   const text = await readFile((await (await downloaded).path())!, 'utf8')

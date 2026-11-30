@@ -7,8 +7,9 @@ export const extendedCents = (unitPrice: number | null, quantity: number | null)
 export const actualCents = (purchase: PurchaseTransaction) => extendedCents(purchase.price, purchase.quantity)
 export const plannedCents = (item: Item) => extendedCents(item.estimatedCost, unitsNeeded(item))
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-export function moneyCents(cents: bigint | null) {
+export function moneyCents(cents: bigint | null): string {
   if (cents === null) return '—'
+  if (cents < 0n) return '−' + moneyCents(-cents)
   return usd.formatToParts(cents / 100n).map(part => part.type === 'fraction' ? String(cents % 100n).padStart(2, '0') : part.value).join('')
 }
 export function decimalCents(value: bigint | null) {

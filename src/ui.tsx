@@ -1,3 +1,4 @@
+import { livestockTotals } from './livestock'
 import { ChevronDown, ChevronRight, Check } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { coverage, type Item } from './model'
@@ -11,16 +12,25 @@ export function CategoryHead({ name, items, open, onClick, actions }: {
   name: string; items: Item[]; open?: boolean; onClick?: () => void; actions: ReactNode
 }) {
   const { owned, total, percent } = coverage(items)
-  const summary = <span><strong>{name}</strong><small>{owned} of {total} owned</small></span>
+  const animals = items.filter(item => item.type === 'Livestock' && !item.archived)
+  const livestockOnly = (animals.length > 0 && !total) || (!items.length && name.toLowerCase() === 'livestock')
+  const summary = <span><strong>{name}</strong><small>{livestockOnly ? `${livestockTotals(animals).animals} animals · ${animals.length} records` : `${owned} of ${total} owned`}</small></span>
   return <div className="category-head">
     <div className="line category-heading">
       {onClick ? <button type="button" aria-expanded={open} onClick={onClick}>{summary}<ChevronDown /></button> : summary}
       {actions}
     </div>
-    <Progress percent={percent} label={name + ' coverage'} />
+    {!livestockOnly && <Progress percent={percent} label={name + ' coverage'} />}
   </div>
 }
-export function Row({ item, onOpen, onToggle }: { item: Item; onOpen: () => void; onToggle: () => void }) {
+export function Row({ item, onOpen, onToggle, actions }: { item: Item; onOpen: () => void; onToggle: () => void; actions?: ReactNode }) {
+  if (item.type === 'Livestock') return <li id={'equipment-' + item.id} className="equipment-row livestock-row">
+    <button className="equipment-name" aria-label={item.name} aria-describedby={'animal-summary-' + item.id} onClick={onOpen}>{item.name}
+      <small id={'animal-summary-' + item.id}>{[item.livestock?.species, item.livestock?.tracking === 'Group' ? (item.quantity ?? 'Unknown') + ' animals' : item.livestock?.sex,
+        item.archived ? 'Archived' : item.livestock?.lifeStatus].filter(Boolean).join(' · ')}</small>
+    </button>
+    {actions ?? <button className="icon row-detail" aria-label={'Details for ' + item.name} onClick={onOpen}><ChevronRight size={17} /></button>}
+  </li>
   const owned = item.status === 'Owned'
   return <li id={'equipment-' + item.id} className={'equipment-row' + (owned ? ' owned' : '')}>
     <label className="check-hit">
@@ -29,7 +39,7 @@ export function Row({ item, onOpen, onToggle }: { item: Item; onOpen: () => void
     </label>
     <button className="equipment-name" onClick={onOpen}>{item.name}{item.archived && <small>Archived</small>}{item.status === 'Not Applicable' && <small>Not applicable</small>}</button>
     <span className={'priority priority-' + item.priority[0]} aria-label={item.priority} title={item.priority}>{item.priority[0]}</span>
-    <button className="icon row-detail" aria-label={'Details for ' + item.name} onClick={onOpen}><ChevronRight size={17} /></button>
+    {actions ?? <button className="icon row-detail" aria-label={'Details for ' + item.name} onClick={onOpen}><ChevronRight size={17} /></button>}
   </li>
 }
 export function Field({ label, children }: { label: string; children: ReactNode }) {

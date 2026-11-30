@@ -1,3 +1,4 @@
+import { healthTypes, type HealthRecord } from './livestock'
 import { useState } from 'react'
 import { useInventory } from './context'
 import { addDays, applicable, eventTypes, localDate, type Item, type ManualEvent, type Recurrence, type RecurrenceInterval, type EventScope } from './model'
@@ -31,7 +32,7 @@ const scopes: Record<EventScope, string> = {
   one: 'This event only', future: 'This and future events', series: 'Entire series',
 }
 
-type EventFormProps = { date: string; series?: ManualEvent; occurrence?: Occurrence; close: (savedDate?: string) => void }
+type EventFormProps = { date: string; animal?: Item; series?: ManualEvent; occurrence?: Occurrence; close: (savedDate?: string) => void }
 
 export function EventForm(props: EventFormProps) {
   const [scope, setScope] = useState<EventScope>(props.series?.recurrence ? 'one' : 'series')
@@ -44,12 +45,12 @@ export function EventForm(props: EventFormProps) {
   </div>
 }
 
-function EventEditor({ date, series, occurrence, scope, close }: EventFormProps & { scope: EventScope }) {
+function EventEditor({ date, animal, series, occurrence, scope, close }: EventFormProps & { scope: EventScope }) {
   const { data, run } = useInventory()
   const event = scope === 'series' ? series : occurrence?.event
   const rule = series?.recurrence
-  const [itemId, setItemId] = useState(event?.itemId ?? null)
-  const [type, setType] = useState(event?.type ?? 'Other')
+  const [itemId, setItemId] = useState(event?.itemId ?? animal?.id ?? null)
+  const [type, setType] = useState(event?.type ?? (animal ? 'Livestock care' : 'Other'))
   const [start, setStart] = useState(event?.date ?? date)
   const [repeat, setRepeat] = useState(() => !rule ? 'Never' : Object.keys(rules).find(key =>
     rules[key].step === rule.step && rules[key].unit === rule.unit) ?? 'Custom interval')
@@ -92,7 +93,7 @@ function EventEditor({ date, series, occurrence, scope, close }: EventFormProps 
   }}>
     <Field label="Event name"><input required name="title" defaultValue={event?.title} /></Field>
     <div className="form-grid">
-      <Field label="Event type"><select value={type} onChange={e => setType(e.target.value as ManualEvent['type'])}>{eventTypes.map(value => <option key={value}>{value}</option>)}</select></Field>
+      <Field label="Event type"><select value={type} onChange={e => setType(e.target.value as ManualEvent['type'])}>{eventTypes.filter(value => value !== 'Sale' || type === 'Sale').map(value => <option key={value}>{value}</option>)}</select></Field>
       <Field label="Event date"><input required type="date" value={start} onChange={e => setStart(e.target.value)} /></Field>
     </div>
     <EquipmentPicker label="Find equipment (optional)" selected={item} select={next => setItemId(next?.id ?? null)} />
@@ -124,8 +125,9 @@ function EventEditor({ date, series, occurrence, scope, close }: EventFormProps 
 }
 
 export function EventCompletionForm({ series, occurrence, close }: { series: ManualEvent; occurrence: Occurrence; close: () => void }) {
-  const { run } = useInventory()
+  const { run, data } = useInventory()
   const [busy, setBusy] = useState(false)
+  const care = occurrence.event.type === 'Livestock care' && data.items.some(item => item.id === occurrence.event.itemId && item.type === 'Livestock')
   return <form className="panel" onSubmit={async e => {
     e.preventDefault()
     if (busy) return
@@ -133,13 +135,22 @@ export function EventCompletionForm({ series, occurrence, close }: { series: Man
     setBusy(true)
     try {
       if (await run(() => db.completeEvent(series.id, occurrence.index, String(fields.get('date')), String(fields.get('notes')),
-        occurrence.status === 'completed', occurrence.scheduledDate), 'Completion saved.')) close()
+        occurrence.status === 'completed', occurrence.scheduledDate, care && fields.has('logCare') ? {
+          name: String(fields.get('name') ?? '').trim(), treatment: fields.get('treatment') as HealthRecord['treatment'],
+          dose: String(fields.get('dose') ?? '').trim(), doseUnit: String(fields.get('doseUnit') ?? '').trim(),
+        } : undefined), 'Completion saved.')) close()
     } finally { setBusy(false) }
   }}>
     <h2>{occurrence.status === 'completed' ? 'Correct completion' : 'Complete event'}</h2>
     <p>{occurrence.event.title}</p>
     <Field label="Actual completion date"><input name="date" type="date" required max={localDate()} defaultValue={occurrence.completedDate ?? localDate()} /></Field>
     <Field label="Completion notes (optional)"><textarea name="notes" defaultValue={occurrence.completionNotes} rows={3} /></Field>
+    {care && <fieldset><legend>Treatment details</legend>
+      <label className="switch"><input type="checkbox" name="logCare" /> Save to livestock health history</label>
+      <Field label="Health activity"><select name="treatment">{healthTypes.map(type => <option key={type}>{type}</option>)}</select></Field>
+      <Field label="Treatment name"><input name="name" /></Field>
+      <div className="form-grid"><Field label="Recorded dose"><input name="dose" /></Field><Field label="Dose unit"><input name="doseUnit" /></Field></div>
+    </fieldset>}
     <div className="actions"><button className="primary" disabled={busy}>Save completion</button><button className="secondary" type="button" onClick={close}>Cancel</button></div>
   </form>
 }

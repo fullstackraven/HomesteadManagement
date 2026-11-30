@@ -206,7 +206,7 @@ fieldset, .inset, .banner, .toast { background: var(--inset); border: 1px solid 
 .calendar-legend li { display: flex; align-items: center; gap: 5px }
 .calendar-dots i, .calendar-legend i { width: 5px; height: 5px; border-radius: 50%; background: var(--event-color) }
 .calendar-legend i { width: 8px; height: 8px }
-.event-purchase { --event-color: var(--accent) }
+.event-purchase, .event-sale, .event-livestock-care { --event-color: var(--accent) }
 .event-maintenance { --event-color: #8f601d }
 .event-cleaning { --event-color: #48748a }
 .event-repair, .event-replacement { --event-color: #a05242 }
@@ -265,7 +265,7 @@ button.reorder-grip:active { cursor: grabbing }
 .actual-summary h2 { color: var(--accent) }
 .spending-period { margin: 10px 0; color: var(--muted); font-weight: 600 }
 .spending-period select { min-height: 44px; max-width: 55%; border: 1px solid var(--line); background: var(--surface); border-radius: 14px; padding: 0 8px; font-size: 1rem }
-.purchase-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); margin: 14px 0 }
+.purchase-tabs { grid-template-columns: repeat(3,minmax(0,1fr)); margin: 14px 0 }
 .purchase-group { scroll-margin-top: 12px }
 .purchase-group-head { align-items: flex-start }
 .purchase-group-head h2 { margin: 0; min-width: 0 }
@@ -320,3 +320,12 @@ button.reorder-grip:active { cursor: grabbing }
 .overview-date-tile { display: grid; justify-items: center; min-width: 2.6em; padding: 3px; border-radius: 7px; color: var(--accent); background: var(--selected); line-height: 1.05 }
 .overview-date-tile small { color: inherit; text-transform: uppercase }
 .overview-empty { margin: 6px 0 2px }
+
+.sale-proceeds { color: var(--accent); min-width: 0; overflow-wrap: anywhere }
+.bottom-nav a span { font-size: clamp(.62rem, 2.65vw, .82rem) }
+.purchase-summary { min-width: 0; overflow-wrap: anywhere }
+.equipment-row.livestock-row { grid-template-columns: minmax(0,1fr) 36px }
+.livestock-row .equipment-name { padding-inline: 4px }
+.livestock-history { border-top: 1px solid var(--line); padding: 8px 0 }
+.livestock-history li > small { display: block }
+.equipment-row > .menu-wrap > .icon { width: 100% }
