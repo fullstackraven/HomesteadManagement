@@ -9,6 +9,7 @@ import { addDays, coverage, dueStatus, initialData, knownTotal, shopping, unitsN
 import { InventoryDatabase } from '../src/storage'
 import { actualCents, extendedCents, plannedCents, spending } from '../src/purchaseLedger'
 import { finance } from '../src/sales'
+import { livestockDefaults } from '../src/livestock'
 
 if (!globalThis.CustomEvent) {
   globalThis.CustomEvent = class CustomEvent<T> extends Event {
@@ -534,7 +535,7 @@ it('preserves typed items across backup and keeps livestock outside readiness co
   const data = initialData()
   const [equipment, feed, flock] = data.items
   data.items = [equipment, { ...feed, type: 'Consumables & supplies', unit: 'Bags', reorderAt: 2, status: 'Owned' },
-    { ...flock, type: 'Livestock', quantity: 12, status: 'Owned' }]
+    { ...flock, type: 'Livestock', quantity: 12, status: 'Owned', livestock: { ...livestockDefaults, species: 'Chicken', tracking: 'Group' } }]
   expect(coverage(data.items)).toEqual({ owned: 1, total: 2, percent: 50 })
   expect(parseBackup(JSON.stringify(backup(data))).items).toEqual(data.items)
 })

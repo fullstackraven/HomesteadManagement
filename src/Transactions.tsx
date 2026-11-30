@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeftRight, ChevronRight, Pin, Plus, Receipt, ShoppingCart } from 'lucide-react'
 import { ContextMenu } from './ContextMenu'
 import { useInventory } from './context'
-import { download, plannedCsv, purchaseCsv } from './backup'
+import { download, plannedCsv, purchaseCsv, salesCsv } from './backup'
 import { localDate, priorities, unitsNeeded, type PurchaseTransaction } from './model'
 import { moneyCents, plannedCents, matchesPurchasePeriod, spending } from './purchaseLedger'
 import { PurchasePlanForm, PurchaseRecordForm } from './PurchaseForms'
@@ -12,33 +12,37 @@ import { historySorts, PurchaseHistoryList, PurchaseTransactionDetails, type His
 import { db } from './storage'
 import { Empty } from './ui'
 
-export type PurchaseFocus = { mode: 'plan' | 'record' | 'history' | 'annual' | 'sale' | 'sales' | 'planned' | 'essentials'; itemId: string }
+export type TransactionFocus = { mode: 'plan' | 'record' | 'history' | 'annual' | 'sale' | 'sales' | 'planned' | 'essentials'; itemId: string }
 const plannedSorts = ['Priority', 'Equipment name', 'Estimated remaining cost', 'Category'] as const
 type PlannedSort = typeof plannedSorts[number]
 type Panel = { mode: 'plan' | 'record' | 'estimate' | 'details' | 'sale' | 'sale-details'; id?: string }
 
-export function Transactions({ focus }: { focus?: PurchaseFocus }) {
+export function Transactions({ focus }: { focus?: TransactionFocus }) {
   const { data, copy, openItem, run } = useInventory()
   const [segment, setSegment] = useState<'planned' | 'history' | 'sales'>(() =>
     focus?.mode === 'sales' || (!focus && history.state?.purchaseSegment === 'sales') ? 'sales' :
     (focus?.mode === 'history' || focus?.mode === 'annual') || (!focus && history.state?.purchaseSegment === 'history') ? 'history' : 'planned')
-  const [linked, setLinked] = useState(focus?.mode === 'history' ? focus.itemId : '')
+  const [linked, setLinked] = useState(focus?.mode === 'history' || focus?.mode === 'sales' ? focus.itemId : '')
   const [panel, setPanel] = useState<Panel | undefined>(focus?.mode === 'plan' || focus?.mode === 'record' || focus?.mode === 'sale' ? { mode: focus.mode, id: focus.itemId } : undefined)
   const [adding, setAdding] = useState(false)
   const [menu, setMenu] = useState('')
   const [period, setPeriod] = useState<string>(() => {
-    if (focus) return focus.mode === 'history' ? 'all' : 'year'
+    if (focus) return focus.mode === 'history' || (focus.mode === 'sales' && focus.itemId) ? 'all' : 'year'
     const saved: unknown = history.state?.purchasePeriod
     return typeof saved === 'string' && /^(month|year|all|\d{4})$/.test(saved) ? saved : 'year'
   })
   const [plannedSort, setPlannedSort] = useState<PlannedSort>('Priority')
   const [historySort, setHistorySort] = useState<HistorySort>('Newest first')
+  const [salesSearch, setSalesSearch] = useState(false)
+  const [saleQuery, setSaleQuery] = useState('')
   const [recent, setRecent] = useState('')
   const today = localDate()
   const year = today.slice(0, 4)
   const years = [...new Set([...[...data.purchases, ...data.sales].map(record => record.date.slice(0, 4)), period]
     .filter(value => /^\d{4}$/.test(value) && value < year))].sort().reverse()
   const { purchases: filtered, sales, planned, actual, estimate, revenue, net, incomplete } = finance(data, period, today)
+  const visibleSales = sales.filter(record => (!linked || record.itemId === linked) &&
+    [record.itemName, record.categoryName, record.buyer].join(' ').toLowerCase().includes(saleQuery.trim().toLowerCase()))
   const visibleHistory = linked ? filtered.filter(record => record.itemId === linked) : filtered
   const categories = new Map(data.categories.map(category => [category.id, category.name]))
   const grouped = priorities.map(priority => ({ priority, items: planned.filter(item => item.priority === priority).sort((a, b) => {
@@ -74,6 +78,7 @@ export function Transactions({ focus }: { focus?: PurchaseFocus }) {
 
   function switchSegment(next: typeof segment) {
     setSegment(next)
+    setLinked('')
     setPanel(undefined)
     setAdding(false)
     setMenu('')
@@ -90,6 +95,8 @@ export function Transactions({ focus }: { focus?: PurchaseFocus }) {
     setPanel(undefined)
     if (!saved) return
     setSegment('sales')
+    setSaleQuery('')
+    if (linked !== saved.itemId) setLinked('')
     if (!matchesPurchasePeriod(saved.date, period, today)) setPeriod(saved.date.slice(0, 4) === year ? 'year' : saved.date.slice(0, 4))
   }
   const apply = (id: string, patch: Parameters<typeof db.patchItem>[1]) => void run(() => db.patchItem(id, patch))
@@ -97,19 +104,25 @@ export function Transactions({ focus }: { focus?: PurchaseFocus }) {
   return <>
     <div className="title-line"><h1>Transactions</h1>
       <div className="inventory-header-actions">
-        {segment !== 'sales' && <ContextMenu label="Transaction actions" open={menu === 'page'} change={open => { setMenu(open ? 'page' : ''); setAdding(false) }}>
-          {(segment === 'planned' ? plannedSorts : historySorts).map(sort => <button key={sort} role="menuitemradio"
-            aria-checked={sort === (segment === 'planned' ? plannedSort : historySort)} onClick={() => {
-              if (segment === 'planned') setPlannedSort(sort as PlannedSort)
-              else setHistorySort(sort as HistorySort)
-            }}>{sort}</button>)}
-          {segment === 'planned' ? <>
-            <button role="menuitem" onClick={() => copy(ordered, 'purchases')}>Copy purchasing list</button>
-            <button role="menuitem" onClick={() => void run(() => download(plannedCsv(ordered, data), `HomesteadManagement-Planned-${today}.csv`,
-              'text/csv;charset=utf-8'), 'Planned CSV download started.')}>Export planned CSV</button>
-          </> : <button role="menuitem" onClick={() => void run(() => download(purchaseCsv(visibleHistory), `HomesteadManagement-History-${today}.csv`,
-            'text/csv;charset=utf-8'), 'History CSV download started.')}>Export history CSV</button>}
-        </ContextMenu>}
+        <ContextMenu label="Transaction actions" open={menu === 'page'} change={open => { setMenu(open ? 'page' : ''); setAdding(false) }}>
+          {segment === 'sales' ? <>
+            <button role="menuitem" onClick={() => { setSalesSearch(!salesSearch); setSaleQuery('') }}>{salesSearch ? 'Close search' : 'Search sales'}</button>
+            <button role="menuitem" onClick={() => void run(() => download(salesCsv(visibleSales), `HomesteadManagement-Sales-${today}.csv`,
+              'text/csv;charset=utf-8'), 'Sales CSV download started.')}>Export sales CSV</button>
+          </> : <>
+            {(segment === 'planned' ? plannedSorts : historySorts).map(sort => <button key={sort} role="menuitemradio"
+              aria-checked={sort === (segment === 'planned' ? plannedSort : historySort)} onClick={() => {
+                if (segment === 'planned') setPlannedSort(sort as PlannedSort)
+                else setHistorySort(sort as HistorySort)
+              }}>{sort}</button>)}
+            {segment === 'planned' ? <>
+              <button role="menuitem" onClick={() => copy(ordered, 'purchases')}>Copy purchasing list</button>
+              <button role="menuitem" onClick={() => void run(() => download(plannedCsv(ordered, data), `HomesteadManagement-Planned-${today}.csv`,
+                'text/csv;charset=utf-8'), 'Planned CSV download started.')}>Export planned CSV</button>
+            </> : <button role="menuitem" onClick={() => void run(() => download(purchaseCsv(visibleHistory), `HomesteadManagement-Purchases-${today}.csv`,
+              'text/csv;charset=utf-8'), 'Purchase CSV download started.')}>Export history CSV</button>}
+          </>}
+        </ContextMenu>
         <button className="primary purchase-add" aria-expanded={adding} onClick={() => { setAdding(!adding); setPanel(undefined); setMenu('') }}><Plus size={17} /> Add</button>
       </div>
     </div>
@@ -130,6 +143,10 @@ export function Transactions({ focus }: { focus?: PurchaseFocus }) {
     {panel?.mode === 'details' && record && <PurchaseTransactionDetails key={record.id} record={record} close={showSaved} />}
     {panel?.mode === 'sale' && <SaleForm key={panel.id ?? 'new-sale'} itemId={panel.id} close={saleSaved} />}
     {panel?.mode === 'sale-details' && sale && <SaleDetails key={sale.id} record={sale} close={saleSaved} />}
+    <label className="line spending-period"><span>Spending period</span><select value={period} onChange={e => setPeriod(e.target.value)}>
+      <option value="month">This month</option><option value="year">This year</option>
+      {years.map(value => <option key={value}>{value}</option>)}<option value="all">All time</option>
+    </select></label>
     <div className="purchase-summaries">
       <section className="purchase-summary actual-summary" aria-label="Actual spending"><h2>Actual spending</h2>
         <strong>{moneyCents(actual.total)}</strong><small>{periodLabel} · {filtered.length} {filtered.length === 1 ? 'purchase' : 'purchases'}</small>
@@ -143,15 +160,14 @@ export function Transactions({ focus }: { focus?: PurchaseFocus }) {
         <strong>{moneyCents(estimate.total)}</strong><small>{planned.length} planned {planned.length === 1 ? 'item' : 'items'}</small>
         {!!estimate.incomplete && <small>{estimate.incomplete} without an estimate</small>}</section>
     </div>
-    <label className="line spending-period"><span>Spending period</span><select value={period} onChange={e => setPeriod(e.target.value)}>
-      <option value="month">This month</option><option value="year">This year</option>
-      {years.map(value => <option key={value}>{value}</option>)}<option value="all">All time</option>
-    </select></label>
     <div className="segmented purchase-tabs" aria-label="Purchase view" role="group">
       <button aria-pressed={segment === 'planned'} onClick={() => switchSegment('planned')}>Planned ({planned.length})</button>
       <button aria-pressed={segment === 'history'} onClick={() => switchSegment('history')}>Purchases</button>
       <button aria-pressed={segment === 'sales'} onClick={() => switchSegment('sales')}>Sales</button>
     </div>
+    {segment === 'sales' && salesSearch && <label className="field">Search sales<input type="search" value={saleQuery} onChange={event => setSaleQuery(event.target.value)} /></label>}
+    {segment === 'sales' && linked && <div className="line"><span>{data.items.find(item => item.id === linked)?.name}</span>
+      <button className="text-button" onClick={() => setLinked('')}>Show all sales</button></div>}
     {segment === 'planned' ? <>
       {!grouped.length && <Empty>No purchases planned.</Empty>}
       {grouped.map(({ priority, items }) => {
@@ -178,7 +194,7 @@ export function Transactions({ focus }: { focus?: PurchaseFocus }) {
           </li>)}</ul>
         </section>
       })}
-    </> : segment === 'sales' ? <SalesList records={sales} select={record => {
+    </> : segment === 'sales' ? <SalesList records={visibleSales} select={record => {
       setPanel({ mode: 'sale-details', id: record.id }); window.scrollTo(0, 0)
     }} /> : <>
       {linked && <div className="line"><span>{data.items.find(item => item.id === linked)?.name}</span>

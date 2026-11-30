@@ -22,7 +22,7 @@ export function SaleForm({ itemId, record, close }: { itemId?: string; record?: 
   const [price, setPrice] = useState(record?.price == null ? '' : String(record.price))
   const [buyer, setBuyer] = useState(record?.buyer ?? '')
   const [notes, setNotes] = useState(record?.notes ?? '')
-  const [adjusted, adjust] = useState(record?.adjusted ?? (!!item && item.status === 'Owned' && (item.quantity ?? 0) > 0))
+  const [adjusted, adjust] = useState(record?.adjusted ?? (!!item && !item.archived && item.status === 'Owned' && (item.quantity ?? 0) > 0))
   const [busy, setBusy] = useState(false)
   const editableStock = !!item && !item.archived && item.status !== 'Not Applicable' && item.quantity !== null
   const available = item?.quantity == null ? null : item.quantity + (record?.adjusted ? record.quantity : 0)
@@ -60,7 +60,7 @@ export function SaleForm({ itemId, record, close }: { itemId?: string; record?: 
     <p className="line"><span>Total sale proceeds</span><strong>{moneyCents(extendedCents(price === '' ? null : Number(price), quantity === '' ? null : Number(quantity)))}</strong></p>
     <label className="field">Buyer (optional)<input value={buyer} onChange={e => setBuyer(e.target.value)} /></label>
     <label className="field">Notes (optional)<textarea value={notes} onChange={e => setNotes(e.target.value)} /></label>
-    {item && <><label className="setting"><input type="checkbox" disabled={!editableStock} checked={adjusted} onChange={e => adjust(e.target.checked)} /> Reduce owned inventory quantity</label>
+    {item && <><label className="switch"><input type="checkbox" disabled={!editableStock} checked={adjusted} onChange={e => adjust(e.target.checked)} /> Reduce owned inventory quantity</label>
       <small className="muted">{editableStock ? available + ' available for this sale' : 'Enter a known quantity on the active inventory record before adjusting stock.'}</small></>}
     <div className="actions"><button className="primary" disabled={busy || (!selected && !standalone)}>Save sale</button>
       <button type="button" className="secondary" onClick={() => close()}>Cancel</button></div>
@@ -104,7 +104,7 @@ export function SaleDetails({ record, close }: { record: Sale; close: (saved?: S
     {record.notes && <p>{record.notes}</p>}
     {record.adjusted && <p className="muted">This sale reduced inventory when recorded.</p>}
     {removing ? <>
-      {item && record.adjusted && <label className="setting"><input type="checkbox" checked={reverse} onChange={e => setReverse(e.target.checked)} /> Return {record.quantity} to current inventory</label>}
+      {item && record.adjusted && <label className="switch"><input type="checkbox" checked={reverse} onChange={e => setReverse(e.target.checked)} /> Return {record.quantity} to current inventory</label>}
       <div className="actions"><button className="danger" onClick={async () => {
         if (await run(() => db.removeSale(record, reverse), 'Sale deleted.')) close()
       }}>Confirm delete sale</button><button className="secondary" onClick={() => remove(false)}>Cancel deletion</button></div>

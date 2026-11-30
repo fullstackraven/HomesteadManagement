@@ -1,0 +1,147 @@
+import 'fake-indexeddb/auto'
+import Dexie from 'dexie'
+import { randomUUID } from 'node:crypto'
+import { expect, it } from 'vitest'
+import { backup, parseBackup } from '../src/backup'
+import { calendarAttention, calendarEntries } from '../src/calendar'
+import { livestockDefaults, livestockTotals, type BreedingRecord, type HealthRecord, type MovementRecord } from '../src/livestock'
+import { initialData, localDate, newItem, type ManualEvent } from '../src/model'
+import { finance } from '../src/sales'
+import { InventoryDatabase } from '../src/storage'
+
+const date = '2026-11-19'
+const timestamp = '2026-11-19T12:00:00.000Z'
+if (!globalThis.CustomEvent) {
+  globalThis.CustomEvent = class CustomEvent<T> extends Event {
+    detail: T
+    constructor(type: string, options?: CustomEventInit<T>) { super(type, options); this.detail = options?.detail as T }
+    initCustomEvent() {}
+  }
+}
+
+it('migrates a version 5 database and its recovery snapshot without rewriting ledgers and recurrence', async () => {
+  const name = randomUUID()
+  const old = new Dexie(name)
+  old.version(5).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId',
+    events: 'id,itemId', purchases: 'id,itemId', meta: 'id', recovery: 'id' })
+  const data = initialData()
+  const item = data.items[0]
+  const event: ManualEvent = { id: 'series', type: 'Inspection', date, itemId: item.id, title: 'Inspection',
+    equipmentName: item.name, notes: '', anchorDay: 19, cutoff: null, exceptions: [],
+    recurrence: { unit: 'months', step: 6, basis: 'scheduled', until: '', count: null } }
+  const purchase = { id: 'legacy', itemId: item.id, equipmentName: item.name, categoryName: '', date,
+    price: 25, quantity: 4, retailer: '', notes: '', recordedAt: timestamp }
+  const { type: _type, unit: _unit, warrantyUntil: _warranty, reorderAt: _threshold, livestock: _livestock, ...legacy } = item
+  const prefs = { ...data.prefs, page: 'Purchases' }
+  const snapshot = { ...data, items: [legacy], events: [event], purchases: [purchase], prefs }
+  await old.table('items').add(legacy)
+  await old.table('categories').bulkAdd(data.categories)
+  await old.table('events').add(event)
+  await old.table('purchases').add(purchase)
+  await old.table('meta').add({ id: 'inventory', prefs, deletedDefaults: [] })
+  await old.table('recovery').add({ id: 'latest', data: snapshot })
+  old.close()
+  const db = new InventoryDatabase(name)
+  try {
+    await db.initialize()
+    const state = await db.read()
+    expect(state.items[0]).toMatchObject({ type: 'Equipment & assets', livestock: null })
+    expect(state.purchases).toEqual([purchase])
+    expect(state.events).toEqual([event])
+    expect(state.prefs.page).toBe('Transactions')
+    expect(state.sales).toEqual([])
+    expect(state.livestockRecords).toEqual([])
+    const recovery = (await db.recovery.get('latest'))!.data
+    expect(parseBackup(JSON.stringify(backup(recovery))).purchases).toEqual([purchase])
+    expect(parseBackup(JSON.stringify({ ...snapshot, schemaVersion: 5, exportedAt: timestamp })).purchases).toEqual([purchase])
+  } finally { await db.delete() }
+})
+
+it('applies livestock adjustments once, preserves financial and care history, and atomically restores a backup', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  const restored = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const original = await db.read()
+    const draft = (name: string, quantity: number, species: string, tracking: 'Group' | 'Individual') => ({
+      ...newItem(original.categories[0].id), name, quantity, type: 'Livestock' as const,
+      status: quantity ? 'Owned' as const : 'Unreviewed' as const, livestock: { ...livestockDefaults, species, tracking },
+    })
+    const group = draft('Laying hens', 12, 'Chicken', 'Group')
+    const ewe = draft('Katahdin ewe', 0, 'Sheep', 'Individual')
+    await db.saveItem(group, undefined, undefined, true)
+    await db.saveItem(ewe, undefined, undefined, true)
+    const base = { itemId: group.id, animalName: group.name, date, notes: '', modified: timestamp }
+    const hatch: MovementRecord = { ...base, id: 'hatch', kind: 'movement', movement: 'Hatching', quantity: 4, adjusted: true }
+    await db.saveLivestockRecord(hatch)
+    await expect(db.saveLivestockRecord(hatch)).rejects.toThrow(/changed/)
+    const sale = { itemId: group.id, itemName: group.name, itemType: group.type, date, price: 400,
+      quantity: 3, buyer: '', notes: '', adjusted: true }
+    await db.saveSale('flock-sale', sale)
+    await db.saveLivestockRecord({ ...hatch, id: 'death', movement: 'Death', quantity: 1 })
+    await db.saveLivestockRecord({ ...hatch, id: 'historical', movement: 'Butchering', quantity: 20, adjusted: false })
+    expect((await db.items.get(group.id))?.quantity).toBe(12)
+    const death = (await db.livestockRecords.get('death')) as MovementRecord
+    await expect(db.saveLivestockRecord({ ...death, quantity: 200 }, death.modified)).rejects.toThrow(/stock/)
+    expect(await db.livestockRecords.get('death')).toEqual(death)
+
+    await db.recordPurchase({ item: ewe, create: false }, { date, quantity: 1, price: 5000, retailer: '', notes: '' }, true)
+    await expect(db.recordPurchase({ item: ewe, create: false }, { date, quantity: 1, price: 5000, retailer: '', notes: '' }, true)).rejects.toThrow(/one unit/)
+    const breeding: BreedingRecord = { ...base, id: 'breeding', kind: 'breeding', itemId: ewe.id, animalName: ewe.name,
+      expected: '2026-12-13', delivered: '', pregnancy: 'Confirmed', born: null, surviving: null, partner: '', partnerId: null }
+    await db.saveLivestockRecord(breeding)
+    const health: HealthRecord = { ...base, id: 'care', kind: 'health', itemId: ewe.id, animalName: ewe.name,
+      name: 'Hoof check', treatment: 'Health observation', dose: '', doseUnit: '', method: '', provider: '',
+      meatUntil: '', milkUntil: '', followUp: '2026-11-25' }
+    await db.saveLivestockRecord(health)
+    const series = (await db.events.get('livestock-followup:care'))!
+    const repeat = { ...series, id: 'care-series', date, anchorDay: 19,
+      recurrence: { unit: 'months' as const, step: 6, basis: 'scheduled' as const, until: '', count: null } }
+    await db.saveEvent(repeat)
+    expect(calendarEntries(await db.read(), { from: '2027-05-19', to: '2027-05-19' }).map(event => event.title)).toContain(repeat.title)
+    await db.completeEvent(series.id, 0, '2026-11-26', '', false, series.date,
+      { name: 'Follow-up completed', treatment: 'Health observation', dose: '', doseUnit: '' })
+    const beforeSale = await db.read()
+    expect(calendarAttention(beforeSale, '2026-11-30').next).toBe(1)
+    const careEntries = calendarEntries(beforeSale, { from: '2026-11-25', to: '2026-11-26' })
+    expect(careEntries.filter(event => event.done).map(event => event.title)).toEqual(['Follow-up completed'])
+
+    const completeSale = await db.saveSale('ewe-sale', { ...sale, itemId: ewe.id, itemName: ewe.name, quantity: 1, price: 250 })
+    expect((await db.items.get(ewe.id))?.livestock?.lifeStatus).toBe('Sold')
+    expect(livestockTotals((await db.read()).items)).toEqual({ animals: 12, species: 1 })
+    await db.removeSale(completeSale, true)
+    expect((await db.items.get(ewe.id))?.livestock?.lifeStatus).toBe('Active')
+    await db.removeItem(ewe)
+    await db.planPurchase({ item: original.items[0], create: false }, 1, 3000, 'Essential')
+    const state = await db.read()
+    expect(state.purchases).toHaveLength(1)
+    expect(state.sales).toHaveLength(1)
+    expect(state.livestockRecords.filter(record => record.animalName === ewe.name).every(record => record.itemId === null)).toBe(true)
+    expect(finance(state, 'year', date)).toMatchObject({ actual: { total: 500000n }, revenue: { total: 120000n },
+      net: 380000n, estimate: { total: 300000n } })
+    expect(finance(state, '2025', date).net).toBe(0n)
+    const imported = parseBackup(JSON.stringify(backup(state)))
+    await restored.initialize()
+    await restored.replace(imported)
+    expect(await restored.read()).toEqual(imported)
+  } finally { await db.delete(); await restored.delete() }
+})
+
+it('records offspring into inventory only once and supports record-only births', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const category = (await db.read()).categories[0]
+    const item = { ...newItem(category.id), name: 'Ewe', quantity: 1, status: 'Owned' as const, type: 'Livestock' as const,
+      livestock: { ...livestockDefaults, species: 'Sheep' } }
+    await db.saveItem(item)
+    const record: BreedingRecord = { id: 'delivery', itemId: item.id, animalName: item.name, kind: 'breeding',
+      date, modified: timestamp, notes: '', partner: '', partnerId: null, pregnancy: 'Delivered',
+      expected: '', delivered: localDate(), born: 2, surviving: 2 }
+    await db.saveLivestockRecord(record, undefined, { kind: 'individual', name: 'Lamb' })
+    const saved = (await db.livestockRecords.get(record.id)) as BreedingRecord
+    await expect(db.saveLivestockRecord(saved, saved.modified, { kind: 'group', name: 'Lambs' })).rejects.toThrow(/already/)
+    await db.saveLivestockRecord({ ...record, id: 'record-only' })
+    expect(livestockTotals((await db.read()).items)).toEqual({ animals: 3, species: 1 })
+  } finally { await db.delete() }
+})

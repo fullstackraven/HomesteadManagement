@@ -8,7 +8,7 @@ import { Inventory, type InventoryFocus } from './Inventory'
 import { Details } from './Details'
 import { Overview } from './Overview'
 import { Calendar } from './Calendar'
-import type { PurchaseFocus } from './Transactions'
+import type { TransactionFocus } from './Transactions'
 import { Settings } from './Settings'
 import { csv, download, downloadBackup, listText } from './backup'
 import { localDate, pages, type Data, type Item, type Page, type Preferences } from './model'
@@ -27,9 +27,10 @@ function App() {
   const data = stored && { ...stored, items: Object.keys(ownershipUpdates).length ? stored.items.map(item =>
     ownershipUpdates[item.id] === undefined ? item : { ...item, status: ownershipUpdates[item.id] }) : stored.items }
   const [page, setPage] = useState<Page>()
-  const [purchaseFocus, setPurchaseFocus] = useState<PurchaseFocus>()
+  const [transactionFocus, setTransactionFocus] = useState<TransactionFocus>()
   const [focus, setFocus] = useState<InventoryFocus>({})
   const [item, setItem] = useState<Item>()
+  const [recordFocus, setRecordFocus] = useState<string>()
   const [notice, setNotice] = useState({ text: '', error: false })
   const [copyText, setCopyText] = useState<string>()
   const [loadingError, setLoadingError] = useState('')
@@ -53,7 +54,7 @@ function App() {
     }).catch(fail)
     const hashChanged = () => {
       const next = route()
-      if (next) { setPage(next); setFocus({}); setPurchaseFocus(undefined); setCalendarEvent(undefined) }
+      if (next) { setPage(next); setFocus({}); setTransactionFocus(undefined); setCalendarEvent(undefined) }
     }
     window.addEventListener('hashchange', hashChanged)
     return () => { active = false; unsubscribe?.(); window.removeEventListener('hashchange', hashChanged) }
@@ -101,12 +102,13 @@ function App() {
     if (location.hash !== hash) history.pushState(null, '', hash)
     setFocus(nextFocus)
     setCalendarEvent(undefined)
-    setPurchaseFocus(undefined)
+    setTransactionFocus(undefined)
     setPage(next)
     window.scrollTo(0, 0)
   }
-  function openItem(next: Item, returnTo?: PurchaseFocus) {
-    if (returnTo) setPurchaseFocus(returnTo)
+  function openItem(next: Item, returnTo?: TransactionFocus, focus?: string) {
+    if (returnTo) setTransactionFocus(returnTo)
+    setRecordFocus(focus)
     scrollBeforeDetails = window.scrollY
     setItem(next)
     window.scrollTo(0, 0)
@@ -130,6 +132,7 @@ function App() {
   }
   if (loadingError) return <main><h1>Unable to open inventory</h1><p role="alert">{loadingError}</p><button className="primary" onClick={() => location.reload()}>Try again</button></main>
   if (!data || !page) return <main><p role="status">Opening inventory…</p></main>
+  const shownItem = item?.type === 'Livestock' ? data.items.find(value => value.id === item.id) ?? item : item
   const reminderDate = data.prefs.lastBackup ? Date.parse(data.prefs.lastBackup) : 0
   const remind = data.prefs.reminder > 0 && Date.now() - reminderDate >= data.prefs.reminder * 86400000
   const exportBackup = () => void run(async () => {
@@ -139,10 +142,10 @@ function App() {
   }, 'Backup download started.')
   return <AppContext.Provider value={{
     data, run, openItem, toggleOwnership,
-    openPurchases: (focus: PurchaseFocus) => {
+    openTransactions: (focus: TransactionFocus) => {
       setItem(undefined)
       navigate('Transactions')
-      setPurchaseFocus(focus)
+      setTransactionFocus(focus)
     },
     preferences: (patch: Partial<Preferences>) => run(() => db.preferences(patch)),
     exportCsv: (items?: Item[]) => void run(() => download(csv(items ?? data.items, data), `HomesteadManagement-${items ? 'Transactions' : 'Inventory'}-${localDate()}.csv`, 'text/csv;charset=utf-8'), 'CSV download started.'),
@@ -163,17 +166,18 @@ function App() {
         {updateReady && !item && <div className="banner"><span>An app update is ready.</span><button className="secondary" onClick={() => void run(applyUpdate)}>Update now</button></div>}
         {remind && !item && <div className="banner"><span>It’s time to back up your inventory.</span><button className="secondary" onClick={exportBackup}>Back up now</button></div>}
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
-        {item ? <Details key={item.id} item={item} close={closeDetails} replace={setItem} /> :
+        {shownItem ? <Details key={shownItem.id + (shownItem.type === 'Livestock' ? [shownItem.modified, shownItem.quantity, shownItem.livestock?.lifeStatus].join(':') : '')}
+          item={shownItem} recordFocus={recordFocus} close={closeDetails} replace={setItem} /> :
           page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} /> :
           page === 'Overview' ? <Overview inventory={focus => navigate('Inventory', focus)} purchase={mode => {
             navigate('Transactions')
-            if (mode) setPurchaseFocus({ mode, itemId: '' })
+            if (mode) setTransactionFocus({ mode, itemId: '' })
           }} calendar={(date, eventId) => {
             navigate('Calendar')
             if (date) selectCalendarDate(date)
             setCalendarEvent(eventId)
           }} /> :
-          page === 'Transactions' ? <Suspense fallback={<p role="status">Opening transactions…</p>}><Transactions key={JSON.stringify(purchaseFocus)} focus={purchaseFocus} /></Suspense> : page === 'Calendar' ? <Calendar key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /> : <Settings offlineReady={offlineReady} />}
+          page === 'Transactions' ? <Suspense fallback={<p role="status">Opening transactions…</p>}><Transactions key={JSON.stringify(transactionFocus)} focus={transactionFocus} /></Suspense> : page === 'Calendar' ? <Calendar key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /> : <Settings offlineReady={offlineReady} />}
       </main>
       {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
         const Icon = icons[index]

@@ -1,10 +1,11 @@
+import { activeLivestock, departureStatus, livestockDefaults, movementDelta, type BirthDestination, type HealthRecord, type LivestockRecord, type LifeStatus } from './livestock'
 import type { Sale, SaleFields } from './sales'
 import Dexie, { type Table } from 'dexie'
-import { validDate, validEvent, validItem, validPurchase, validSale } from './backup'
+import { validDate, validEvent, validItem, validPurchase, validSale, validLivestockRecord } from './backup'
 import { applyService } from './calendar'
-import { eventFields, migrateEvent, occurrenceAt, reviseSeries } from './recurrence'
+import { eventFields, migrateEvent, occurrenceAt, occurrences, reviseSeries } from './recurrence'
 import { currentPurchase, legacyLedger, MAX_PURCHASE_VALUE, synchronizePurchaseSummaries } from './purchaseLedger'
-import { itemTypeDefaults, initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, defaultPrefs } from './model'
+import { itemTypeDefaults, newItem, initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, defaultPrefs } from './model'
 
 export type PurchaseFields = Pick<PurchaseTransaction, 'date' | 'quantity' | 'price' | 'retailer' | 'notes'>
 type PurchaseTarget = { item: Item; create: boolean }
@@ -17,6 +18,7 @@ export class InventoryDatabase extends Dexie {
   events!: Table<ManualEvent, string>
   purchases!: Table<PurchaseTransaction, string>
   sales!: Table<Sale, string>
+  livestockRecords!: Table<LivestockRecord, string>
   meta!: Table<Meta, string>
   recovery!: Table<{ id: 'latest'; data: Data }, string>
 
@@ -71,36 +73,48 @@ export class InventoryDatabase extends Dexie {
         snapshot.data.items = snapshot.data.items.map(item => ({ ...item, ...itemTypeDefaults }))
       })
     })
+    this.version(8).stores({ livestockRecords: 'id,itemId' }).upgrade(async transaction => {
+      function addProfile(item: Item): Item {
+        return { ...item, livestock: item.livestock ?? (item.type === 'Livestock' ? {
+          ...livestockDefaults, tracking: item.quantity === 1 ? 'Individual' : 'Group',
+        } : null) }
+      }
+      await transaction.table<Item>('items').toCollection().modify(item => { item.livestock = addProfile(item).livestock })
+      await transaction.table<{ data: Data }>('recovery').toCollection().modify(snapshot => {
+        snapshot.data.items = snapshot.data.items.map(addProfile)
+        snapshot.data.livestockRecords = []
+      })
+    })
   }
 
   async read(): Promise<Data> {
-    return this.transaction('r', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.meta], async () => {
-      const [items, categories, services, events, purchases, sales, meta] = await Promise.all([
-        this.items.toArray(), this.categories.orderBy('id').toArray(), this.services.toArray(), this.events.toArray(), this.purchases.toArray(), this.sales.toArray(), this.meta.get('inventory'),
+    return this.transaction('r', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.meta], async () => {
+      const [items, categories, services, events, purchases, sales, livestockRecords, meta] = await Promise.all([
+        this.items.toArray(), this.categories.orderBy('id').toArray(), this.services.toArray(), this.events.toArray(), this.purchases.toArray(), this.sales.toArray(), this.livestockRecords.toArray(), this.meta.get('inventory'),
       ])
       items.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }))
       categories.sort((a, b) => a.order - b.order)
-      return { items, categories, services, events, purchases, sales, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
+      return { items, categories, services, events, purchases, sales, livestockRecords, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
     })
   }
 
   async initialize() {
-    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.meta], async () => {
+    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.meta], async () => {
       if (!await this.meta.get('inventory')) await this.write(initialData())
     })
   }
 
   private async write(data: Data) {
-    await Promise.all([this.items.clear(), this.categories.clear(), this.services.clear(), this.events.clear(), this.purchases.clear(), this.sales.clear()])
+    await Promise.all([this.items.clear(), this.categories.clear(), this.services.clear(), this.events.clear(), this.purchases.clear(), this.sales.clear(), this.livestockRecords.clear()])
     await Promise.all([
       this.items.bulkPut(data.items), this.categories.bulkPut(data.categories), this.services.bulkPut(data.services),
-      this.events.bulkPut(data.events), this.purchases.bulkPut(data.purchases), this.sales.bulkPut(data.sales),
+      this.events.bulkPut(data.events), this.purchases.bulkPut(data.purchases), this.sales.bulkPut(data.sales), this.livestockRecords.bulkPut(data.livestockRecords),
       this.meta.put({ id: 'inventory', prefs: data.prefs, deletedDefaults: data.deletedDefaults }),
     ])
   }
 
   async replace(data: Data) {
-    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.meta, this.recovery], async () => {
+    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.meta, this.recovery], async () => {
       await this.recovery.put({ id: 'latest', data: await this.read() })
       await this.write(data)
     })
@@ -118,12 +132,16 @@ export class InventoryDatabase extends Dexie {
     if (!await this.items.update(id, { ...patch, modified: new Date().toISOString() })) throw new Error('This equipment record was removed.')
   }
 
-  async saveItem(item: Item, service?: Service, baseline?: Pick<Item, 'purchaseDate' | 'purchasePrice'>) {
+  async saveItem(item: Item, service?: Service, baseline?: Item, useLivestockCategory = false) {
     await this.transaction('rw', [this.items, this.categories, this.services, this.purchases], async () => {
-      if (!validItem(item)) throw new Error('This equipment record contains invalid fields.')
+      if (!validItem(item)) throw new Error('Check this item’s details and quantity.')
+      if (useLivestockCategory && item.type === 'Livestock') item = { ...item, categoryId: (await this.livestockCategory()).id }
       const category = await this.categories.get(item.categoryId)
       if (!category) throw new Error('Choose an existing category.')
       const current = await this.items.get(item.id)
+      if (baseline && current && (current.quantity !== baseline.quantity || current.livestock?.lifeStatus !== baseline.livestock?.lifeStatus)) {
+        throw new Error('Inventory changed while this item was open. Reopen it before saving.')
+      }
       const previous = baseline ?? current
       const latest = await this.latestPurchase(item.id)
       if (item.purchaseDate !== (previous?.purchaseDate ?? '') || item.purchasePrice !== (previous?.purchasePrice ?? null)) {
@@ -187,7 +205,7 @@ export class InventoryDatabase extends Dexie {
   }
 
   async editEvent(id: string, index: number, scope: EventScope, draft: ManualEvent) {
-    await this.transaction('rw', this.events, this.items, async () => {
+    await this.transaction('rw', [this.events, this.items, this.livestockRecords], async () => {
       const series = await this.events.get(id)
       const current = series && occurrenceAt(series, index)
       if (!series || !current || current.status === 'completed' || current.status === 'skipped') {
@@ -202,14 +220,22 @@ export class InventoryDatabase extends Dexie {
         const successor = reviseSeries({ ...draft, id: crypto.randomUUID() }, series, index, scope)
         await this.events.put({ ...series, cutoff: index, exceptions: series.exceptions.filter(e => e.index < index) })
         await this.events.add(successor)
+        for (const exception of series.exceptions) if (exception.kind === 'complete' && exception.index > index) {
+          const oldKey = series.id + ':' + exception.index
+          const record = await this.livestockRecords.get('care-completion:' + oldKey)
+          if (record?.kind !== 'health') continue
+          const key = successor.id + ':' + (exception.index - index)
+          await this.livestockRecords.delete(record.id)
+          await this.livestockRecords.add({ ...record, id: 'care-completion:' + key, occurrenceKey: key })
+        }
       } else {
         await this.events.put(reviseSeries({ ...draft, id }, series, index, scope))
       }
     })
   }
 
-  async completeEvent(id: string, index: number, completedDate: string, completionNotes = '', correct = false, expectedDate?: string) {
-    await this.transaction('rw', this.events, async () => {
+  async completeEvent(id: string, index: number, completedDate: string, completionNotes = '', correct = false, expectedDate?: string, care?: { name: string; treatment: HealthRecord['treatment']; dose: string; doseUnit: string }) {
+    await this.transaction('rw', [this.events, this.livestockRecords, this.items], async () => {
       if (!validDate(completedDate) || completedDate > localDate()) throw new Error('Enter a completion date no later than today.')
       const series = await this.events.get(id)
       const current = series && occurrenceAt(series, index)
@@ -228,6 +254,28 @@ export class InventoryDatabase extends Dexie {
       const completion: OccurrenceException = { kind: 'complete', index, scheduledDate: current.scheduledDate,
         event: current.event, completedDate, completionNotes }
       await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index), completion] })
+      const key = series.id + ':' + index
+      const recordId = 'care-completion:' + key
+      const existing = await this.livestockRecords.get(recordId)
+      const item = current.event.itemId ? await this.items.get(current.event.itemId) : undefined
+      const origin = care && series.id.startsWith('livestock-followup:')
+        ? await this.livestockRecords.get(series.id.slice('livestock-followup:'.length)) : undefined
+      if (existing?.kind === 'health' || (care && item?.type === 'Livestock')) {
+        const details = care ?? (existing?.kind === 'health' ? existing : undefined)
+        if (!details) return
+        const record: HealthRecord = {
+          id: recordId, occurrenceKey: key, itemId: current.event.itemId, animalName: item?.name ?? current.event.equipmentName,
+          kind: 'health', date: completedDate, notes: completionNotes, modified: new Date().toISOString(),
+          treatment: details.treatment, name: details.name, dose: details.dose, doseUnit: details.doseUnit,
+          method: existing?.kind === 'health' ? existing.method : '', provider: existing?.kind === 'health' ? existing.provider : '',
+          meatUntil: existing?.kind === 'health' ? existing.meatUntil : '', milkUntil: existing?.kind === 'health' ? existing.milkUntil : '',
+          followUp: existing?.kind === 'health' ? existing.followUp : '',
+          additionalAnimals: existing?.kind === 'health' ? existing.additionalAnimals : origin?.kind === 'health' ? origin.additionalAnimals : undefined,
+        }
+        if (!validLivestockRecord(record)) throw new Error('Invalid livestock treatment record.')
+        await this.livestockRecords.put(record)
+      }
+
     })
   }
 
@@ -271,7 +319,7 @@ export class InventoryDatabase extends Dexie {
     await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales], async () => {
       const [source, target] = await this.items.bulkGet([sourceId, targetId])
       if (!source || !target || sourceId === targetId || source.archived || target.archived ||
-          source.status === 'Not Applicable' || target.status === 'Not Applicable') {
+          source.status === 'Not Applicable' || target.status === 'Not Applicable' || source.type !== target.type || source.type === 'Livestock') {
         throw new Error('Choose two different active, applicable equipment records.')
       }
       const merged: Item = { ...target, modified: new Date().toISOString() }
@@ -291,7 +339,8 @@ export class InventoryDatabase extends Dexie {
       if (target.lastService) await this.preserveLegacyService(source, targetId, target)
       await this.purchases.where('itemId').equals(sourceId).modify({ itemId: targetId })
       // Merge does not add the source stock balance. Prior sale adjustments cannot be replayed against the target.
-      await this.sales.where('itemId').equals(sourceId).modify({ itemId: null })
+      await this.sales.where('itemId').equals(sourceId).filter(record => !record.adjusted).modify({ itemId: targetId })
+      await this.sales.where('itemId').equals(sourceId).filter(record => record.adjusted).modify({ itemId: null })
       await this.relinkEvents(source, target)
       if (!merged.purchaseDate && merged.purchasePrice === null && !source.purchaseDate) merged.purchasePrice = source.purchasePrice
       await this.items.put(merged)
@@ -302,7 +351,7 @@ export class InventoryDatabase extends Dexie {
   }
 
   async removeItem(item: Item) {
-    await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales, this.meta], async () => {
+    await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.meta], async () => {
       if (item.catalog) {
         const meta = await this.meta.get('inventory')
         if (meta) await this.meta.put({ ...meta, deletedDefaults: [...new Set([...meta.deletedDefaults, item.id])] })
@@ -313,6 +362,13 @@ export class InventoryDatabase extends Dexie {
       await this.services.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
       await this.purchases.where('itemId').equals(item.id).modify({ itemId: null })
       await this.sales.where('itemId').equals(item.id).modify({ itemId: null })
+      await this.livestockRecords.where('itemId').equals(item.id).modify({ itemId: null })
+      await this.livestockRecords.toCollection().modify(record => {
+        if (record.kind === 'breeding' && record.partnerId === item.id) record.partnerId = null
+        if (record.kind === 'health' && record.additionalAnimals?.some(link => link.itemId === item.id)) {
+          record.additionalAnimals = record.additionalAnimals.map(link => link.itemId === item.id ? { ...link, itemId: null } : link)
+        }
+      })
       await this.relinkEvents(current, null)
       await this.items.delete(item.id)
     })
@@ -329,12 +385,12 @@ export class InventoryDatabase extends Dexie {
       const now = new Date(Math.max(Date.now(), existing ? Date.parse(existing.modified) + 1 : 0)).toISOString()
       const record: Sale = { ...fields, id, itemName: existing?.itemName ?? item?.name ?? fields.itemName.trim(),
         itemType: existing?.itemType ?? item?.type ?? fields.itemType, categoryName: existing?.categoryName ?? category?.name ?? '',
-        created: existing?.created ?? now, modified: now }
-      if (!validSale(record) || record.date > localDate()) throw new Error('Enter a name, a sale date no later than today, and a positive quantity.')
+        created: existing?.created ?? now, modified: now, stockTracking: existing?.adjusted ? existing.stockTracking : item?.livestock?.tracking }
+      if (!validSale(record) || record.date > localDate() || (record.adjusted && !record.itemId && !existing)) throw new Error('Enter a name, a sale date no later than today, and a positive quantity.')
       const before = existing?.adjusted ? existing.quantity : 0
       const after = record.adjusted ? record.quantity : 0
       if (before !== after) {
-        if (existing?.adjusted && item && existing.itemType !== item.type) throw new Error('Restore the original item type before correcting its stock adjustment.')
+        if (existing?.adjusted && item && (existing.itemType !== item.type || existing.stockTracking !== item.livestock?.tracking)) throw new Error('Restore the original item type before correcting its stock adjustment.')
         await this.adjustSaleStock(item, before - after)
       }
       else if (!existing && after && !item) throw new Error('Choose inventory to adjust stock.')
@@ -350,7 +406,7 @@ export class InventoryDatabase extends Dexie {
       if (current?.modified !== record.modified) throw new Error('This sale changed. Reopen it before deleting.')
       if (reverse && current.adjusted) {
         const item = current.itemId ? await this.items.get(current.itemId) : undefined
-        if (item && current.itemType !== item.type) throw new Error('Restore the original item type before reversing its stock adjustment.')
+        if (item && (current.itemType !== item.type || current.stockTracking !== item.livestock?.tracking)) throw new Error('Restore the original item type before reversing its stock adjustment.')
         await this.adjustSaleStock(item, current.quantity)
       }
       await this.sales.delete(record.id)
@@ -365,7 +421,173 @@ export class InventoryDatabase extends Dexie {
     if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > MAX_PURCHASE_VALUE) {
       throw new Error('This adjustment exceeds the available stock or quantity limit.')
     }
-    await this.patchItem(item.id, { quantity, status: quantity > 0 ? 'Owned' : 'Unreviewed' })
+    if (item.type === 'Livestock') {
+      await this.applyAnimalDelta(item, delta, 'Sold')
+    } else {
+      await this.patchItem(item.id, { quantity, status: quantity > 0 ? 'Owned' : 'Unreviewed' })
+    }
+  }
+
+  private async livestockCategory() {
+    const categories = await this.categories.toArray()
+    const existing = categories.find(category => category.name.trim().toLowerCase() === 'livestock')
+    if (existing?.archived) throw new Error('Restore the Livestock category or choose another category.')
+    if (existing) return existing
+    const category = { id: crypto.randomUUID(), name: 'Livestock', archived: false,
+      order: Math.max(-1, ...categories.map(value => value.order)) + 1 }
+    await this.categories.add(category)
+    return category
+  }
+
+  private async applyAnimalDelta(item: Item | undefined, delta: number, departure: LifeStatus) {
+    if (!item?.livestock || item.type !== 'Livestock' || item.archived || item.status === 'Not Applicable' || item.quantity === null) {
+      throw new Error('Restore the linked animal record and enter a known quantity before adjusting inventory.')
+    }
+    const { livestock } = item
+    const quantity = item.quantity + delta
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > MAX_PURCHASE_VALUE ||
+        (livestock.tracking === 'Individual' && quantity > 1)) throw new Error('This livestock change exceeds available stock or the tracking limit.')
+    if (livestock.lifeStatus !== 'Active' && (delta < 0 || livestock.lifeStatus !== departure)) {
+      throw new Error('The current life-cycle status conflicts with this change. Review the linked animal before retrying.')
+    }
+    const lifeStatus = livestock.tracking === 'Individual' && quantity === 0 ? departure : 'Active'
+    await this.patchItem(item.id, { quantity, status: quantity ? 'Owned' : 'Unreviewed',
+      livestock: { ...livestock, lifeStatus },
+      plannedPurchase: lifeStatus === 'Active' && item.plannedPurchase })
+  }
+
+  async saveLivestockRecord(record: LivestockRecord, expectedModified?: string, birth: BirthDestination = { kind: 'none' }) {
+    await this.transaction('rw', [this.livestockRecords, this.items, this.categories, this.events], async () => {
+      const previous = await this.livestockRecords.get(record.id)
+      if (previous?.modified !== expectedModified || (previous && (record.kind !== previous.kind || record.itemId !== previous.itemId))) {
+        throw new Error('This record changed. Reopen it before saving.')
+      }
+      const item = record.itemId ? await this.items.get(record.itemId) : undefined
+      if ((!previous && item?.type !== 'Livestock') || !validLivestockRecord(record) || record.date > localDate()) {
+        throw new Error('Choose a livestock record and enter a valid historical date and details.')
+      }
+      const modified = new Date(Math.max(Date.now(), previous ? Date.parse(previous.modified) + 1 : 0)).toISOString()
+      const updated = { ...record, animalName: previous?.animalName ?? item?.name ?? record.animalName, modified }
+      if (updated.kind === 'movement') {
+        const earlier = previous?.kind === 'movement' ? previous : undefined
+        const before = earlier ? movementDelta(earlier) : 0
+        const after = movementDelta(updated)
+        if (before && earlier?.tracking !== item?.livestock?.tracking && before !== after) {
+          throw new Error('The tracking method changed. Restore it before correcting the previous adjustment.')
+        }
+        if (before < 0 && after < 0 && earlier?.movement !== updated.movement) throw new Error('Reverse the earlier departure before changing its type.')
+        if (before && after && Math.sign(before) !== Math.sign(after)) throw new Error('Reverse the earlier adjustment before changing its direction.')
+        if (before !== after) {
+          const departure = departureStatus(before && after === 0 && earlier ? earlier.movement : updated.movement)
+          await this.applyAnimalDelta(item, after - before, departure)
+        }
+        updated.tracking = earlier?.tracking ?? item?.livestock?.tracking
+      }
+      if (updated.kind === 'breeding') {
+        const earlier = previous?.kind === 'breeding' ? previous : undefined
+        if (updated.partnerId && !(await this.items.get(updated.partnerId))) throw new Error('Choose an available breeding partner.')
+        if (updated.delivered && (updated.delivered < updated.date || updated.delivered > localDate())) throw new Error('Enter a delivery date from the breeding date through today.')
+        if (updated.expected && updated.expected < updated.date) throw new Error('Expected delivery must follow the breeding date.')
+        updated.offspringRecorded = earlier?.offspringRecorded ?? false
+        if (birth.kind !== 'none') {
+          if (updated.offspringRecorded) throw new Error('Offspring were already added from this record.')
+          const quantity = updated.surviving ?? updated.born ?? 0
+          if (!item?.livestock || !updated.delivered || quantity < 1 || quantity > (birth.kind === 'individual' ? 100 : MAX_PURCHASE_VALUE)) {
+            throw new Error('Enter an actual delivery date and valid number of offspring before adding inventory.')
+          }
+          await this.addOffspring(item, updated.delivered, quantity, birth)
+          updated.offspringRecorded = true
+        }
+      }
+      if (updated.kind === 'health' && updated.additionalAnimals?.length) {
+        const ids = updated.additionalAnimals.flatMap(link => link.itemId ?? [])
+        if (new Set(ids).size !== ids.length || ids.includes(updated.itemId ?? '') ||
+            (await this.items.bulkGet(ids)).some(value => !value)) {
+          throw new Error('Check the additional livestock linked to this record.')
+        }
+      }
+      if (updated.kind === 'health' && updated.followUp !== (previous?.kind === 'health' ? previous.followUp : '')) {
+        const id = 'livestock-followup:' + updated.id
+        const existing = await this.events.get(id)
+        if (updated.followUp) {
+          if (!item || !activeLivestock(item)) throw new Error('Only active livestock can have a follow-up scheduled.')
+          const event: ManualEvent = { id, title: 'Follow-up: ' + (updated.name || updated.treatment),
+            type: 'Livestock care', date: updated.followUp, notes: '', itemId: item.id, equipmentName: item.name,
+            anchorDay: Number(updated.followUp.slice(8)), recurrence: null, cutoff: null, exceptions: [] }
+          if (existing?.exceptions.length || existing?.recurrence) throw new Error('Edit this follow-up in Calendar to preserve its history and recurrence.')
+          await this.events.put(event)
+        } else if (existing && !existing.exceptions.length && !existing.recurrence) {
+          await this.events.delete(id)
+        } else if (existing) throw new Error('Cancel this follow-up in Calendar to preserve its history.')
+      }
+      if (updated.kind === 'health' && updated.occurrenceKey && previous?.kind === 'health' && updated.date !== previous.date) {
+        const split = updated.occurrenceKey.lastIndexOf(':')
+        const series = await this.events.get(updated.occurrenceKey.slice(0, split))
+        const index = Number(updated.occurrenceKey.slice(split + 1))
+        const prior = series?.exceptions.find(e => e.index === index && e.kind === 'complete')
+        if (series && prior?.kind === 'complete') {
+          if (series.recurrence?.basis === 'completion' && series.exceptions.some(e =>
+            e.kind === 'complete' && ((e.index < index && e.completedDate > updated.date) ||
+              (e.index > index && e.completedDate < updated.date)))) throw new Error('The corrected date must stay in order with completed care.')
+          await this.events.put({ ...series, exceptions: series.exceptions.map(e => e.index === index
+            ? { ...prior, completedDate: updated.date } : e) })
+        }
+      }
+      if (previous) await this.livestockRecords.put(updated)
+      else await this.livestockRecords.add(updated)
+    })
+  }
+
+  private async addOffspring(parent: Item, date: string, quantity: number, birth: Exclude<BirthDestination, { kind: 'none' }>) {
+    if (birth.kind === 'existing') {
+      const group = await this.items.get(birth.id)
+      if (!group || group.livestock?.tracking !== 'Group' ||
+          group.livestock.species.toLowerCase() !== parent.livestock?.species.toLowerCase()) throw new Error('Choose a group of the same species.')
+      await this.applyAnimalDelta(group, quantity, 'Active')
+      return
+    }
+    if (!birth.name.trim()) throw new Error('Enter a name for the new offspring records.')
+    const category = await this.livestockCategory()
+    const count = birth.kind === 'individual' ? quantity : 1
+    const hatched = ['chicken', 'turkey', 'duck', 'goose'].includes(parent.livestock?.species.toLowerCase() ?? '')
+    const offspring = Array.from({ length: count }, (_, index): Item => ({
+      ...newItem(category.id), name: birth.name.trim() + (count > 1 ? ' ' + (index + 1) : ''),
+      type: 'Livestock', quantity: count === 1 ? quantity : 1, status: 'Owned',
+      livestock: { ...livestockDefaults, tracking: birth.kind === 'group' ? 'Group' : 'Individual',
+        species: parent.livestock?.species ?? '', breed: parent.livestock?.breed ?? '',
+        birth: date, acquired: date, acquisition: hatched ? 'Hatched on property' : 'Born on property' },
+    }))
+    await this.items.bulkAdd(offspring)
+  }
+
+  async cancelAnimalSchedule(itemId: string, eventId: string) {
+    await this.transaction('rw', this.events, async () => {
+      const event = await this.events.get(eventId)
+      if (!event || event.itemId !== itemId || event.type !== 'Livestock care') throw new Error('This livestock schedule changed.')
+      const upcoming = occurrences(event, { from: localDate(), to: '9999-12-31' }, 1, true)[0]
+      // A departed animal may also have an outstanding past appointment.
+      const pending = upcoming ?? occurrences(event, { from: event.date, to: localDate() }, 1, true)[0]
+      if (!pending) throw new Error('There is no outstanding occurrence to cancel.')
+      await this.events.put({ ...event, cutoff: pending.index, exceptions: event.exceptions.filter(e =>
+        e.kind === 'complete' || e.index < pending.index) })
+    })
+  }
+
+  async removeLivestockRecord(record: LivestockRecord, reverse: boolean) {
+    await this.transaction('rw', [this.items, this.livestockRecords, this.events], async () => {
+      const current = await this.livestockRecords.get(record.id)
+      if (!current || current.modified !== record.modified) throw new Error('This record changed. Reopen it before deleting.')
+      if (current.kind === 'movement' && current.adjusted && reverse) {
+        const item = current.itemId ? await this.items.get(current.itemId) : undefined
+        if (item?.livestock?.tracking !== current.tracking) throw new Error('Restore the original tracking method before reversing this change.')
+        await this.applyAnimalDelta(item, -movementDelta(current), departureStatus(current.movement))
+      }
+      if (current.kind === 'health' && current.followUp) {
+        const event = await this.events.get('livestock-followup:' + current.id)
+        if (event && !event.exceptions.length && !event.recurrence) await this.events.delete(event.id)
+      }
+      await this.livestockRecords.delete(current.id)
+    })
   }
 
   private async latestPurchase(itemId: string) {
@@ -404,7 +626,9 @@ export class InventoryDatabase extends Dexie {
 
   private async reconcileStock(item: Item, quantity: number) {
     if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > MAX_PURCHASE_VALUE) throw new Error('Enter a valid current stock quantity.')
-    const status = item.archived || item.status === 'Not Applicable' ? item.status : quantity > 0 ? 'Owned' : 'Needed'
+    if (item.type === 'Livestock' && item.livestock?.tracking === 'Individual' && quantity > 1) throw new Error('An individual animal can only have one unit.')
+    if (item.type === 'Livestock' && quantity > 0 && item.livestock?.lifeStatus !== 'Active') throw new Error('Create a new animal or reverse its departure before adding stock.')
+    const status = item.archived || item.status === 'Not Applicable' ? item.status : quantity > 0 ? 'Owned' : item.type === 'Livestock' ? 'Unreviewed' : 'Needed'
     await this.patchItem(item.id, {
       quantity, status, plannedPurchase: item.plannedPurchase && (item.desired === null
         ? quantity <= (item.quantity ?? 0) : quantity < item.desired),
@@ -415,7 +639,8 @@ export class InventoryDatabase extends Dexie {
     await this.transaction('rw', [this.items, this.categories], async () => {
       const { item } = await this.purchaseTarget(target)
       const next = { ...item, desired: (item.quantity ?? 0) + remaining, estimatedCost: estimate, priority, plannedPurchase: true }
-      if (item.archived || item.status === 'Not Applicable' || !Number.isSafeInteger(remaining) || remaining < 1 || !validItem(next)) {
+      if (item.archived || item.status === 'Not Applicable' || (item.type === 'Livestock' && item.livestock?.lifeStatus !== 'Active') ||
+          !Number.isSafeInteger(remaining) || remaining < 1 || !validItem(next)) {
         throw new Error('Choose active equipment and enter a valid outstanding quantity and estimate.')
       }
       await this.patchItem(item.id, { desired: next.desired, estimatedCost: estimate, priority, plannedPurchase: true })
@@ -436,6 +661,10 @@ export class InventoryDatabase extends Dexie {
           throw new Error('Enter the known quantity owned before adding the purchased units.')
         }
         await this.reconcileStock(item, starting + fields.quantity)
+        if (item.type === 'Livestock' && item.livestock && !item.livestock.acquired && starting === 0) {
+          await this.patchItem(item.id, { livestock: { ...item.livestock, acquired: fields.date, acquisition: 'Purchased' } })
+        }
+
       }
       await this.updatePurchaseSummary(item)
       return record

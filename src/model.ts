@@ -1,3 +1,4 @@
+import type { LivestockProfile, LivestockRecord } from './livestock'
 import type { Sale } from './sales'
 import { catalog } from './catalog'
 
@@ -15,6 +16,7 @@ export type ItemType = typeof itemTypes[number]
 export const supplyUnits = ['Units', 'Bags', 'Pounds', 'Gallons', 'Bales', 'Boxes'] as const
 export const itemTypeDefaults = { type: itemTypes[0] as ItemType, unit: 'Units', reorderAt: null, warrantyUntil: '' }
 export type Item = {
+  livestock: LivestockProfile | null
   type: ItemType; unit: string; reorderAt: number | null; warrantyUntil: string
   id: string; name: string; categoryId: string; priority: Priority; status: Status
   quantity: number | null; desired: number | null; purchasePrice: number | null
@@ -24,7 +26,7 @@ export type Item = {
   plannedPurchase: boolean; pinned: boolean; archived: boolean; catalog: boolean; created: string; modified: string
 }
 export type Service = { id: string; itemId: string | null; equipmentName?: string; date: string; notes: string; cost: number | null; hours: number | null }
-export const eventTypes = ['Purchase', 'Sale', 'Maintenance', 'Cleaning', 'Repair', 'Replacement', 'Inspection', 'Other'] as const
+export const eventTypes = ['Purchase', 'Sale', 'Livestock care', 'Maintenance', 'Cleaning', 'Repair', 'Replacement', 'Inspection', 'Other'] as const
 export type EventType = typeof eventTypes[number]
 export type RecurrenceInterval = { unit: 'days' | 'months'; step: number }
 export type Recurrence = RecurrenceInterval & { basis: 'scheduled' | 'completion'; until: string; count: number | null }
@@ -51,7 +53,7 @@ export type Preferences = {
   showExcluded: boolean; showArchived: boolean; rememberExpanded: boolean; expanded: string[]
   lastBackup: string; reminder: number; spotlight: boolean
 }
-export type Data = { items: Item[]; categories: Category[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; sales: Sale[]; deletedDefaults: string[]; prefs: Preferences }
+export type Data = { items: Item[]; categories: Category[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; sales: Sale[]; livestockRecords: LivestockRecord[]; deletedDefaults: string[]; prefs: Preferences }
 export const defaultPrefs: Preferences = {
   appearance: 'System', page: 'Inventory', sort: 'Catalog order', priority: 'All',
   showExcluded: false, showArchived: false, rememberExpanded: true, expanded: ['category-1'],
@@ -59,7 +61,7 @@ export const defaultPrefs: Preferences = {
 }
 export function newItem(categoryId: string, id = crypto.randomUUID() as string, timestamp = new Date().toISOString()): Item {
   return {
-    ...itemTypeDefaults, id, categoryId, name: '', priority: 'Recommended', status: 'Unreviewed', quantity: null, desired: null,
+    ...itemTypeDefaults, livestock: null, id, categoryId, name: '', priority: 'Recommended', status: 'Unreviewed', quantity: null, desired: null,
     purchasePrice: null, replacementCost: null, estimatedCost: null, interval: null,
     location: '', brand: '', model: '', serial: '', purchaseDate: '', condition: '',
     lastService: '', nextService: '', notes: '', serviceNotes: '', plannedPurchase: false, pinned: false,
@@ -74,10 +76,10 @@ export function initialData(): Data {
       ...newItem(categories[index].id, `default-${index + 1}-${priorityIndex + 1}-${position + 1}`, timestamp),
       name: name[0].toUpperCase() + name.slice(1), priority: priorities[priorityIndex], catalog: true,
     }))))
-  return { categories, items, services: [], events: [], purchases: [], sales: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
+  return { categories, items, services: [], events: [], purchases: [], sales: [], livestockRecords: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
-export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase && unitsNeeded(item) > 0)
+export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase && unitsNeeded(item) > 0 && (item.type !== 'Livestock' || item.livestock?.lifeStatus === 'Active'))
 export const normalizePurchaseIntent = <T extends object>(item: T) => ({ ...item, plannedPurchase: false })
 export function coverage(items: Item[]) {
   const active = applicable(items).filter(item => item.type !== 'Livestock')

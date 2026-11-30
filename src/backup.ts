@@ -1,11 +1,12 @@
+import { acquisitions, healthTypes, lifeStatuses, livestockDefaults, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
 import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item } from './model'
 
-import type { Sale } from './sales'
+import { saleCents, type Sale } from './sales'
 import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 7
+const schemaVersion = 8
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -21,16 +22,20 @@ const integer = (value: unknown) => typeof value === 'number' && Number.isSafeIn
 const members = (values: readonly string[], candidate: unknown) => string(candidate) && values.includes(candidate)
 const dateFields = ['purchaseDate', 'lastService', 'nextService', 'warrantyUntil']
 const shape = (value: Record<string, unknown>, template: Record<string, unknown>) =>
-  Object.entries(template).every(([key, sample]) => sample === null ? amount(value[key]) : typeof sample === typeof value[key])
+  Object.entries(template).every(([key, sample]) => sample === undefined || (sample === null ? amount(value[key]) : typeof sample === typeof value[key]))
 
 export function validItem(value: unknown): value is Item {
-  return object(value) && shape(value, newItem('', 'validation', '')) &&
+  return object(value) && shape(value, { ...newItem('', 'validation', ''), livestock: undefined }) &&
     text(value.id) && text(value.name) && text(value.categoryId) &&
     members(itemTypes, value.type) && text(value.unit) && (value.reorderAt === null || integer(value.reorderAt)) &&
     members(priorities, value.priority) && members(statuses, value.status) &&
     dateFields.every(key => value[key] === '' || validDate(value[key])) &&
     ['quantity', 'desired'].every(key => value[key] === null || integer(value[key])) &&
     (value.interval === null || (integer(value.interval) && Number(value.interval) >= 1 && Number(value.interval) <= 36525)) &&
+    (value.livestock === null ? value.type !== 'Livestock' : validLivestockProfile(value.livestock)) &&
+    (value.type !== 'Livestock' || (object(value.livestock) &&
+      (value.livestock.tracking !== 'Individual' || (value.quantity !== null && Number(value.quantity) <= 1)) &&
+      (value.livestock.lifeStatus === 'Active' || (value.quantity === 0 && value.status !== 'Owned')))) &&
     iso(value.created) && iso(value.modified)
 }
 const unique = (ids: unknown[]) => new Set(ids).size === ids.length
@@ -76,19 +81,53 @@ export function validSale(value: unknown): value is Sale {
   return object(value) && text(value.id) && (value.itemId === null || text(value.itemId)) &&
     text(value.itemName) && string(value.categoryName) && string(value.itemType) && validDate(value.date) &&
     boundedInteger(value.quantity, 1, MAX_PURCHASE_VALUE) && amount(value.price) && string(value.buyer) &&
-    string(value.notes) && typeof value.adjusted === 'boolean' && iso(value.created) && iso(value.modified)
+    string(value.notes) && typeof value.adjusted === 'boolean' && (value.stockTracking === undefined || members(['Individual', 'Group'], value.stockTracking)) && iso(value.created) && iso(value.modified)
+}
+
+const optionalDate = (value: unknown) => value === '' || validDate(value)
+function validLivestockProfile(value: unknown) {
+  return object(value) && members(['Individual', 'Group'], value.tracking) && string(value.species) &&
+    string(value.breed) && members(sexes, value.sex) && optionalDate(value.birth) && typeof value.estimatedBirth === 'boolean' &&
+    optionalDate(value.acquired) && members(acquisitions, value.acquisition) && string(value.tag) && members(lifeStatuses, value.lifeStatus)
+}
+export function validLivestockRecord(value: unknown): value is LivestockRecord {
+  if (!object(value) || !text(value.id) || !(value.itemId === null || text(value.itemId)) ||
+      !text(value.animalName) || !validDate(value.date) || !string(value.notes) || !iso(value.modified)) return false
+  switch (value.kind) {
+    case 'health': return members(healthTypes, value.treatment) &&
+      ['name', 'dose', 'doseUnit', 'method', 'provider'].every(key => string(value[key])) &&
+      ['meatUntil', 'milkUntil', 'followUp'].every(key => optionalDate(value[key])) &&
+      (value.occurrenceKey === undefined || text(value.occurrenceKey)) &&
+      (value.additionalAnimals === undefined || (Array.isArray(value.additionalAnimals) && value.additionalAnimals.every(link =>
+        object(link) && (link.itemId === null || text(link.itemId)) && text(link.name))))
+    case 'breeding': return string(value.partner) && (value.partnerId === null || text(value.partnerId)) &&
+      members(pregnancyStatuses, value.pregnancy) && (value.offspringRecorded === undefined || typeof value.offspringRecorded === 'boolean') && optionalDate(value.expected) && optionalDate(value.delivered) &&
+      (value.born === null || integer(value.born)) && (value.surviving === null || integer(value.surviving)) &&
+      (value.born === null || value.surviving === null || Number(value.surviving) <= Number(value.born))
+    case 'weight': return value.weight !== null && amount(value.weight) && Number(value.weight) > 0 && members(weightUnits, value.unit)
+    case 'movement': return members(movements, value.movement) && boundedInteger(value.quantity, 1, MAX_PURCHASE_VALUE) &&
+      typeof value.adjusted === 'boolean' && (value.tracking === undefined || members(['Individual', 'Group'], value.tracking))
+    default: return false
+  }
 }
 
 export function parseBackup(source: string): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt } = data
   const prefs = object(data.prefs) && data.prefs.page === 'Purchases' ? { ...data.prefs, page: 'Transactions' } : data.prefs
+  const livestockRecords = data.schemaVersion >= 8 ? data.livestockRecords : []
+  if (!Array.isArray(livestockRecords) || !livestockRecords.every(validLivestockRecord)) throw new Error('The backup contains invalid livestock records.')
   const sales = data.schemaVersion >= 6 ? data.sales : []
   if (!Array.isArray(sales) || !sales.every(validSale)) throw new Error('The backup contains invalid sales.')
-  const items = data.schemaVersion < 7 && Array.isArray(data.items)
-    ? data.items.map(item => object(item) ? { ...itemTypeDefaults,
-      ...(data.schemaVersion === 1 ? normalizePurchaseIntent(item) : item) } : item) : data.items
+  const items = data.schemaVersion < 8 && Array.isArray(data.items)
+    ? data.items.map(item => {
+      if (!object(item)) return item
+      const typed = { ...itemTypeDefaults, ...(data.schemaVersion === 1 ? normalizePurchaseIntent(item) : item) }
+      return { ...typed, livestock: item.livestock ?? (typed.type === 'Livestock' ? {
+        ...livestockDefaults, tracking: item.quantity === 1 ? 'Individual' : 'Group',
+      } : null) }
+    }) : data.items
   if (!Array.isArray(categories) || !categories.every(c => object(c) && text(c.id) && text(c.name) && integer(c.order) && typeof c.archived === 'boolean') ||
       !Array.isArray(items) || !items.every(validItem) || !Array.isArray(services) || !Array.isArray(deletedDefaults) ||
       !object(prefs) || !shape(prefs, defaultPrefs) || !iso(exportedAt)) throw new Error('The backup contains invalid or incomplete records.')
@@ -104,7 +143,9 @@ export function parseBackup(source: string): Data {
   const categoryIds = new Set(categories.map(category => category.id))
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
-  if (!events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) || !sales.every(s => validLink(s.itemId)) || !unique(sales.map(s => s.id)) ||
+  if (!livestockRecords.every(record => validLink(record.itemId) && (record.kind !== 'breeding' || validLink(record.partnerId)) &&
+      (record.kind !== 'health' || (record.additionalAnimals ?? []).every(link => validLink(link.itemId)))) ||
+      !unique(livestockRecords.map(record => record.id)) || !events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) || !sales.every(s => validLink(s.itemId)) || !unique(sales.map(s => s.id)) ||
       !unique(events.map(event => event.id)) || !unique(purchases.map(p => p.id)) || categoryIds.size !== categories.length || itemIds.size !== items.length ||
       !items.every(item => categoryIds.has(item.categoryId)) ||
       !services.every(s => object(s) && text(s.id) && validLink(s.itemId) && (s.itemId !== null || text(s.equipmentName)) && validDate(s.date) && string(s.notes) && amount(s.cost) && amount(s.hours)) ||
@@ -118,7 +159,7 @@ export function parseBackup(source: string): Data {
       (prefs.lastBackup !== '' && !iso(prefs.lastBackup)) || !integer(prefs.reminder) || Number(prefs.reminder) > 3650) {
     throw new Error('The backup contains invalid preferences.')
   }
-  return { items: synchronizePurchaseSummaries(items, purchases), categories, services, events, purchases, sales, deletedDefaults, prefs } as Data
+  return { items: synchronizePurchaseSummaries(items, purchases), categories, services, events, purchases, sales, livestockRecords, deletedDefaults, prefs } as Data
 }
 
 export function download(content: string, filename: string, type: string) {
@@ -140,7 +181,7 @@ const csvCell = (value: unknown) => {
 export function csv(items: Item[], data: Data) {
   const fields = Object.keys(newItem('', 'fields', '')) as (keyof Item)[]
   const names = new Map(data.categories.map(category => [category.id, category.name]))
-  return [['Category', ...fields], ...items.map(item => [names.get(item.categoryId), ...fields.map(field => item[field])])]
+  return [['Category', ...fields], ...items.map(item => [names.get(item.categoryId), ...fields.map(field => field === 'livestock' ? item.livestock && JSON.stringify(item.livestock) : item[field])])]
     .map(row => row.map(csvCell).join(',')).join('\r\n')
 }
 export function listText(items: Item[], data: Data, format?: 'purchases') {
@@ -162,4 +203,11 @@ export function plannedCsv(items: Item[], data: Data) {
     ...items.map(item => [item.name, names.get(item.categoryId) ?? '', item.priority, unitsNeeded(item), item.estimatedCost,
       decimalCents(plannedCents(item)), item.pinned])]
   return rows.map(row => row.map(csvCell).join(',')).join('\r\n')
+}
+
+export function salesCsv(records: Sale[]) {
+  const headings = ['Date', 'Item', 'Category', 'Item type', 'Quantity', 'Unit price', 'Total proceeds', 'Buyer', 'Notes', 'Adjusted inventory']
+  const rows = records.map(record => [record.date, record.itemName, record.categoryName, record.itemType, record.quantity,
+    record.price, decimalCents(saleCents(record)), record.buyer, record.notes, record.adjusted ? 'Yes' : 'No'])
+  return [headings, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')
 }

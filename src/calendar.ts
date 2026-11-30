@@ -1,3 +1,4 @@
+import { activeLivestock, livestockTitle, type LivestockRecord } from './livestock'
 import type { Sale } from './sales'
 import { addDays, type Data, type EventType, type EventFields, type Item, type ManualEvent, type PurchaseTransaction, type Service } from './model'
 
@@ -9,6 +10,7 @@ export type CalendarEntry = Entry & (
   { source: 'manual'; series: ManualEvent; occurrence: Occurrence } |
   { source: 'purchase'; purchase: PurchaseTransaction } |
   { source: 'sale'; sale: Sale } |
+  { source: 'livestock'; record: LivestockRecord; delivery?: boolean } |
   { source: 'service'; service?: Service } |
   { source: 'scheduled'; item: Item }
 )
@@ -32,6 +34,29 @@ const scheduledEntry = (item: Item, date: string, index: number): CalendarEntry 
   title: 'Scheduled maintenance', type: 'Maintenance', done: false, projected: index > 0, source: 'scheduled', item,
 })
 
+function livestockEntries(data: Data, range: DateRange, scheduledOnly = false): CalendarEntry[] {
+  const animals = new Map(data.items.map(item => [item.id, item]))
+  const found: CalendarEntry[] = []
+  for (const record of data.livestockRecords) {
+    const animal = record.itemId ? animals.get(record.itemId) : undefined
+    const add = (suffix: string, date: string, title: string, done: boolean, delivery = false) => {
+      if (date && date >= range.from && date <= range.to && (!scheduledOnly || !done)) {
+        found.push({ id: 'animal-' + record.id + suffix, date, title, type: 'Livestock care',
+          itemId: record.itemId, equipmentName: (animal?.name ?? record.animalName) + (record.kind === 'health' && record.additionalAnimals?.length
+            ? ' + ' + record.additionalAnimals.length : ''), done, source: 'livestock', record, delivery })
+      }
+    }
+    if (!scheduledOnly) add('', record.date, livestockTitle(record), true)
+    if (record.kind === 'breeding') {
+      if (record.delivered) add('-birth', record.delivered, 'Delivery recorded', true)
+      else if (animal && activeLivestock(animal) && !['Not pregnant', 'Delivered'].includes(record.pregnancy)) {
+        add('-due', record.expected, 'Expected delivery', false, true)
+      }
+    }
+  }
+  return found
+}
+
 export function calendarAttention(data: Data, today: string) {
   const ranges = [
     { from: '0000-01-01', to: addDays(today, -1) },
@@ -43,8 +68,8 @@ export function calendarAttention(data: Data, today: string) {
   const maintenance = data.items.filter(maintenanceDue)
   const buckets = ranges.map(range => {
     const due = maintenance.filter(item => item.nextService >= range.from && item.nextService <= range.to)
-    let count = due.length
-    const entries = due.map(item => scheduledEntry(item, item.nextService, 0))
+    const entries = [...due.map(item => scheduledEntry(item, item.nextService, 0)), ...livestockEntries(data, range, true)]
+    let count = entries.length
     for (const series of data.events) {
       const result = actionableOccurrences(series, range, event => maintenanceAllowed(event, blocked))
       count += result.count
@@ -61,13 +86,15 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
   const blocked = new Set(data.items.filter(item => item.archived || item.status === 'Not Applicable').map(item => item.id))
   const { upcoming, type, cap = 20 } = options
   const inRange = (date: string) => date >= range.from && date <= range.to
-  const entries: CalendarEntry[] = []
+  const entries = livestockEntries(data, range, upcoming)
+  const recordedCare = new Set(data.livestockRecords.flatMap(record => record.kind === 'health' && record.occurrenceKey ? [record.occurrenceKey] : []))
   for (const series of data.events) {
     const matches = (event: EventFields) => (!type || event.type === type) &&
       maintenanceAllowed(event, blocked)
     const dates = occurrences(series, range, upcoming ? 2 : Infinity, upcoming, upcoming ? matches : undefined)
     for (const occurrence of dates) {
       const { event, status } = occurrence
+      if (status === 'completed' && recordedCare.has(series.id + ':' + occurrence.index)) continue
       if (status !== 'completed' && !maintenanceAllowed(event, blocked)) continue
       entries.push(manualEntry(series, occurrence, names))
     }

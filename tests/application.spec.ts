@@ -445,6 +445,6 @@ test('summarizes inventory, annual spending and actionable Calendar events on mo
   await page.evaluate(async () => { await navigator.serviceWorker.ready })
   await context.setOffline(true)
   await page.reload()
-  await expect(purchases.getByText('$122.50')).toBeVisible()
+  await expect(purchases.getByRole('button', { name: /Spent this year/ })).toContainText('$122.50')
   await expect(calendar.getByRole('listitem')).toHaveCount(3)
 })

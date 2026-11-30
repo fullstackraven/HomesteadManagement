@@ -13,6 +13,7 @@ export type Sale = {
   buyer: string
   notes: string
   adjusted: boolean
+  stockTracking?: 'Individual' | 'Group'
   created: string
   modified: string
 }

@@ -1,6 +1,6 @@
 import { saleCents } from './sales'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Droplets, Hammer, Plus, RefreshCw, ShoppingCart, Wrench } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Droplets, Hammer, HeartPulse, Plus, RefreshCw, ShoppingCart, Wrench } from 'lucide-react'
 import { calendarEntries, dateLabel, monthCells, monthDate, type CalendarEntry } from './calendar'
 import { CompleteServiceForm, DeleteEventForm, EventCompletionForm, EventForm, ScheduleForm } from './CalendarForms'
 import { useInventory } from './context'
@@ -10,10 +10,10 @@ import { actualCents, moneyCents } from './purchaseLedger'
 import { Empty } from './ui'
 import { occurrences, recurrenceLabel } from './recurrence'
 
-const icons = { Purchase: ShoppingCart, Sale: ShoppingCart, Maintenance: Wrench, Cleaning: Droplets, Repair: Hammer,
+const icons = { Purchase: ShoppingCart, Sale: ArrowLeftRight, 'Livestock care': HeartPulse, Maintenance: Wrench, Cleaning: Droplets, Repair: Hammer,
   Replacement: RefreshCw, Inspection: ClipboardCheck, Other: CalendarDays }
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-const typeClass = (type: EventType) => 'event-' + type.toLowerCase()
+const typeClass = (type: EventType) => 'event-' + type.toLowerCase().replaceAll(' ', '-')
 
 type Panel = { mode: 'new' } | { mode: 'details' | 'edit' | 'complete' | 'complete-event' | 'delete-event'; id: string } | { mode: 'schedule'; id?: string }
 
@@ -56,6 +56,9 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
   const equipment = entry && data.items.find(item => item.id === entry.itemId)
   const next = entry?.source === 'manual' && entry.series.recurrence
     ? occurrences(entry.series, { from: addDays(entry.date, 1), to: '9999-12-31' }, 1, true)[0] : undefined
+  const livestockLink = entry?.source === 'livestock' && entry.record.kind === 'health'
+    ? entry.record.additionalAnimals?.map(link => data.items.find(item => item.id === link.itemId)).find(Boolean) : undefined
+  const animal = equipment ?? livestockLink
   const service = entry?.source === 'service' ? entry.service : undefined
   return <>
     <div className="title-line"><h1>Calendar</h1><button className="primary calendar-new" onClick={() => setPanel({ mode: 'new' })}><Plus size={17} /> New Event</button></div>
@@ -77,6 +80,15 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
           <p>Transaction total {actualCents(entry.purchase) === null ? 'unknown' : moneyCents(actualCents(entry.purchase))}</p>
         </>}
         {entry.source === 'sale' && <p>{entry.sale.quantity} sold · {moneyCents(saleCents(entry.sale))}</p>}
+        {entry.source === 'livestock' && <>
+          {entry.record.kind === 'health' && entry.record.dose && <p>Recorded dose {entry.record.dose} {entry.record.doseUnit}</p>}
+          {entry.record.kind === 'weight' && <p>{entry.record.weight} {entry.record.unit}</p>}
+          {entry.record.kind === 'movement' && <p>{entry.record.quantity} affected</p>}
+          {entry.record.notes && <p className="event-notes">{entry.record.notes}</p>}
+          {animal && <button className="secondary" onClick={() => openItem(animal, undefined, entry.record.id)}>
+            {entry.delivery ? 'Update breeding record' : 'Open livestock record'}
+          </button>}
+        </>}
         {service && <>{service.cost !== null && <p>Service cost {money(service.cost)}</p>}
           {service.hours !== null && <p>Operating hours {service.hours}</p>}{service.notes && <p className="event-notes">{service.notes}</p>}</>}
         {entry.source === 'manual' && <>
@@ -108,7 +120,7 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
             if (confirm('Cancel this scheduled maintenance?') && await run(() => db.scheduleService(entry.item.id, ''), 'Schedule canceled.')) close()
           }}>Cancel schedule</button>
         </div>}
-        {equipment && <button className="secondary" onClick={() => openItem(equipment)}>Open equipment</button>}
+        {equipment && entry.source !== 'livestock' && <button className="secondary" onClick={() => openItem(equipment)}>{equipment.type === 'Livestock' ? 'Open livestock' : 'Open equipment'}</button>}
       </div>}
     </section>}
     {!panel && <>

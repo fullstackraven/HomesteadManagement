@@ -1,3 +1,4 @@
+import { livestockTotals } from './livestock'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CalendarDays, Check, ChevronRight, ClipboardList, ListChecks, ArrowLeftRight, type LucideIcon } from 'lucide-react'
 import { useInventory } from './context'
@@ -6,11 +7,11 @@ import { applicable, coverage, localDate } from './model'
 import { moneyCents } from './purchaseLedger'
 import { finance } from './sales'
 import type { InventoryFocus } from './Inventory'
-import type { PurchaseFocus } from './Transactions'
+import type { TransactionFocus } from './Transactions'
 
 type Props = {
   inventory: (focus?: InventoryFocus) => void
-  purchase: (mode?: PurchaseFocus['mode']) => void
+  purchase: (mode?: TransactionFocus['mode']) => void
   calendar: (date?: string, eventId?: string) => void
 }
 
@@ -56,8 +57,11 @@ export function Overview({ inventory, purchase, calendar }: Props) {
   const active = data.items.filter(item => !item.archived)
   const applicableItems = applicable(active)
   const stats = coverage(active)
-  const needed = applicableItems.filter(item => item.status === 'Needed').length
-  const unreviewed = applicableItems.filter(item => item.status === 'Unreviewed')
+  const animals = livestockTotals(active)
+  const ownedEntries = applicableItems.filter(item => item.status === 'Owned').length
+  const checklist = applicableItems.filter(item => item.type !== 'Livestock')
+  const needed = checklist.filter(item => item.status === 'Needed').length
+  const unreviewed = checklist.filter(item => item.status === 'Unreviewed')
   const essentialReview = unreviewed.filter(item => item.priority === 'Essential').length
   const { planned, actual, estimate, revenue, net, incomplete } = finance(data, 'year', today)
   const essential = planned.filter(item => item.priority === 'Essential').length
@@ -75,12 +79,16 @@ export function Overview({ inventory, purchase, calendar }: Props) {
       </div>
       <div className="overview-metrics inventory-metrics">
         <Metric label="Active" value={active.length} action={() => inventory({ status: 'Active' })} />
-        <Metric label="Owned" value={stats.owned} action={() => inventory({ status: 'Owned' })} />
+        <Metric label="Owned" value={ownedEntries} action={() => inventory({ status: 'Owned' })} />
         <Metric label="Needed" value={needed} action={() => inventory({ status: 'Needed' })} />
         <Metric label="Unreviewed" value={unreviewed.length} action={() => inventory({ status: 'Unreviewed' })} />
       </div>
       {essentialReview > 0 && <button className="overview-link overview-review" onClick={() => inventory({ review: true })}>
         <ListChecks size={17} aria-hidden="true" />{essentialReview} essential {essentialReview === 1 ? 'item' : 'items'} to review
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>}
+      {animals.animals > 0 && <button className="overview-link overview-review" onClick={() => inventory({ livestock: true })}>
+        Livestock · {animals.animals} {animals.animals === 1 ? 'animal' : 'animals'} · {animals.species} species
         <ChevronRight size={16} aria-hidden="true" />
       </button>}
     </Section>
@@ -110,7 +118,7 @@ export function Overview({ inventory, purchase, calendar }: Props) {
           <time dateTime={event.date} className="overview-date-tile">
             <small>{dateLabel(event.date, { month: 'short' })}</small><strong>{Number(event.date.slice(8))}</strong>
           </time>
-          <span><strong>{event.source === 'scheduled' ? event.equipmentName : event.title}</strong>
+          <span><strong>{event.source === 'scheduled' ? event.equipmentName : event.source === 'livestock' ? event.title + ' · ' + event.equipmentName : event.title}</strong>
             <small>{event.source === 'scheduled' ? 'Equipment maintenance' : event.type}
               {event.date <= today && <> · <span className={event.date < today ? 'overdue' : undefined}>{event.date < today ? 'Overdue' : 'Today'}</span></>}
             </small></span>

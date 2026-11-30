@@ -43,7 +43,7 @@ export function PurchaseHistoryList({ records, sort, select }: {
       return newestPurchase(a, b)
     }).map(record => <li id={'purchase-' + record.id} key={record.id}>
       <button className="history-row" onClick={() => select(record)}>
-        <span><strong>{record.equipmentName}</strong><small>{[dateLabel(record.date, { dateStyle: 'medium' }), record.categoryName].filter(Boolean).join(' · ')}</small></span>
+        <span><strong>{record.equipmentName}</strong><small>{[dateLabel(record.date, { dateStyle: 'medium' }), record.quantity === null ? 'Quantity unknown' : record.quantity + ' purchased', record.categoryName].filter(Boolean).join(' · ')}</small></span>
         <span className="history-amount">{actualCents(record) === null ? 'Incomplete' : moneyCents(actualCents(record))}</span><ChevronRight size={16} aria-hidden="true" />
       </button>
     </li>)}</ul>
