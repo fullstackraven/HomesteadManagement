@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Droplets, Hammer, Plus, RefreshCw, ShoppingCart, Wrench } from 'lucide-react'
 import { calendarEntries, dateLabel, monthCells, monthDate, type CalendarEntry } from './calendar'
-import { CompleteServiceForm, EventForm, ScheduleForm } from './CalendarForms'
+import { CompleteServiceForm, DeleteEventForm, EventCompletionForm, EventForm, ScheduleForm } from './CalendarForms'
 import { useInventory } from './context'
-import { eventTypes, localDate, money, type EventType } from './model'
+import { addDays, eventTypes, localDate, money, type EventType } from './model'
 import { db } from './storage'
 import { Empty } from './ui'
+import { occurrences, recurrenceLabel } from './recurrence'
 
 const icons = { Purchase: ShoppingCart, Maintenance: Wrench, Cleaning: Droplets, Repair: Hammer,
   Replacement: RefreshCw, Inspection: ClipboardCheck, Other: CalendarDays }
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const typeClass = (type: EventType) => 'event-' + type.toLowerCase()
 
-type Panel = { mode: 'new' } | { mode: 'details' | 'edit' | 'complete'; id: string } | { mode: 'schedule'; id?: string }
+type Panel = { mode: 'new' } | { mode: 'details' | 'edit' | 'complete' | 'complete-event' | 'delete-event'; id: string } | { mode: 'schedule'; id?: string }
 
 export function Calendar({ date, select }: { date: string; select: (date: string) => void }) {
   const { data, openItem, run } = useInventory()
@@ -23,11 +24,15 @@ export function Calendar({ date, select }: { date: string; select: (date: string
     if (panel) panelRef.current?.focus()
   }, [panel])
   const today = localDate()
-  const entries = useMemo(() => calendarEntries(data), [data])
+  const range = { from: monthDate(date, 0, 1), to: monthDate(date, 0, 31) }
+  const entries = useMemo(() => calendarEntries(data, { from: range.from, to: range.to }), [data, range.from, range.to])
   const entry = panel && 'id' in panel ? entries.find(value => value.id === panel.id) : undefined
   const visible = filter ? entries.filter(value => value.type === filter) : entries
   const agenda = visible.filter(value => value.date === date)
-  const upcoming = visible.filter(value => !value.done && value.date > today)
+  const upcoming = useMemo(() => calendarEntries(data, { from: addDays(today, 1), to: '9999-12-31' },
+    { upcoming: true, type: filter }), [data, today, filter])
+  const status = (value: CalendarEntry) => value.done ? 'Completed' : value.projected ? 'Projected' :
+    value.source === 'manual' && value.occurrence.status === 'skipped' ? 'Skipped' : value.date < today ? 'Overdue' : 'Scheduled'
   const dates = new Map<string, CalendarEntry[]>()
   for (const value of visible) {
     const group = dates.get(value.date)
@@ -39,42 +44,57 @@ export function Calendar({ date, select }: { date: string; select: (date: string
   const close = (value?: string) => { if (value) select(value); setPanel(undefined) }
   function row(value: CalendarEntry, showDate = false) {
     const Icon = icons[value.type]
-    return <li key={value.id}><button className="calendar-event" onClick={() => setPanel({ mode: 'details', id: value.id })}>
+    return <li key={value.id}><button className="calendar-event" onClick={() => { select(value.date); setPanel({ mode: 'details', id: value.id }) }}>
       {showDate && <time dateTime={value.date}>{dateLabel(value.date, { month: 'short', day: 'numeric' })}</time>}
       <span className={'event-icon ' + typeClass(value.type)}><Icon size={18} aria-hidden="true" /></span>
-      <span><strong>{value.title}</strong><small>{[value.type, value.equipmentName, value.done ? 'Completed' : 'Scheduled'].filter(Boolean).join(' · ')}</small></span>
+      <span><strong>{value.title}</strong><small>{[value.type, value.equipmentName, status(value)].filter(Boolean).join(' · ')}</small></span>
       <ChevronRight size={16} aria-hidden="true" />
     </button></li>
   }
   const equipment = entry && data.items.find(item => item.id === entry.itemId)
+  const next = entry?.source === 'manual' && entry.series.recurrence
+    ? occurrences(entry.series, { from: addDays(entry.date, 1), to: '9999-12-31' }, 1, true)[0] : undefined
   const service = entry?.source === 'service' ? entry.service : undefined
   return <>
     <div className="title-line"><h1>Calendar</h1><button className="primary calendar-new" onClick={() => setPanel({ mode: 'new' })}><Plus size={17} /> New Event</button></div>
     {panel && <section ref={panelRef} tabIndex={-1} className="calendar-panel" aria-label="Calendar event panel">
       {panel.mode === 'new' && <EventForm date={date} close={close} />}
-      {panel.mode === 'edit' && entry?.source === 'manual' && <EventForm date={date} event={entry.event} close={close} />}
+      {panel.mode === 'edit' && entry?.source === 'manual' && <EventForm date={date} series={entry.series} occurrence={entry.occurrence} close={close} />}
+      {panel.mode === 'complete-event' && entry?.source === 'manual' && <EventCompletionForm series={entry.series} occurrence={entry.occurrence} close={() => close()} />}
+      {panel.mode === 'delete-event' && entry?.source === 'manual' && <DeleteEventForm series={entry.series} occurrence={entry.occurrence} close={() => close()} />}
       {panel.mode === 'schedule' && <ScheduleForm date={entry?.date ?? date} item={entry?.source === 'scheduled' ? entry.item : undefined} close={close} />}
       {panel.mode === 'complete' && entry?.source === 'scheduled' && <CompleteServiceForm item={entry.item} close={close} />}
       {panel.mode === 'details' && entry && <div className="panel">
         <button className="text-button" onClick={() => close()}><ArrowLeft size={17} /> Back to calendar</button>
         <h2>{entry.title}</h2>
         <p>{dateLabel(entry.date)}</p>
-        <p className="muted">{[entry.type, entry.equipmentName, entry.done ? 'Completed' : 'Scheduled'].filter(Boolean).join(' · ')}</p>
+        <p className="muted">{[entry.type, entry.equipmentName, status(entry)].filter(Boolean).join(' · ')}</p>
         {entry.source === 'purchase' && entry.price !== null && <p>Unit price {money(entry.price)}</p>}
         {service && <>{service.cost !== null && <p>Service cost {money(service.cost)}</p>}
           {service.hours !== null && <p>Operating hours {service.hours}</p>}{service.notes && <p className="event-notes">{service.notes}</p>}</>}
         {entry.source === 'manual' && <>
-          {entry.event.completedDate && entry.event.completedDate !== entry.date && <p>Completed {dateLabel(entry.event.completedDate)}</p>}
-          {entry.event.notes && <p className="event-notes">{entry.event.notes}</p>}
-          {!entry.done && <div className="actions">
-            <button className="primary" onClick={async () => { if (await run(() => db.completeEvent(entry.event.id), 'Event completed.')) close() }}>Mark complete</button>
-            <button className="secondary" onClick={() => setPanel({ mode: 'edit', id: entry.id })}>Edit event</button>
+          {entry.series.recurrence && <p className="muted"><RefreshCw size={15} aria-hidden="true" /> {recurrenceLabel(entry.series.recurrence)}
+            {entry.series.recurrence.basis === 'completion' ? ' · Based on completion' : ''}</p>}
+          {next && <p>{next.status === 'projected' ? 'Next projected occurrence' : 'Next occurrence'} {dateLabel(next.event.date)}</p>}
+          {entry.projected && <p className="muted">This projection can shift after the current occurrence is completed.</p>}
+          {entry.occurrence.completedDate && <p>Completed {dateLabel(entry.occurrence.completedDate)}</p>}
+          {entry.occurrence.scheduledDate !== entry.date && <p>Originally scheduled {dateLabel(entry.occurrence.scheduledDate)}</p>}
+          {entry.occurrence.event.notes && <p className="event-notes">{entry.occurrence.event.notes}</p>}
+          {entry.occurrence.completionNotes && <p className="event-notes">{entry.occurrence.completionNotes}</p>}
+          {entry.done ? <button className="secondary" onClick={() => setPanel({ mode: 'complete-event', id: entry.id })}>Correct completion</button> : <div className="actions">
+            {entry.occurrence.status === 'scheduled' && <button className="primary" onClick={() => setPanel({ mode: 'complete-event', id: entry.id })}>Mark complete</button>}
+            {entry.occurrence.status !== 'skipped' && <button className="secondary" onClick={() => setPanel({ mode: 'edit', id: entry.id })}>Edit event</button>}
+            {entry.series.recurrence && entry.occurrence.status !== 'skipped' && <button className="secondary" onClick={async () => {
+              if (await run(() => db.removeEvent(entry.series.id, entry.occurrence.index, 'one', true), 'Occurrence skipped.')) close()
+            }}>Skip occurrence</button>}
             <button className="danger" onClick={async () => {
-              if (confirm('Delete this event?') && await run(() => db.events.delete(entry.event.id), 'Event deleted.')) close()
+              if (entry.series.recurrence) setPanel({ mode: 'delete-event', id: entry.id })
+              else if (confirm('Delete this event?') && await run(() => db.removeEvent(entry.series.id, entry.occurrence.index, 'one'), 'Event deleted.')) close()
             }}>Delete event</button>
           </div>}
         </>}
-        {entry.source === 'scheduled' && <div className="actions">
+        {entry.source === 'scheduled' && entry.projected && <p className="muted">This date is projected from the equipment service interval.</p>}
+        {entry.source === 'scheduled' && !entry.projected && <div className="actions">
           <button className="primary" onClick={() => setPanel({ mode: 'complete', id: entry.id })}>Mark complete</button>
           <button className="secondary" onClick={() => setPanel({ mode: 'schedule', id: entry.id })}>Reschedule</button>
           <button className="danger" onClick={async () => {

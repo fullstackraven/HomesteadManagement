@@ -2,9 +2,10 @@ import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
-import { calendarEntries, monthCells, monthDate, nextOccurrence } from '../src/calendar'
+import { calendarEntries, monthCells, monthDate } from '../src/calendar'
+import { occurrences, occurrenceAt } from '../src/recurrence'
 import { backup, csv, parseBackup, validDate } from '../src/backup'
-import { addDays, coverage, dueStatus, initialData, knownTotal, shopping, unitsNeeded, type ManualEvent, type Service } from '../src/model'
+import { addDays, coverage, dueStatus, initialData, knownTotal, shopping, unitsNeeded, type LegacyEvent, type ManualEvent, type Service } from '../src/model'
 import { InventoryDatabase } from '../src/storage'
 
 if (!globalThis.CustomEvent) {
@@ -124,7 +125,7 @@ describe('IndexedDB and exports', () => {
     const data = await db.read()
     const payload = backup(data)
     expect(() => parseBackup('not JSON')).toThrow()
-    expect(() => parseBackup(JSON.stringify({ ...payload, schemaVersion: 4 }))).toThrow(/Unsupported/)
+    expect(() => parseBackup(JSON.stringify({ ...payload, schemaVersion: 5 }))).toThrow(/Unsupported/)
     expect(() => parseBackup(JSON.stringify({ ...payload, categories: [] }))).toThrow(/references/)
     expect(() => parseBackup(JSON.stringify({ ...payload, items: [{ ...data.items[0], quantity: -3 }] }))).toThrow(/invalid/)
     expect(await db.read()).toEqual(data)
@@ -204,32 +205,133 @@ it('migrates version 2 records and calendar-free recovery snapshots', async () =
 
 const manual: ManualEvent = {
   id: 'manual-test', title: 'Check filters', type: 'Inspection', date: '2024-01-31',
-  itemId: null, equipmentName: '', notes: '', completedDate: '', recurrence: { unit: 'months', step: 1 }, anchorDay: 31,
+  itemId: null, equipmentName: '', notes: '', recurrence: { unit: 'months', step: 1, basis: 'scheduled', until: '', count: null },
+  anchorDay: 31, cutoff: null, exceptions: [],
 }
+const historicalRange = { from: '2024-01-01', to: '2026-01-01' }
+const dates = (event: ManualEvent, from: string, to: string) => occurrences(event, { from, to }).map(entry => entry.event.date)
 
-it('handles leap days, year boundaries and completion-based or fixed recurrences', () => {
+it('seeks directly to distant windows and preserves calendar anchors and local days', () => {
   expect(monthDate('2025-12-31', 1)).toBe('2026-01-31')
   expect(monthCells('2024-02-10').at(-1)).toBe('2024-02-29')
-  expect(nextOccurrence(manual, '2024-02-01')).toBe('2024-02-29')
-  expect(nextOccurrence({ ...manual, date: '2024-02-29' }, '2024-03-03')).toBe('2024-03-31')
-  expect(nextOccurrence(manual, '2024-05-01')).toBe('2024-05-31')
-  expect(nextOccurrence({ ...manual, type: 'Maintenance' }, '2024-05-08')).toBe('2024-06-08')
-  expect(nextOccurrence({ ...manual, recurrence: { unit: 'days', step: 7 } }, '2024-02-02')).toBe('2024-02-07')
+  expect(dates(manual, '2024-02-01', '2024-03-31')).toEqual(['2024-02-29', '2024-03-31'])
+  expect(dates(manual, '2025-02-01', '2025-02-28')).toEqual(['2025-02-28'])
+  const august = { ...manual, date: '2023-08-31', recurrence: { ...manual.recurrence!, step: 6 } }
+  expect(dates(august, '2024-02-01', '2024-08-31')).toEqual(['2024-02-29', '2024-08-31'])
+  const leap = { ...manual, date: '2024-02-29', anchorDay: 29, recurrence: { ...manual.recurrence!, step: 12 } }
+  expect(dates(leap, '2025-01-01', '2028-12-31')).toEqual(['2025-02-28', '2026-02-28', '2027-02-28', '2028-02-29'])
+  const week = { ...manual, date: '2026-03-01', recurrence: { ...manual.recurrence!, unit: 'days' as const, step: 7 } }
+  expect(dates(week, '2026-03-01', '2026-03-20')).toEqual(['2026-03-01', '2026-03-08', '2026-03-15'])
+  const custom = { ...week, recurrence: { ...week.recurrence, step: 11, count: 4, until: '2026-03-12' } }
+  expect(dates(custom, '2026-03-01', '2026-05-01')).toEqual(['2026-03-01', '2026-03-12'])
+  const ancient = { ...week, date: '1000-01-01', recurrence: { ...week.recurrence, step: 1 } }
+  expect(dates(ancient, '2999-01-01', '2999-01-03')).toEqual(['2999-01-01', '2999-01-02', '2999-01-03'])
+  expect(occurrences({ ...ancient, recurrence: { ...ancient.recurrence, step: 0 } }, { from: '2999-01-01', to: '2999-01-31' })).toEqual([])
 })
 
-it('records one future recurrence and preserves the completed occurrence after editing the schedule', async () => {
+it('completes only the chosen fixed occurrences, once each, without moving the schedule', async () => {
   const db = database()
   await db.initialize()
   await db.saveEvent(manual)
-  await Promise.all([db.completeEvent(manual.id, '2024-02-02'), db.completeEvent(manual.id, '2024-02-02')])
-  const events = (await db.read()).events
-  expect(events).toHaveLength(2)
-  expect(events.find(e => e.id === manual.id)?.completedDate).toBe('2024-02-02')
-  const scheduled = events.find(e => !e.completedDate)!
-  expect(scheduled.date).toBe('2024-02-29')
-  await db.saveEvent({ ...scheduled, recurrence: null })
-  await db.completeEvent(scheduled.id, '2024-02-28')
-  expect((await db.read()).events).toHaveLength(2)
+  await Promise.all([db.completeEvent(manual.id, 0, '2024-02-02'), db.completeEvent(manual.id, 0, '2024-02-02')])
+  await db.completeEvent(manual.id, 1, '2024-02-01')
+  const [series] = (await db.read()).events
+  expect(series.exceptions).toHaveLength(2)
+  expect(occurrenceAt(series, 0)).toMatchObject({ scheduledDate: '2024-01-31', completedDate: '2024-02-02' })
+  expect(occurrenceAt(series, 1)).toMatchObject({ scheduledDate: '2024-02-29', completedDate: '2024-02-01' })
+  expect(occurrenceAt(series, 2)?.event.date).toBe('2024-03-31')
+})
+
+it('projects completion-based dates, blocks future completions and safely recalculates corrections', async () => {
+  const db = database()
+  await db.initialize()
+  const event = { ...manual, recurrence: { ...manual.recurrence!, basis: 'completion' as const, count: 3 } }
+  await db.saveEvent(event)
+  expect(occurrenceAt(event, 1)).toMatchObject({ status: 'projected', scheduledDate: '2024-02-29' })
+  await expect(db.completeEvent(event.id, 1, '2024-02-10')).rejects.toThrow(/current scheduled occurrence/)
+  await db.completeEvent(event.id, 0, '2024-02-02')
+  const current = async () => (await db.read()).events[0]
+  expect(occurrenceAt(await current(), 1)).toMatchObject({ status: 'scheduled', scheduledDate: '2024-03-02' })
+  expect(occurrenceAt(await current(), 2)).toMatchObject({ status: 'projected', scheduledDate: '2024-04-02' })
+  await db.completeEvent(event.id, 0, '2024-02-06', 'Corrected', true)
+  expect(occurrenceAt(await current(), 1)?.scheduledDate).toBe('2024-03-06')
+  await db.completeEvent(event.id, 1, '2024-03-08')
+  await expect(db.completeEvent(event.id, 0, '2024-03-09', '', true)).rejects.toThrow(/in order/)
+  expect(occurrenceAt(await current(), 2)).toMatchObject({ status: 'scheduled', scheduledDate: '2024-04-08' })
+  expect(occurrenceAt(await current(), 3)).toBeUndefined()
+})
+
+it('preserves exception history across scoped edits, exclusions and series discontinuation', async () => {
+  const db = database()
+  await db.initialize()
+  await db.saveEvent(manual)
+  await db.completeEvent(manual.id, 0, '2024-01-31')
+  await db.editEvent(manual.id, 1, 'one', { ...manual, title: 'Different task', date: '2024-02-20' })
+  let series = (await db.read()).events[0]
+  expect(occurrenceAt(series, 1)?.event).toMatchObject({ title: 'Different task', date: '2024-02-20' })
+  expect(occurrenceAt(series, 2)?.event.title).toBe(manual.title)
+  await db.removeEvent(manual.id, 2, 'one')
+  await db.removeEvent(manual.id, 3, 'one', true)
+  await db.editEvent(manual.id, 4, 'future', { ...manual, title: 'Future series', date: '2024-05-25', anchorDay: 25 })
+  const state = await db.read()
+  series = state.events.find(e => e.id === manual.id)!
+  const successor = state.events.find(e => e.id !== manual.id)!
+  expect(occurrenceAt(series, 0)?.status).toBe('completed')
+  expect(occurrenceAt(series, 2)).toBeUndefined()
+  expect(occurrenceAt(series, 3)?.status).toBe('skipped')
+  expect(occurrenceAt(series, 4)).toBeUndefined()
+  expect(occurrenceAt(successor, 1)?.event.date).toBe('2024-06-25')
+  await db.editEvent(successor.id, 1, 'series', { ...successor, recurrence: { ...successor.recurrence!, step: 3 } })
+  expect(occurrenceAt((await db.events.get(successor.id))!, 1)?.event.date).toBe('2024-08-25')
+  await db.removeEvent(successor.id, 1, 'future')
+  expect(occurrenceAt((await db.events.get(successor.id))!, 1)).toBeUndefined()
+  await db.removeEvent(series.id, 1, 'series')
+  const exported = backup(await db.read())
+  expect(parseBackup(JSON.stringify(exported))).toEqual(await db.read())
+  expect(occurrenceAt((await db.events.get(series.id))!, 0)?.status).toBe('completed')
+  expect(occurrenceAt((await db.events.get(series.id))!, 1)).toBeUndefined()
+})
+
+it('migrates v3 pending roots independently and keeps historical predecessors inert', async () => {
+  const name = randomUUID()
+  const old = new Dexie(name)
+  old.version(3).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId', meta: 'id', recovery: 'id', events: 'id,itemId', purchases: 'id,itemId' })
+  const { events: _, ...data } = initialData()
+  const legacy: LegacyEvent[] = [
+    { id: 'complete', title: 'Same title', type: 'Maintenance', date: '2026-05-19', notes: '', itemId: data.items[0].id,
+      equipmentName: data.items[0].name, completedDate: '2026-05-20', recurrence: { unit: 'months', step: 6 }, anchorDay: 19 },
+    { id: 'pending', title: 'Same title', type: 'Maintenance', date: '2026-11-20', notes: '', itemId: data.items[0].id,
+      equipmentName: data.items[0].name, completedDate: '', recurrence: { unit: 'months', step: 6 }, anchorDay: 20 },
+    { id: 'single', title: 'One-time', type: 'Other', date: '2026-11-19', notes: '', itemId: null,
+      equipmentName: '', completedDate: '', recurrence: null, anchorDay: 19 },
+  ]
+  await old.table('items').bulkPut(data.items)
+  await old.table('categories').bulkPut(data.categories)
+  await old.table('events').bulkPut(legacy)
+  await old.table('meta').put({ id: 'inventory', prefs: data.prefs, deletedDefaults: [] })
+  await old.table('recovery').put({ id: 'latest', data: { ...data, events: legacy } })
+  old.close()
+  const db = database(name)
+  await db.initialize()
+  const actual = await db.read()
+  expect(actual.items).toEqual(data.items)
+  expect(actual.events).toHaveLength(3)
+  expect(occurrenceAt(actual.events[0], 0)?.completedDate).toBe('2026-05-20')
+  expect(occurrenceAt(actual.events[0], 1)).toBeUndefined()
+  expect(occurrenceAt(actual.events[1], 1)).toMatchObject({ scheduledDate: '2027-05-20', status: 'projected' })
+  expect(occurrenceAt(actual.events[2], 1)).toBeUndefined()
+  expect((await db.recovery.get('latest'))?.data.events).toEqual(actual.events)
+  expect(parseBackup(JSON.stringify({ ...data, events: legacy, schemaVersion: 3, exportedAt: new Date().toISOString() })).events).toEqual(actual.events)
+})
+
+it('bounds future projections across many long-running series without materializing records', () => {
+  const data = initialData()
+  data.events = Array.from({ length: 400 }, (_, index) => ({ ...manual, id: 'old-' + index,
+    date: '1950-01-01', recurrence: { ...manual.recurrence!, unit: 'days', step: 1 } }))
+  const upcoming = calendarEntries(data, { from: '2100-01-01', to: '9999-12-31' }, { upcoming: true })
+  expect(upcoming).toHaveLength(20)
+  expect(upcoming.every(event => event.date === '2100-01-01')).toBe(true)
+  expect(data.events.every(event => event.exceptions.length === 0)).toBe(true)
 })
 
 it('preserves purchases and service history across merge, archive, deletion and recovery', async () => {
@@ -239,11 +341,11 @@ it('preserves purchases and service history across merge, archive, deletion and 
   await db.saveItem({ ...source, plannedPurchase: true, desired: 4, purchaseDate: '2025-01-01', purchasePrice: 40,
     quantity: 1, interval: 15, nextService: '2025-04-08', lastService: '2025-02-10' })
   await db.recordPurchase(source.id, 2, '2025-01-15', 30)
-  await db.saveEvent({ ...manual, itemId: source.id })
+  await db.saveEvent({ ...manual, itemId: source.id, recurrence: null })
   await db.completeService(source.id, '2025-04-08', {
     id: 'calendar-service', itemId: source.id, date: '2025-04-08', notes: 'Changed oil', cost: 15, hours: 90,
   })
-  const count = async () => calendarEntries(await db.read()).filter(entry => entry.itemId === source.id)
+  const count = async () => calendarEntries(await db.read(), historicalRange).filter(entry => entry.itemId === source.id)
   expect((await count()).filter(entry => entry.type === 'Purchase').map(entry => entry.date)).toEqual(['2025-01-01', '2025-01-15'])
   expect((await count()).filter(entry => entry.source === 'service')).toHaveLength(2)
   expect((await count()).find(entry => entry.source === 'scheduled')?.date).toBe('2025-04-23')
@@ -254,12 +356,12 @@ it('preserves purchases and service history across merge, archive, deletion and 
   await db.saveItem({ ...target, purchaseDate: '2025-01-20', purchasePrice: 60 })
   await db.mergeItems(source.id, target.id)
   const merged = await db.read()
-  expect(calendarEntries(merged).some(entry => entry.itemId === source.id)).toBe(false)
-  expect(calendarEntries(merged).filter(entry => entry.type === 'Purchase')).toHaveLength(3)
+  expect(calendarEntries(merged, historicalRange).some(entry => entry.itemId === source.id)).toBe(false)
+  expect(calendarEntries(merged, historicalRange).filter(entry => entry.type === 'Purchase')).toHaveLength(3)
   expect(merged.events[0].itemId).toBe(target.id)
   await db.removeItem(target)
   const detached = await db.read()
-  expect(calendarEntries(detached).filter(entry => entry.done)).toHaveLength(5)
+  expect(calendarEntries(detached, historicalRange).filter(entry => entry.done)).toHaveLength(5)
   expect(detached.events[0].itemId).toBeNull()
   expect(detached.services).toContainEqual(expect.objectContaining({ itemId: null, notes: 'Changed oil' }))
   const payload = backup(detached)

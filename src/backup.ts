@@ -1,6 +1,8 @@
-import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type Item } from './model'
+import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type Item } from './model'
 
-const schemaVersion = 3
+import { migrateEvent } from './recurrence'
+
+const schemaVersion = 4
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -27,29 +29,48 @@ export function validItem(value: unknown): value is Item {
     (value.interval === null || (integer(value.interval) && Number(value.interval) >= 1 && Number(value.interval) <= 36525)) &&
     iso(value.created) && iso(value.modified)
 }
-export function validEvent(value: unknown): value is ManualEvent {
-  if (!object(value)) return false
-  const rule = value.recurrence
-  return text(value.id) && text(value.title) && members(eventTypes, value.type) && validDate(value.date) &&
-    (value.itemId === null || text(value.itemId)) && string(value.equipmentName) && string(value.notes) &&
-    (value.completedDate === '' || validDate(value.completedDate)) && Number.isInteger(value.anchorDay) &&
-    Number(value.anchorDay) >= 1 && Number(value.anchorDay) <= 31 &&
-    (rule === null || (object(rule) && (rule.unit === 'days' || rule.unit === 'months') &&
-      integer(rule.step) && Number(rule.step) >= 1 && Number(rule.step) <= 365))
-}
 const unique = (ids: unknown[]) => new Set(ids).size === ids.length
+const boundedInteger = (value: unknown, min: number, max: number) => integer(value) && Number(value) >= min && Number(value) <= max
+function validEventFields(value: unknown): value is EventFields {
+  return object(value) && text(value.title) && members(eventTypes, value.type) && validDate(value.date) &&
+    (value.itemId === null || text(value.itemId)) && string(value.equipmentName) && string(value.notes)
+}
+const validInterval = (rule: unknown) => object(rule) && (rule.unit === 'days' || rule.unit === 'months') && boundedInteger(rule.step, 1, 365)
+function validLegacyEvent(value: unknown): value is LegacyEvent {
+  return object(value) && text(value.id) && boundedInteger(value.anchorDay, 1, 31) &&
+    (value.recurrence === null || validInterval(value.recurrence)) &&
+    (value.completedDate === '' || validDate(value.completedDate)) && validEventFields(value)
+}
+function validException(value: unknown): value is OccurrenceException {
+  return object(value) && boundedInteger(value.index, 0, 10_000_000) && validDate(value.scheduledDate) &&
+    (value.kind === 'delete' || value.kind === 'skip' ||
+      (validEventFields(value.event) && (value.kind === 'override' ||
+        (value.kind === 'complete' && validDate(value.completedDate) && string(value.completionNotes)))))
+}
+export function validEvent(value: unknown): value is ManualEvent {
+  if (!object(value) || !text(value.id) || !boundedInteger(value.anchorDay, 1, 31) ||
+      (value.cutoff !== null && !boundedInteger(value.cutoff, 0, 10_000_000)) ||
+      !Array.isArray(value.exceptions) || !value.exceptions.every(validException) ||
+      !unique(value.exceptions.map(exception => exception.index))) return false
+  const rule = value.recurrence
+  return (rule === null || (object(rule) && validInterval(rule) && members(['scheduled', 'completion'], rule.basis) &&
+    (rule.until === '' || (string(rule.until) && validDate(rule.until) && string(value.date) && rule.until >= value.date)) &&
+    (rule.count === null || boundedInteger(rule.count, 1, 10_000_000)))) && validEventFields(value)
+}
 
 export function parseBackup(source: string): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, prefs, exportedAt } = data
   const items = data.schemaVersion === 1 && Array.isArray(data.items)
     ? data.items.map(item => object(item) ? normalizePurchaseIntent(item) : item) : data.items
   if (!Array.isArray(categories) || !categories.every(c => object(c) && text(c.id) && text(c.name) && integer(c.order) && typeof c.archived === 'boolean') ||
       !Array.isArray(items) || !items.every(validItem) || !Array.isArray(services) || !Array.isArray(deletedDefaults) ||
       !object(prefs) || !shape(prefs, defaultPrefs) || !iso(exportedAt)) throw new Error('The backup contains invalid or incomplete records.')
-  const events = data.schemaVersion === schemaVersion ? data.events : []
-  const purchases = data.schemaVersion === schemaVersion ? data.purchases : []
+  const rawEvents = data.schemaVersion >= 3 ? data.events : []
+  const events = data.schemaVersion === 3 && Array.isArray(rawEvents)
+    ? rawEvents.map(event => validLegacyEvent(event) ? migrateEvent(event) : null) : rawEvents
+  const purchases = data.schemaVersion >= 3 ? data.purchases : []
   if (!Array.isArray(events) || !events.every(validEvent) || !Array.isArray(purchases) ||
       !purchases.every(p => object(p) && text(p.id) && validDate(p.date) && text(p.equipmentName) && amount(p.price))) {
     throw new Error('The backup contains invalid calendar records.')
@@ -57,7 +78,7 @@ export function parseBackup(source: string): Data {
   const categoryIds = new Set(categories.map(category => category.id))
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
-  if (!events.every(event => validLink(event.itemId)) || !purchases.every(p => validLink(p.itemId)) ||
+  if (!events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) ||
       !unique(events.map(event => event.id)) || !unique(purchases.map(p => p.id)) || categoryIds.size !== categories.length || itemIds.size !== items.length ||
       !items.every(item => categoryIds.has(item.categoryId)) ||
       !services.every(s => object(s) && text(s.id) && validLink(s.itemId) && (s.itemId !== null || text(s.equipmentName)) && validDate(s.date) && string(s.notes) && amount(s.cost) && amount(s.hours)) ||
