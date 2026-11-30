@@ -1,9 +1,10 @@
+import { inventoryMetrics, ownedInventoryEntry } from './inventoryMetrics'
 import { livestockDefaults } from './livestock'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Plus, Search, X } from 'lucide-react'
 import { useInventory } from './context'
-import { coverage, newItem, priorities, shopping, sortItems, sorts, type Item, type Priority, type Sort, type Status } from './model'
-import { CategoryHead, Empty, Progress, Row } from './ui'
+import { newItem, priorities, shopping, sortItems, sorts, type Item, type Priority, type Sort, type Status } from './model'
+import { CategoryHead, Empty, LivestockSummary, Progress, Row } from './ui'
 import { CategoryNameForm, CategoryRemoval } from './CategoryForms'
 import { QuickAdd } from './QuickAdd'
 import { db } from './storage'
@@ -61,16 +62,16 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
   }
   function matchesFilters(item: Item, category: string) {
     return (!animalsOnly || (item.type === 'Livestock' && !item.archived)) &&
-      (status ? !item.archived : !item.archived || prefs.showArchived) &&
-      (status === 'Active' || item.status !== 'Not Applicable' || (!status && prefs.showExcluded)) &&
-      (!status || status === 'Active' || item.status === status) &&
+      (status ? !item.archived && item.status !== 'Not Applicable' :
+        (!item.archived || prefs.showArchived) && (item.status !== 'Not Applicable' || prefs.showExcluded)) &&
+      (!status || status === 'Active' || (status === 'Owned' ? ownedInventoryEntry(item) : item.status === status)) &&
       ((status !== 'Unreviewed' && status !== 'Needed') || item.type !== 'Livestock') &&
-      (ownership === 'All' || (item.status === 'Owned') === (ownership === 'Owned')) &&
+      (ownership === 'All' || ownedInventoryEntry(item) === (ownership === 'Owned')) &&
       (priority === 'All' || item.priority === priority) &&
       [item.name, category, item.brand, item.model, item.location, item.notes, item.livestock?.species, item.livestock?.breed, item.livestock?.tag].join(' ').toLowerCase().includes(query.trim().toLowerCase())
   }
   const filtered = !!query.trim() || ownership !== 'All' || priority !== 'All' || !!status || animalsOnly
-  const stats = coverage(items)
+  const { activeEntries, ownedEntries, equipment, livestock } = inventoryMetrics(items)
   const visible = sortItems(items, sort, categories)
   async function expand(ids: string[]) {
     if (!prefs.rememberExpanded || await preferences({ expanded: ids })) setExpanded(new Set(ids))
@@ -92,7 +93,7 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
     requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }))
   }} />
   return <>
-    <div className="title-line inventory-title"><h1>Homestead Inventory</h1><div className="inventory-header-actions"><button className="secondary" aria-expanded={newList} onClick={() => setNewList(!newList)}><Plus size={16} /> New List</button><button ref={editButton} className="secondary" disabled={!categories.some(category => !category.archived)} onClick={() => {
+    <div className="title-line inventory-title"><h1>Inventory</h1><div className="inventory-header-actions"><button className="secondary" aria-expanded={newList} onClick={() => setNewList(!newList)}><Plus size={16} /> New List</button><button ref={editButton} className="secondary" disabled={!categories.some(category => !category.archived)} onClick={() => {
       setMenu(false)
       setListMenu('')
       setSwipe('')
@@ -117,11 +118,13 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
         setNewList(false)
         setListAction(undefined)
       }} /></div>}
-    <div className="metrics"><div><strong>{stats.owned} / {stats.total}</strong><span>Items owned</span></div>
-      <div><strong>{stats.percent}%</strong><span>Inventory coverage</span></div></div>
-    <Progress percent={stats.percent} label="Inventory coverage" />
+    <div className="metrics"><div><strong>{ownedEntries} / {activeEntries}</strong><span>Owned inventory entries</span></div>
+      <div><strong>{equipment.percent}%</strong><span>Equipment coverage</span></div></div>
+    <Progress percent={equipment.percent} label="Equipment coverage" />
+    <p className="inventory-coverage-note muted">{equipment.owned} of {equipment.total} non-livestock entries owned</p>
+    <LivestockSummary totals={livestock} onOpen={() => { clearFilters(); setAnimalsOnly(true) }} />
     <div className="filters">
-      <div className="search"><Search size={19} /><input aria-label="Search equipment" placeholder="Search equipment…" value={query} onChange={e => search(e.target.value)} />
+      <div className="search"><Search size={19} /><input aria-label="Search inventory" placeholder="Search inventory…" value={query} onChange={e => search(e.target.value)} />
         {query && <button className="icon" aria-label="Clear search" onClick={() => search('')}><X size={18} /></button>}</div>
       <div className="segmented" role="group" aria-label="Ownership filter">{['All', 'Not owned', 'Owned'].map(label =>
         <button key={label} aria-pressed={label === ownership} onClick={() => { setRevealItem(''); setStatus(undefined); setOwnership(label) }}>{label}</button>)}</div>

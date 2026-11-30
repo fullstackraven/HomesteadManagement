@@ -1,11 +1,12 @@
-import { livestockTotals } from './livestock'
+import { inventoryMetrics } from './inventoryMetrics'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CalendarDays, Check, ChevronRight, ClipboardList, ListChecks, ArrowLeftRight, type LucideIcon } from 'lucide-react'
 import { useInventory } from './context'
 import { calendarAttention, dateLabel } from './calendar'
-import { applicable, coverage, localDate } from './model'
+import { localDate } from './model'
 import { moneyCents } from './purchaseLedger'
 import { finance } from './sales'
+import { LivestockSummary } from './ui'
 import type { InventoryFocus } from './Inventory'
 import type { TransactionFocus } from './Transactions'
 
@@ -54,15 +55,7 @@ export function Overview({ inventory, purchase, calendar }: Props) {
     document.addEventListener('visibilitychange', sync)
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', sync) }
   }, [])
-  const active = data.items.filter(item => !item.archived)
-  const applicableItems = applicable(active)
-  const stats = coverage(active)
-  const animals = livestockTotals(active)
-  const ownedEntries = applicableItems.filter(item => item.status === 'Owned').length
-  const checklist = applicableItems.filter(item => item.type !== 'Livestock')
-  const needed = checklist.filter(item => item.status === 'Needed').length
-  const unreviewed = checklist.filter(item => item.status === 'Unreviewed')
-  const essentialReview = unreviewed.filter(item => item.priority === 'Essential').length
+  const { activeEntries, ownedEntries, equipment, livestock, neededEntries, unreviewedEntries, essentialReview } = inventoryMetrics(data.items)
   const { planned, actual, estimate, revenue, net, incomplete } = finance(data, 'year', today)
   const essential = planned.filter(item => item.priority === 'Essential').length
   const calendarStats = calendarAttention(data, today)
@@ -72,25 +65,22 @@ export function Overview({ inventory, purchase, calendar }: Props) {
     </header>
     <Section title="Inventory" icon={ClipboardList} view={() => inventory()}>
       <div className="overview-coverage">
-        <div><strong>{stats.percent}%</strong><div>Inventory coverage</div>
-          {active.length !== stats.total && <small>{stats.owned} of {stats.total} applicable entries{active.some(item => item.type === 'Livestock') && ' outside livestock'}</small>}
+        <div><strong>{equipment.percent}%</strong><div>Equipment coverage</div>
+          <small>{equipment.owned} of {equipment.total} non-livestock entries owned</small>
         </div>
-        <CoverageRing percent={stats.percent} />
+        <CoverageRing percent={equipment.percent} />
       </div>
       <div className="overview-metrics inventory-metrics">
-        <Metric label="Active" value={active.length} action={() => inventory({ status: 'Active' })} />
+        <Metric label="Active" value={activeEntries} action={() => inventory({ status: 'Active' })} />
         <Metric label="Owned" value={ownedEntries} action={() => inventory({ status: 'Owned' })} />
-        <Metric label="Needed" value={needed} action={() => inventory({ status: 'Needed' })} />
-        <Metric label="Unreviewed" value={unreviewed.length} action={() => inventory({ status: 'Unreviewed' })} />
+        <Metric label="Needed" value={neededEntries} action={() => inventory({ status: 'Needed' })} />
+        <Metric label="Unreviewed" value={unreviewedEntries} action={() => inventory({ status: 'Unreviewed' })} />
       </div>
       {essentialReview > 0 && <button className="overview-link overview-review" onClick={() => inventory({ review: true })}>
         <ListChecks size={17} aria-hidden="true" />{essentialReview} essential {essentialReview === 1 ? 'item' : 'items'} to review
         <ChevronRight size={16} aria-hidden="true" />
       </button>}
-      {animals.animals > 0 && <button className="overview-link overview-review" onClick={() => inventory({ livestock: true })}>
-        Livestock · {animals.animals} {animals.animals === 1 ? 'animal' : 'animals'} · {animals.species} species
-        <ChevronRight size={16} aria-hidden="true" />
-      </button>}
+      <LivestockSummary totals={livestock} onOpen={() => inventory({ livestock: true })} />
     </Section>
     <Section title="Transactions" icon={ArrowLeftRight} view={() => purchase()}>
       <div className="overview-metrics purchase-metrics">

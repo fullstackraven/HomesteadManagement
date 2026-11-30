@@ -1,5 +1,5 @@
 import { livestockTotals } from './livestock'
-import { ChevronDown, ChevronRight, Check } from 'lucide-react'
+import { ChevronDown, ChevronRight, Check, PawPrint } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { coverage, type Item } from './model'
 
@@ -8,13 +8,27 @@ export function Progress({ percent, label }: { percent: number; label: string })
     <span style={{ width: percent + '%' }} />
   </div>
 }
+export function LivestockSummary({ totals, onOpen }: {
+  totals: ReturnType<typeof livestockTotals>; onOpen: () => void
+}) {
+  if (!totals.records) return null
+  return <button className="overview-link overview-review livestock-summary" onClick={onOpen}>
+    <PawPrint size={17} aria-hidden="true" />
+    Livestock · {totals.animals} {totals.animals === 1 ? 'animal' : 'animals'} · {totals.species} species
+    <ChevronRight size={16} aria-hidden="true" />
+  </button>
+}
+
 export function CategoryHead({ name, items, open, onClick, actions }: {
   name: string; items: Item[]; open?: boolean; onClick?: () => void; actions: ReactNode
 }) {
   const { owned, total, percent } = coverage(items)
-  const animals = items.filter(item => item.type === 'Livestock' && !item.archived)
-  const livestockOnly = (animals.length > 0 && !total) || (!items.length && name.toLowerCase() === 'livestock')
-  const summary = <span><strong>{name}</strong><small>{livestockOnly ? `${livestockTotals(animals).animals} animals · ${animals.length} records` : `${owned} of ${total} owned`}</small></span>
+  const livestockOnly = /^livestock(?: \(archived\))?$/i.test(name.trim()) ||
+    (items.length > 0 && items.every(item => item.type === 'Livestock'))
+  const livestock = livestockOnly ? livestockTotals(items) : undefined
+  const summary = <span><strong>{name}</strong><small>{livestock
+    ? `${livestock.animals} ${livestock.animals === 1 ? 'animal' : 'animals'} · ${livestock.species} species`
+    : `${owned} of ${total} owned`}</small></span>
   return <div className="category-head">
     <div className="line category-heading">
       {onClick ? <button type="button" aria-expanded={open} onClick={onClick}>{summary}<ChevronDown /></button> : summary}
