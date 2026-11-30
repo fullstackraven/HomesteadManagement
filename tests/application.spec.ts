@@ -205,6 +205,8 @@ test('passes Chromium installability checks and retains inventory after browser 
     await handle.focus()
     await page.keyboard.press('Space')
     await expect(page.locator('.reorder-lifted')).toBeVisible()
+    // The drag library attaches its document keyboard listener in a zero-delay timer.
+    await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 0)))
     await page.keyboard.press('ArrowDown')
     await expect(page.getByText(firstCategory + ', position 2 of 20.', { exact: true })).toBeAttached()
     await page.keyboard.press('Space')
