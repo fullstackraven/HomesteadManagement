@@ -1,12 +1,12 @@
-import { acquisitions, healthTypes, lifeStatuses, livestockDefaults, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
-import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item } from './model'
+import { livestockParent, acquisitions, healthTypes, lifeStatuses, livestockDefaults, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
+import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item, type Category, type Subcategory } from './model'
 
 import { saleCents, type Sale } from './sales'
 import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 8
+const schemaVersion = 9
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -26,6 +26,7 @@ const shape = (value: Record<string, unknown>, template: Record<string, unknown>
 
 export function validItem(value: unknown): value is Item {
   return object(value) && shape(value, { ...newItem('', 'validation', ''), livestock: undefined }) &&
+    (value.subcategoryId == null || (value.type === 'Livestock' && text(value.subcategoryId))) &&
     text(value.id) && text(value.name) && text(value.categoryId) &&
     members(itemTypes, value.type) && text(value.unit) && (value.reorderAt === null || integer(value.reorderAt)) &&
     members(priorities, value.priority) && members(statuses, value.status) &&
@@ -113,9 +114,17 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
 
 export function parseBackup(source: string): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt } = data
-  const prefs = object(data.prefs) && data.prefs.page === 'Purchases' ? { ...data.prefs, page: 'Transactions' } : data.prefs
+  const prefs = object(data.prefs) ? {
+    ...(data.schemaVersion < 9 ? { expandedSubcategories: [], showInactiveLivestock: false } : {}),
+    ...data.prefs, page: data.prefs.page === 'Purchases' ? 'Transactions' : data.prefs.page,
+  } : data.prefs
+  const subcategories = data.schemaVersion >= 9 ? data.subcategories : []
+  if (!Array.isArray(subcategories) || !subcategories.every((group): group is Subcategory =>
+    object(group) && text(group.id) && text(group.parentId) && text(group.name) && integer(group.order))) {
+    throw new Error('The backup contains invalid livestock subcategories.')
+  }
   const livestockRecords = data.schemaVersion >= 8 ? data.livestockRecords : []
   if (!Array.isArray(livestockRecords) || !livestockRecords.every(validLivestockRecord)) throw new Error('The backup contains invalid livestock records.')
   const sales = data.schemaVersion >= 6 ? data.sales : []
@@ -128,7 +137,7 @@ export function parseBackup(source: string): Data {
         ...livestockDefaults, tracking: item.quantity === 1 ? 'Individual' : 'Group',
       } : null) }
     }) : data.items
-  if (!Array.isArray(categories) || !categories.every(c => object(c) && text(c.id) && text(c.name) && integer(c.order) && typeof c.archived === 'boolean') ||
+  if (!Array.isArray(categories) || !categories.every(c => object(c) && text(c.id) && text(c.name) && integer(c.order) && typeof c.archived === 'boolean' && (c.livestockRoot === undefined || typeof c.livestockRoot === 'boolean')) ||
       !Array.isArray(items) || !items.every(validItem) || !Array.isArray(services) || !Array.isArray(deletedDefaults) ||
       !object(prefs) || !shape(prefs, defaultPrefs) || !iso(exportedAt)) throw new Error('The backup contains invalid or incomplete records.')
   const rawEvents = data.schemaVersion >= 3 ? data.events : []
@@ -141,6 +150,12 @@ export function parseBackup(source: string): Data {
   }
   const purchases = data.schemaVersion < 5 ? legacyLedger(items, categories, rawPurchases as LegacyPurchase[]) : rawPurchases as PurchaseTransaction[]
   const categoryIds = new Set(categories.map(category => category.id))
+  const groups = new Map(subcategories.map(group => [group.id, group]))
+  if (groups.size !== subcategories.length || !unique(subcategories.map(group => JSON.stringify([group.parentId, group.name.trim().toLowerCase()]))) ||
+      !subcategories.every(group => (categories as Category[]).some(category => category.id === group.parentId && livestockParent(category))) ||
+      !items.every(item => !item.subcategoryId || groups.get(item.subcategoryId)?.parentId === item.categoryId)) {
+    throw new Error('The backup contains duplicate subcategories or broken assignments.')
+  }
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
   if (!livestockRecords.every(record => validLink(record.itemId) && (record.kind !== 'breeding' || validLink(record.partnerId)) &&
@@ -156,10 +171,11 @@ export function parseBackup(source: string): Data {
   if (!members(['Light', 'Dark', 'System'], prefs.appearance) || !members(pages, prefs.page) ||
       !members(sorts, prefs.sort) || !members(['All', ...priorities], prefs.priority) ||
       !Array.isArray(prefs.expanded) || !prefs.expanded.every(text) ||
+      !Array.isArray(prefs.expandedSubcategories) || !prefs.expandedSubcategories.every(text) ||
       (prefs.lastBackup !== '' && !iso(prefs.lastBackup)) || !integer(prefs.reminder) || Number(prefs.reminder) > 3650) {
     throw new Error('The backup contains invalid preferences.')
   }
-  return { items: synchronizePurchaseSummaries(items, purchases), categories, services, events, purchases, sales, livestockRecords, deletedDefaults, prefs } as Data
+  return { items: synchronizePurchaseSummaries(items, purchases), categories, subcategories, services, events, purchases, sales, livestockRecords, deletedDefaults, prefs } as Data
 }
 
 export function download(content: string, filename: string, type: string) {
@@ -181,7 +197,8 @@ const csvCell = (value: unknown) => {
 export function csv(items: Item[], data: Data) {
   const fields = Object.keys(newItem('', 'fields', '')) as (keyof Item)[]
   const names = new Map(data.categories.map(category => [category.id, category.name]))
-  return [['Category', ...fields], ...items.map(item => [names.get(item.categoryId), ...fields.map(field => field === 'livestock' ? item.livestock && JSON.stringify(item.livestock) : item[field])])]
+  const groups = new Map(data.subcategories.map(group => [group.id, group.name]))
+  return [['Category', 'Subcategory', ...fields], ...items.map(item => [names.get(item.categoryId), groups.get(item.subcategoryId ?? ''), ...fields.map(field => field === 'livestock' ? item.livestock && JSON.stringify(item.livestock) : item[field])])]
     .map(row => row.map(csvCell).join(',')).join('\r\n')
 }
 export function listText(items: Item[], data: Data, format?: 'purchases') {

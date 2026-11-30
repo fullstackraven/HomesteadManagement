@@ -27,6 +27,8 @@ test('Overview and Inventory agree on the reported counts and update after an ow
   await summary.click()
   await expect(page.getByRole('button', { name: 'Clear livestock filter' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Test flock', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Former sheep', exact: true })).toHaveCount(0)
+  await page.getByLabel('Show inactive livestock').click()
   await expect(page.getByRole('button', { name: 'Former sheep', exact: true })).toBeVisible()
   await expect(page.getByRole('progressbar', { name: 'Livestock coverage' })).toHaveCount(0)
   await expect(page.getByText('349 / 539')).toBeVisible()

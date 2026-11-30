@@ -10,12 +10,14 @@ export type Priority = typeof priorities[number]
 export type Status = typeof statuses[number]
 export type Sort = typeof sorts[number]
 export type Page = typeof pages[number]
-export type Category = { id: string; name: string; order: number; archived: boolean }
+export type Category = { id: string; name: string; order: number; archived: boolean; livestockRoot?: boolean }
 export const itemTypes = ['Equipment & assets', 'Consumables & supplies', 'Livestock'] as const
 export type ItemType = typeof itemTypes[number]
 export const supplyUnits = ['Units', 'Bags', 'Pounds', 'Gallons', 'Bales', 'Boxes'] as const
 export const itemTypeDefaults = { type: itemTypes[0] as ItemType, unit: 'Units', reorderAt: null, warrantyUntil: '' }
+export type Subcategory = { id: string; parentId: string; name: string; order: number }
 export type Item = {
+  subcategoryId?: string | null
   livestock: LivestockProfile | null
   type: ItemType; unit: string; reorderAt: number | null; warrantyUntil: string
   id: string; name: string; categoryId: string; priority: Priority; status: Status
@@ -51,12 +53,14 @@ export type PurchaseTransaction = LegacyPurchase & {
 export type Preferences = {
   appearance: 'System' | 'Light' | 'Dark'; page: Page; sort: Sort; priority: Priority | 'All'
   showExcluded: boolean; showArchived: boolean; rememberExpanded: boolean; expanded: string[]
+  expandedSubcategories: string[]; showInactiveLivestock: boolean
   lastBackup: string; reminder: number; spotlight: boolean
 }
-export type Data = { items: Item[]; categories: Category[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; sales: Sale[]; livestockRecords: LivestockRecord[]; deletedDefaults: string[]; prefs: Preferences }
+export type Data = { items: Item[]; categories: Category[]; subcategories: Subcategory[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; sales: Sale[]; livestockRecords: LivestockRecord[]; deletedDefaults: string[]; prefs: Preferences }
 export const defaultPrefs: Preferences = {
   appearance: 'System', page: 'Inventory', sort: 'Catalog order', priority: 'All',
   showExcluded: false, showArchived: false, rememberExpanded: true, expanded: ['category-1'],
+  expandedSubcategories: [], showInactiveLivestock: false,
   lastBackup: '', reminder: 0, spotlight: true,
 }
 export function newItem(categoryId: string, id = crypto.randomUUID() as string, timestamp = new Date().toISOString()): Item {
@@ -76,7 +80,7 @@ export function initialData(): Data {
       ...newItem(categories[index].id, `default-${index + 1}-${priorityIndex + 1}-${position + 1}`, timestamp),
       name: name[0].toUpperCase() + name.slice(1), priority: priorities[priorityIndex], catalog: true,
     }))))
-  return { categories, items, services: [], events: [], purchases: [], sales: [], livestockRecords: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
+  return { categories, subcategories: [], items, services: [], events: [], purchases: [], sales: [], livestockRecords: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
 export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase && unitsNeeded(item) > 0 && (item.type !== 'Livestock' || item.livestock?.lifeStatus === 'Active'))

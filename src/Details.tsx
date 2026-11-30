@@ -1,5 +1,6 @@
+import { SubcategorySelect } from './LivestockSubcategories'
 import { LivestockDetails, LivestockFields } from './LivestockDetails'
-import { livestockDefaults } from './livestock'
+import { livestockDefaults, livestockParent } from './livestock'
 import { ItemTypeField } from './ItemTypeField'
 import { useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
@@ -14,7 +15,8 @@ type NumberKey = 'quantity' | 'desired' | 'purchasePrice' | 'replacementCost' | 
 export function Details({ item, close, replace, recordFocus }: { item: Item; close: () => void; replace: (item: Item) => void; recordFocus?: string }) {
   const { data, run, openTransactions } = useInventory()
   const [draft, setDraft] = useState(item)
-  const [defaultLivestockCategory, setDefaultLivestockCategory] = useState(item.type === 'Livestock')
+  const [defaultLivestockCategory, setDefaultLivestockCategory] = useState(item.type === 'Livestock' && !data.categories.some(category => category.id === item.categoryId && livestockParent(category)))
+  const [newSubcategory, setNewSubcategory] = useState<string>()
   const [service, setService] = useState<Service | null>(null)
   const [busy, setBusy] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
@@ -23,7 +25,13 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
   const equipment = draft.type === 'Equipment & assets'
   const animal = draft.type === 'Livestock'
   const supplies = draft.type === 'Consumables & supplies'
-  const dirty = JSON.stringify(item) !== JSON.stringify(draft) || !!service
+  const useDefaultCategory = animal && defaultLivestockCategory && !existing
+  const parent = useDefaultCategory ? (data.categories.find(category => category.name.trim().toLowerCase() === 'livestock') ??
+    data.categories.find(category => livestockParent(category))) :
+    data.categories.find(category => category.id === draft.categoryId)
+  const groups = data.subcategories.filter(group => group.parentId === parent?.id)
+  const showSubcategory = animal && (useDefaultCategory || !!parent && livestockParent(parent))
+  const dirty = newSubcategory !== undefined || JSON.stringify(item) !== JSON.stringify(draft) || !!service
   const set = <K extends keyof Item>(key: K, value: Item[K]) => setDraft(previous => ({ ...previous, [key]: value }))
   const leave = () => { if (!dirty || confirm('Discard unsaved equipment changes?')) close() }
   const text = (key: TextKey, label: string, type = 'text') => <Field label={label}>
@@ -49,31 +57,42 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
         }
         if (!validItem(next)) throw new Error('Check the equipment name, dates and numeric fields.')
         if (draft.purchaseDate > localDate() || draft.lastService > localDate()) throw new Error('Purchase and last service dates must be today or earlier.')
-        await db.saveItem(next, service ?? undefined, item, animal && defaultLivestockCategory && !existing)
+        await db.saveItem(next, service ?? undefined, item, useDefaultCategory, showSubcategory ? newSubcategory : undefined)
       }, service ? 'Service recorded.' : 'Equipment saved.')
       if (saved) close()
     } finally { setBusy(false) }
   }
   return <>
     <button className="text-button" onClick={leave}><ArrowLeft size={18} /> Back</button>
-    <h1>{existing ? item.name : 'Add equipment'}</h1>
+    <h1>{existing ? item.name : animal ? 'Add livestock' : 'Add equipment'}</h1>
     {existing && item.type === 'Livestock' && item.livestock && <LivestockDetails item={item} focus={recordFocus} />}
     <form onSubmit={event => { event.preventDefault(); if (!busy) void save() }}>
       <section className="panel"><h2>{draft.type}</h2><div className="form-grid">
         {text('name', equipment ? 'Equipment name' : 'Item name')}
         <ItemTypeField value={draft.type} change={type => {
-          setDraft(previous => ({ ...previous, type, livestock: type === 'Livestock'
+          setNewSubcategory(undefined)
+          setDraft(previous => ({ ...previous, type, subcategoryId: type === 'Livestock' ? previous.subcategoryId : null, livestock: type === 'Livestock'
             ? previous.livestock ?? { ...livestockDefaults, tracking: (previous.quantity ?? 0) > 1 ? 'Group' : 'Individual' } : previous.livestock,
             quantity: type === 'Livestock' && !existing ? previous.quantity ?? 0 : previous.quantity }))
           if (!existing) setDefaultLivestockCategory(type === 'Livestock')
         }} />
         <Field label="Category"><select value={animal && defaultLivestockCategory && !existing ? 'livestock-default' : draft.categoryId} onChange={event => {
-          setDefaultLivestockCategory(event.target.value === 'livestock-default')
-          if (event.target.value !== 'livestock-default') set('categoryId', event.target.value)
+          const categoryId = event.target.value
+          setDefaultLivestockCategory(categoryId === 'livestock-default')
+          setNewSubcategory(undefined)
+          setDraft(previous => ({ ...previous, subcategoryId: null,
+            categoryId: categoryId === 'livestock-default' ? previous.categoryId : categoryId }))
         }}>
           {animal && !existing && <option value="livestock-default">Livestock (default)</option>}
           {data.categories.filter(c => !c.archived || c.id === draft.categoryId).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select></Field>
+        {showSubcategory && <div className="subcategory-editor">
+          <SubcategorySelect groups={groups} value={newSubcategory !== undefined ? ':new:' : draft.subcategoryId ?? ''} create
+            change={value => { setNewSubcategory(value === ':new:' ? '' : undefined); set('subcategoryId', value && value !== ':new:' ? value : null) }} />
+          {newSubcategory !== undefined && <Field label="Subcategory name">
+            <input required value={newSubcategory} onChange={event => setNewSubcategory(event.target.value)} />
+          </Field>}
+        </div>}
         {!animal && <Field label="Ownership status"><select value={draft.status} onChange={event => set('status', event.target.value as Item['status'])}>{statuses.map(value => <option key={value}>{value}</option>)}</select></Field>}
         <Field label="Priority"><select value={draft.priority} onChange={event => set('priority', event.target.value as Item['priority'])}>{priorities.map(value => <option key={value}>{value}</option>)}</select></Field>
         {animal && draft.livestock ? <>

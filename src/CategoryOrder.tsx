@@ -80,7 +80,7 @@ export function CategoryOrder({ close }: { close: () => void }) {
       </SortableContext>
       <DragOverlay dropAnimation={null} transition={reducedMotion ? 'none' : undefined} zIndex={8}>
         {active && <div className="category reorder-lifted" aria-hidden="true">
-          <CategoryHead name={active.name} items={items.get(active.id) ?? []}
+          <CategoryHead name={active.name} livestockRoot={active.livestockRoot} items={items.get(active.id) ?? []}
             actions={<span className="reorder-grip"><GripVertical size={20} /></span>} />
         </div>}
       </DragOverlay>
@@ -99,7 +99,7 @@ function SortableCategory({ category, items, disabled, reducedMotion }: {
     transition: reducedMotion ? undefined : transition,
     opacity: isDragging ? 0 : undefined,
   }}>
-    <CategoryHead name={category.name} items={items} actions={
+    <CategoryHead name={category.name} livestockRoot={category.livestockRoot} items={items} actions={
       <button type="button" className="icon reorder-grip" {...attributes} {...listeners} ref={setActivatorNodeRef}
         disabled={disabled} aria-label={'Reorder ' + category.name}><GripVertical size={20} /></button>
     } />

@@ -19,11 +19,11 @@ export function LivestockSummary({ totals, onOpen }: {
   </button>
 }
 
-export function CategoryHead({ name, items, open, onClick, actions }: {
-  name: string; items: Item[]; open?: boolean; onClick?: () => void; actions: ReactNode
+export function CategoryHead({ name, items, open, onClick, actions, livestockRoot }: {
+  name: string; items: Item[]; open?: boolean; onClick?: () => void; actions: ReactNode; livestockRoot?: boolean
 }) {
   const { owned, total, percent } = coverage(items)
-  const livestockOnly = /^livestock(?: \(archived\))?$/i.test(name.trim()) ||
+  const livestockOnly = livestockRoot || /^livestock(?: \(archived\))?$/i.test(name.trim()) ||
     (items.length > 0 && items.every(item => item.type === 'Livestock'))
   const livestock = livestockOnly ? livestockTotals(items) : undefined
   const summary = <span><strong>{name}</strong><small>{livestock
