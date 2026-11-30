@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Plus, Search, X } from 'lucide-react'
 import { useInventory } from './context'
-import { coverage, newItem, priorities, shopping, sortItems, sorts, type Item, type Priority, type Sort } from './model'
+import { coverage, newItem, priorities, shopping, sortItems, sorts, type Item, type Priority, type Sort, type Status } from './model'
 import { CategoryHead, Empty, Progress, Row } from './ui'
 import { CategoryNameForm, CategoryRemoval } from './CategoryForms'
 import { QuickAdd } from './QuickAdd'
@@ -10,7 +10,7 @@ import { ContextMenu } from './ContextMenu'
 import { SwipeHeader } from './SwipeHeader'
 import { CategoryOrder } from './CategoryOrder'
 
-export type InventoryFocus = { review?: boolean }
+export type InventoryFocus = { review?: boolean; status?: Status | 'Active' }
 export function Inventory({ focus }: { focus: InventoryFocus }) {
   const { data, preferences, run, toggleOwnership, openItem, copy, exportCsv } = useInventory()
   const { prefs, items, categories } = data
@@ -20,8 +20,9 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
   const [collapsedResults, setCollapsedResults] = useState<string[]>([])
   const search = (value: string) => { setQuery(value); setCollapsedResults([]); setRevealItem('') }
   const [ownership, setOwnership] = useState('All')
-  const [priority, setPriority] = useState<Priority | 'All'>(focus.review ? 'Essential' : prefs.priority)
-  const [review, setReview] = useState(!!focus.review)
+  const [priority, setPriority] = useState<Priority | 'All'>(focus.review ? 'Essential' : focus.status ? 'All' : prefs.priority)
+  const [status, setStatus] = useState<InventoryFocus['status']>(focus.review ? 'Unreviewed' : focus.status)
+  const statusFilterLabel = status === 'Active' ? 'active' : status?.toLowerCase()
   const [sort, setSort] = useState(prefs.sort)
   const [menu, setMenu] = useState(false)
   const [sorting, setSorting] = useState(false)
@@ -52,15 +53,17 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
     search('')
     setOwnership('All')
     setPriority('All')
-    setReview(false)
+    setStatus(undefined)
   }
   function matchesFilters(item: Item, category: string) {
-    return (!item.archived || prefs.showArchived) && (item.status !== 'Not Applicable' || prefs.showExcluded) &&
+    return (status ? !item.archived : !item.archived || prefs.showArchived) &&
+      (status === 'Active' || item.status !== 'Not Applicable' || (!status && prefs.showExcluded)) &&
+      (!status || status === 'Active' || item.status === status) &&
       (ownership === 'All' || (item.status === 'Owned') === (ownership === 'Owned')) &&
-      (priority === 'All' || item.priority === priority) && (!review || item.status === 'Unreviewed') &&
+      (priority === 'All' || item.priority === priority) &&
       [item.name, category, item.brand, item.model, item.location, item.notes].join(' ').toLowerCase().includes(query.trim().toLowerCase())
   }
-  const filtered = !!query.trim() || ownership !== 'All' || priority !== 'All' || review
+  const filtered = !!query.trim() || ownership !== 'All' || priority !== 'All' || !!status
   const stats = coverage(items)
   const visible = sortItems(items, sort, categories)
   async function expand(ids: string[]) {
@@ -72,7 +75,7 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
     else setNewList(true)
   }
   const groups = categories.flatMap(category => {
-    if (category.archived && !prefs.showArchived) return []
+    if (category.archived && !prefs.showArchived && !status) return []
     const all = items.filter(item => item.categoryId === category.id)
     const matches = visible.filter(item => item.categoryId === category.id && (item.id === revealItem || matchesFilters(item, category.name)))
     return matches.length || (!filtered && (!all.length || category.archived))
@@ -111,16 +114,16 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
       <div className="search"><Search size={19} /><input aria-label="Search equipment" placeholder="Search equipment…" value={query} onChange={e => search(e.target.value)} />
         {query && <button className="icon" aria-label="Clear search" onClick={() => search('')}><X size={18} /></button>}</div>
       <div className="segmented" role="group" aria-label="Ownership filter">{['All', 'Not owned', 'Owned'].map(label =>
-        <button key={label} aria-pressed={label === ownership} onClick={() => { setRevealItem(''); setOwnership(label) }}>{label}</button>)}</div>
+        <button key={label} aria-pressed={label === ownership} onClick={() => { setRevealItem(''); setStatus(undefined); setOwnership(label) }}>{label}</button>)}</div>
       <div className="select-wrap"><select aria-label="Priority filter" value={priority} onChange={e => { setRevealItem(''); setPriority(e.target.value as typeof priority) }}>
         <option value="All">All priority levels</option>{priorities.map((level, index) =>
           <option key={level} value={level}>{['Essential only', 'Recommended only', 'Future purchases'][index]}</option>)}
       </select><ChevronDown size={17} /></div>
       {sorting && <label className="field"><span>Sort equipment</span><select value={sort} onChange={e => setSort(e.target.value as Sort)}>{sorts.map(value => <option key={value}>{value}</option>)}</select></label>}
-      {review && <button className="secondary" onClick={() => setReview(false)}>Clear unreviewed filter</button>}
+      {status && <button className="secondary" onClick={() => setStatus(undefined)}>Clear {statusFilterLabel} filter</button>}
     </div>
     <div className="categories">{groups.map(({ category, all, matches }) => {
-      const revealing = !!query.trim() || review
+      const revealing = !!query.trim() || !!status
       const open = revealing ? !collapsedResults.includes(category.id) : expanded.has(category.id)
       const action = listAction?.id === category.id ? listAction.action : undefined
       const begin = (next: 'add' | 'rename' | 'remove') => {

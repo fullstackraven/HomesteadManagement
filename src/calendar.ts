@@ -1,6 +1,6 @@
 import { addDays, type Data, type EventType, type EventFields, type Item, type ManualEvent, type PurchaseTransaction, type Service } from './model'
 
-import { occurrences, type DateRange, type Occurrence } from './recurrence'
+import { actionableOccurrences, occurrences, type DateRange, type Occurrence } from './recurrence'
 export { dateLabel, monthCells, monthDate } from './dates'
 
 type Entry = { id: string; date: string; title: string; type: EventType; itemId: string | null; equipmentName: string; done: boolean; projected?: boolean }
@@ -11,6 +11,49 @@ export type CalendarEntry = Entry & (
   { source: 'scheduled'; item: Item }
 )
 
+const entryOrder = (a: CalendarEntry, b: CalendarEntry) =>
+  a.date.localeCompare(b.date) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id)
+
+const manualEntry = (series: ManualEvent, occurrence: Occurrence, names: Map<string, string>): CalendarEntry => ({
+  ...occurrence.event, id: 'manual-' + series.id + '-' + occurrence.index,
+  equipmentName: names.get(occurrence.event.itemId ?? '') ?? occurrence.event.equipmentName,
+  done: occurrence.status === 'completed', projected: occurrence.status === 'projected', source: 'manual', series, occurrence,
+})
+
+const maintenanceAllowed = (event: EventFields, blocked: Set<string>) =>
+  event.type !== 'Maintenance' || !event.itemId || !blocked.has(event.itemId)
+
+const maintenanceDue = (item: Item) => !!item.nextService && !item.archived && item.status !== 'Not Applicable'
+
+const scheduledEntry = (item: Item, date: string, index: number): CalendarEntry => ({
+  itemId: item.id, equipmentName: item.name, id: 'next-service-' + item.id + '-' + index, date,
+  title: 'Scheduled maintenance', type: 'Maintenance', done: false, projected: index > 0, source: 'scheduled', item,
+})
+
+export function calendarAttention(data: Data, today: string) {
+  const ranges = [
+    { from: '0000-01-01', to: addDays(today, -1) },
+    { from: today, to: today },
+    { from: addDays(today, 1), to: addDays(today, 30) },
+  ]
+  const names = new Map(data.items.map(item => [item.id, item.name]))
+  const blocked = new Set(data.items.filter(item => item.archived || item.status === 'Not Applicable').map(item => item.id))
+  const maintenance = data.items.filter(maintenanceDue)
+  const buckets = ranges.map(range => {
+    const due = maintenance.filter(item => item.nextService >= range.from && item.nextService <= range.to)
+    let count = due.length
+    const entries = due.map(item => scheduledEntry(item, item.nextService, 0))
+    for (const series of data.events) {
+      const result = actionableOccurrences(series, range, event => maintenanceAllowed(event, blocked))
+      count += result.count
+      for (const occurrence of result.preview) entries.push(manualEntry(series, occurrence, names))
+    }
+    return { count, preview: entries.sort(entryOrder).slice(0, 3) }
+  })
+  return { overdue: buckets[0].count, today: buckets[1].count, next: buckets[2].count,
+    preview: buckets.flatMap(bucket => bucket.preview).slice(0, 3) }
+}
+
 export function calendarEntries(data: Data, range: DateRange, options: { upcoming?: boolean; type?: EventType | ''; cap?: number } = {}): CalendarEntry[] {
   const names = new Map(data.items.map(item => [item.id, item.name]))
   const blocked = new Set(data.items.filter(item => item.archived || item.status === 'Not Applicable').map(item => item.id))
@@ -19,14 +62,12 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
   const entries: CalendarEntry[] = []
   for (const series of data.events) {
     const matches = (event: EventFields) => (!type || event.type === type) &&
-      (event.type !== 'Maintenance' || !event.itemId || !blocked.has(event.itemId))
+      maintenanceAllowed(event, blocked)
     const dates = occurrences(series, range, upcoming ? 2 : Infinity, upcoming, upcoming ? matches : undefined)
     for (const occurrence of dates) {
       const { event, status } = occurrence
-      if (status !== 'completed' && event.type === 'Maintenance' && event.itemId && blocked.has(event.itemId)) continue
-      entries.push({ ...event, id: 'manual-' + series.id + '-' + occurrence.index,
-        equipmentName: names.get(event.itemId ?? '') ?? event.equipmentName, done: status === 'completed',
-        projected: status === 'projected', source: 'manual', series, occurrence })
+      if (status !== 'completed' && !maintenanceAllowed(event, blocked)) continue
+      entries.push(manualEntry(series, occurrence, names))
     }
   }
   const serviceDates = new Set<string>()
@@ -45,20 +86,19 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
     if (!upcoming && inRange(item.lastService) && item.lastService && !serviceDates.has(item.id + ':' + item.lastService)) {
       entries.push({ ...equipment, id: 'last-service-' + item.id, date: item.lastService, title: 'Maintenance completed', type: 'Maintenance', done: true, source: 'service' })
     }
-    if (item.nextService && !item.archived && item.status !== 'Not Applicable') {
+    if (maintenanceDue(item)) {
       const projection: ManualEvent = {
         ...equipment, id: item.id, date: item.nextService, title: 'Scheduled maintenance', type: 'Maintenance', notes: '',
         anchorDay: Number(item.nextService.slice(8)), cutoff: null, exceptions: [],
         recurrence: item.interval ? { unit: 'days', step: item.interval, basis: 'completion', count: null, until: '' } : null,
       }
       for (const occurrence of occurrences(projection, range, upcoming ? 2 : Infinity)) {
-        entries.push({ ...equipment, id: 'next-service-' + item.id + '-' + occurrence.index, date: occurrence.event.date,
-          title: 'Scheduled maintenance', type: 'Maintenance', done: false, projected: occurrence.index > 0, source: 'scheduled', item })
+        entries.push(scheduledEntry(item, occurrence.event.date, occurrence.index))
       }
     }
   }
   const ordered = entries.filter(entry => !type || entry.type === type)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
+    .sort(entryOrder)
   return upcoming ? ordered.slice(0, cap) : ordered
 }
 

@@ -78,7 +78,7 @@ function schedule(series: ManualEvent) {
     const date = dateAt(index)
     return date && date < from ? index + 1 : index
   }
-  return { exceptions, dateAt, occurrence, seek }
+  return { exceptions, dateAt, occurrence, seek, pending }
 }
 
 export function occurrenceAt(series: ManualEvent, index: number) {
@@ -103,6 +103,49 @@ export function occurrences(series: ManualEvent, range: DateRange, cap = Infinit
     if (value && inRange(value.event.date)) { results.push(value); count++ }
   }
   return results.sort((a, b) => a.event.date.localeCompare(b.event.date) || a.index - b.index).slice(0, cap)
+}
+
+/** Count actionable dates without visiting each past occurrence of a fixed series. */
+export function actionableOccurrences(
+  series: ManualEvent, range: DateRange, include: (event: EventFields) => boolean,
+) {
+  const { exceptions, dateAt, occurrence, seek, pending } = schedule(series)
+  const inRange = (date: string) => date >= range.from && date <= range.to
+  if (series.recurrence?.basis === 'completion') {
+    const next = occurrence(pending)
+    return next?.status === 'scheduled' && inRange(next.event.date) && include(next.event)
+      ? { count: 1, preview: [next] } : { count: 0, preview: [] }
+  }
+
+  const from = seek(range.from)
+  let low = from
+  let high = Math.max(from, seek(range.to) + 2)
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    const date = dateAt(middle)
+    if (date && date <= range.to) low = middle + 1
+    else high = middle
+  }
+  const end = low
+  const includeBase = include(series)
+  let count = includeBase && inRange(dateAt(from)) ? end - from : 0
+  const preview: Occurrence[] = []
+  for (const index of exceptions.keys()) {
+    if (includeBase && inRange(dateAt(index))) count--
+    const next = occurrence(index)
+    if (next?.status === 'scheduled' && inRange(next.event.date) && include(next.event)) {
+      count++
+      preview.push(next)
+    }
+  }
+  if (includeBase) {
+    for (let index = from, added = 0; index < end && added < 3; index++) {
+      if (exceptions.has(index)) continue
+      const next = occurrence(index)
+      if (next && inRange(next.event.date)) { preview.push(next); added++ }
+    }
+  }
+  return { count, preview: preview.sort((a, b) => a.event.date.localeCompare(b.event.date) || a.index - b.index).slice(0, 3) }
 }
 
 export function recurrenceLabel(rule: ManualEvent['recurrence']) {

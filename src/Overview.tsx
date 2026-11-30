@@ -1,57 +1,120 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { CalendarDays, Check, ChevronRight, ClipboardList, ListChecks, ShoppingCart, type LucideIcon } from 'lucide-react'
 import { useInventory } from './context'
-import { Empty, Progress } from './ui'
-import { applicable, coverage, dueStatus, knownTotal, localDate, money, shopping, initialData } from './model'
-import { moneyCents, plannedCents, spending } from './purchaseLedger'
-import { recommendations } from './recommendations'
+import { calendarAttention, dateLabel } from './calendar'
+import { applicable, coverage, localDate, shopping } from './model'
+import { actualCents, moneyCents, plannedCents, matchesPurchasePeriod, spending } from './purchaseLedger'
+import type { InventoryFocus } from './Inventory'
+import type { PurchaseFocus } from './Purchases'
 
-const defaultIds = new Map(initialData().items.map(item => [item.name, item.id]))
-export function Overview({ review, purchase }: { review: () => void; purchase: () => void }) {
-  const { data, openItem, exportBackup } = useInventory()
-  const active = applicable(data.items)
-  const owned = active.filter(item => item.status === 'Owned')
-  const needs = active.filter(item => item.status === 'Needed')
+type Props = {
+  inventory: (focus?: InventoryFocus) => void
+  purchase: (mode?: PurchaseFocus['mode']) => void
+  calendar: (date?: string, eventId?: string) => void
+}
+
+function Section({ title, icon: Icon, view, children }: {
+  title: string; icon: LucideIcon; view: () => void; children: ReactNode
+}) {
+  const heading = 'overview-' + title.toLowerCase()
+  return <section className="overview-card" aria-labelledby={heading}>
+    <header className="overview-section-head">
+      <h2 id={heading}><Icon size={21} aria-hidden="true" />{title}</h2>
+      <button className="overview-link" aria-label={'View ' + title} onClick={view}>View <ChevronRight size={16} aria-hidden="true" /></button>
+    </header>
+    {children}
+  </section>
+}
+
+function Metric({ label, value, detail, action, warning }: {
+  label: string; value: ReactNode; detail?: string; action?: () => void; warning?: boolean
+}) {
+  const content = <><strong>{value}</strong><span>{label}</span>{detail && <small>{detail}</small>}</>
+  const className = 'overview-metric' + (warning ? ' overdue' : '')
+  return action ? <button className={className} onClick={action}>{content}</button> : <div className={className}>{content}</div>
+}
+
+function CoverageRing({ percent }: { percent: number }) {
+  return <svg className="coverage-ring" viewBox="0 0 64 64" aria-hidden="true">
+    <circle cx="32" cy="32" r="27" fill="none" stroke="var(--track)" strokeWidth="6" />
+    {percent > 0 && <circle cx="32" cy="32" r="27" fill="none" stroke="var(--fill)" strokeWidth="6"
+      strokeLinecap="round" pathLength="100" strokeDasharray={percent + ' 100'} transform="rotate(-90 32 32)" />}
+    <Check x="20" y="20" width="24" height="24" />
+  </svg>
+}
+
+export function Overview({ inventory, purchase, calendar }: Props) {
+  const { data } = useInventory()
+  const [today, setToday] = useState(localDate)
+  useEffect(() => {
+    const sync = () => setToday(localDate())
+    const timer = window.setInterval(sync, 30_000)
+    document.addEventListener('visibilitychange', sync)
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', sync) }
+  }, [])
+  const active = data.items.filter(item => !item.archived)
+  const applicableItems = applicable(active)
+  const stats = coverage(active)
+  const needed = applicableItems.filter(item => item.status === 'Needed').length
+  const unreviewed = applicableItems.filter(item => item.status === 'Unreviewed')
+  const essentialReview = unreviewed.filter(item => item.priority === 'Essential').length
   const planned = shopping(data.items)
-  const essential = planned.filter(item => item.priority === 'Essential')
-  const unreviewed = active.filter(item => item.status === 'Unreviewed')
-  const coverageStats = coverage(active)
-  const replacement = knownTotal(owned, item => item.replacementCost, item => item.quantity)
+  const essential = planned.filter(item => item.priority === 'Essential').length
+  const actual = spending(data.purchases.filter(record => matchesPurchasePeriod(record.date, 'year', today)), actualCents)
   const estimate = spending(planned, plannedCents)
-  const upcoming = active.filter(item => item.nextService).sort((a, b) => a.nextService.localeCompare(b.nextService))
-  const overdue = upcoming.find(item => item.nextService < localDate())
-  const labels = [
-    ['Active inventory', data.items.filter(item => !item.archived).length], ['Owned', owned.length], ['Confirmed needed', needs.length],
-    ['Unreviewed', unreviewed.length], ['Future purchases', planned.filter(item => item.priority === 'Future').length], ['Essential purchases planned', essential.length],
-  ] as const
-  function maintenanceList(items: typeof upcoming) {
-    return <ul className="plain-list">{items.map(item => <li key={item.id}>
-      <button className="text-button item-link" onClick={() => openItem(item)}>{item.name}</button>
-      <div className="muted">{dueStatus(item.nextService)} · {item.nextService}</div>
-    </li>)}</ul>
-  }
-  return <>
-    <h1>Overview</h1>
-    <div className="metrics"><div><strong>{coverageStats.percent}%</strong><span>Inventory coverage</span></div></div>
-    <Progress percent={coverageStats.percent} label="Inventory coverage" />
-    <dl className="stats">{labels.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-    <dl className="stats values">
-      <div><dt>Estimated replacement value</dt><dd>{owned.some(item => item.replacementCost !== null && !!item.quantity) ? money(replacement.amount) : '—'}</dd><small>{replacement.unknown} missing cost or quantity</small></div>
-      <div><dt>Estimated outstanding purchase cost</dt><dd>{moneyCents(estimate.total)}</dd><small>{estimate.incomplete} without prices</small></div>
-    </dl>
-    <section className="panel"><h2>Next actions</h2><ul className="plain-list">
-      <li><button className="text-button" onClick={review}>Review unreviewed essential equipment ({unreviewed.filter(i => i.priority === 'Essential').length})</button></li>
-      <li><button className="text-button" onClick={purchase}>Review planned essential purchases ({essential.length})</button></li>
-      {overdue && <li><button className="text-button" onClick={() => openItem(overdue)}>Complete overdue maintenance</button></li>}
-      <li><button className="text-button" onClick={exportBackup}>Back up inventory data</button></li>
-    </ul></section>
-    <section className="panel"><h2>Equipment maintenance</h2>
-      {upcoming.length ? maintenanceList(upcoming.slice(0, 5)) : <Empty>No service dates scheduled.</Empty>}
-      {upcoming.length > 5 && <details><summary>Show {upcoming.length - 5} more maintenance records</summary>{maintenanceList(upcoming.slice(5))}</details>}
-    </section>
-    {data.prefs.spotlight && <details className="panel"><summary>Recommended Equipment</summary><ul className="plain-list">
-      {recommendations.map(([name, explanation]) => {
-        const item = active.find(i => i.id === defaultIds.get(name) && i.status !== 'Owned')
-        return item && <li key={item.id}><button className="text-button item-link" onClick={() => openItem(item)}>{item.name}</button><div className="muted">{explanation}</div></li>
-      })}
-    </ul></details>}
-  </>
+  const calendarStats = calendarAttention(data, today)
+  return <div className="overview">
+    <header className="overview-heading"><h1>Overview</h1>
+      <time dateTime={today}>{dateLabel(today, { weekday: 'long', month: 'long', day: 'numeric' })}</time>
+    </header>
+    <Section title="Inventory" icon={ClipboardList} view={() => inventory()}>
+      <div className="overview-coverage">
+        <div><strong>{stats.percent}%</strong><div>Inventory coverage</div>
+          {active.length !== stats.total && <small>{stats.owned} of {stats.total} applicable entries</small>}
+        </div>
+        <CoverageRing percent={stats.percent} />
+      </div>
+      <div className="overview-metrics inventory-metrics">
+        <Metric label="Active" value={active.length} action={() => inventory({ status: 'Active' })} />
+        <Metric label="Owned" value={stats.owned} action={() => inventory({ status: 'Owned' })} />
+        <Metric label="Needed" value={needed} action={() => inventory({ status: 'Needed' })} />
+        <Metric label="Unreviewed" value={unreviewed.length} action={() => inventory({ status: 'Unreviewed' })} />
+      </div>
+      {essentialReview > 0 && <button className="overview-link overview-review" onClick={() => inventory({ review: true })}>
+        <ListChecks size={17} aria-hidden="true" />{essentialReview} essential {essentialReview === 1 ? 'item' : 'items'} to review
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>}
+    </Section>
+    <Section title="Purchases" icon={ShoppingCart} view={() => purchase()}>
+      <div className="overview-metrics purchase-metrics">
+        <Metric label="Spent this year" value={moneyCents(actual.total)} action={() => purchase('annual')}
+          detail={actual.incomplete ? `${actual.incomplete} incomplete ${actual.incomplete === 1 ? 'purchase' : 'purchases'}` : today.slice(0, 4) + ' expenditure'} />
+        <Metric label="Planned spending" value={moneyCents(estimate.total)} action={() => purchase('planned')}
+          detail={estimate.incomplete ? `${estimate.incomplete} without an estimate` : undefined} />
+      </div>
+      <div className="overview-metrics purchase-counts">
+        <Metric label="Planned purchases" value={planned.length} action={() => purchase('planned')} />
+        <Metric label="Essential purchases" value={essential} action={essential ? () => purchase('essentials') : undefined} />
+      </div>
+    </Section>
+    <Section title="Calendar" icon={CalendarDays} view={() => calendar()}>
+      <div className="overview-metrics calendar-metrics">
+        <Metric label="Overdue" value={calendarStats.overdue} warning={calendarStats.overdue > 0} />
+        <Metric label="Today" value={calendarStats.today} action={() => calendar(today)} />
+        <Metric label="Next 30 days" value={calendarStats.next} />
+      </div>
+      {calendarStats.preview.length ? <ul className="overview-events">{calendarStats.preview.map(event => <li key={event.id}>
+        <button onClick={() => calendar(event.date, event.id)}>
+          <time dateTime={event.date} className="overview-date-tile">
+            <small>{dateLabel(event.date, { month: 'short' })}</small><strong>{Number(event.date.slice(8))}</strong>
+          </time>
+          <span><strong>{event.source === 'scheduled' ? event.equipmentName : event.title}</strong>
+            <small>{event.source === 'scheduled' ? 'Equipment maintenance' : event.type}
+              {event.date <= today && <> · <span className={event.date < today ? 'overdue' : undefined}>{event.date < today ? 'Overdue' : 'Today'}</span></>}
+            </small></span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      </li>)}</ul> : <p className="overview-empty">Nothing scheduled in the next 30 days.</p>}
+    </Section>
+  </div>
 }

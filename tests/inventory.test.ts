@@ -2,8 +2,8 @@ import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
-import { calendarEntries, monthCells, monthDate } from '../src/calendar'
-import { occurrences, occurrenceAt } from '../src/recurrence'
+import { calendarAttention, calendarEntries, monthCells, monthDate } from '../src/calendar'
+import { actionableOccurrences, occurrences, occurrenceAt } from '../src/recurrence'
 import { backup, csv, parseBackup, validDate } from '../src/backup'
 import { addDays, coverage, dueStatus, initialData, knownTotal, shopping, unitsNeeded, type LegacyEvent, type ManualEvent, type Service } from '../src/model'
 import { InventoryDatabase } from '../src/storage'
@@ -458,4 +458,42 @@ it('uses a transaction ledger for partial purchases, date corrections and explic
   state = await db.read()
   expect(parseBackup(JSON.stringify(backup(state)))).toEqual(state)
   expect(extendedCents(999999999.99, 1000000000)).toBe(99999999999000000000n)
+})
+
+it('counts actionable fixed occurrences across long histories and applies exceptions on their effective dates', () => {
+  const series: ManualEvent = {
+    id: 'daily', title: 'Inspection', type: 'Inspection', date: '1900-01-01', itemId: null,
+    equipmentName: '', notes: '', anchorDay: 1, cutoff: null,
+    recurrence: { unit: 'days', step: 1, basis: 'scheduled', count: null, until: '2026-12-31' },
+    exceptions: [
+      { kind: 'skip', index: 0, scheduledDate: '1900-01-01' },
+      { kind: 'delete', index: 1, scheduledDate: '1900-01-02' },
+    ],
+  }
+  const today = '2026-11-30'
+  const data = initialData()
+  const item = { ...data.items[0], nextService: '2026-12-30', interval: 1 }
+  const pending = { ...series, id: 'pending', date: today, exceptions: [],
+    recurrence: { ...series.recurrence!, basis: 'completion' as const } }
+  const historyRange = { from: '1900-01-01', to: '2026-11-29' }
+  const elapsed = (Date.parse(today) - Date.parse(series.date)) / 86400000
+  const result = calendarAttention({ ...data, items: [item], events: [series, pending] }, today)
+  expect(result).toMatchObject({ overdue: elapsed - 2, today: 2, next: 31 })
+  expect(result.preview.map(entry => entry.date)).toEqual(['1900-01-03', '1900-01-04', '1900-01-05'])
+  expect(actionableOccurrences(series, historyRange, () => false).count).toBe(0)
+
+  const overridden: ManualEvent = { ...series, date: '2026-11-25', anchorDay: 25,
+    recurrence: { ...series.recurrence!, count: 8 }, exceptions: [
+      { kind: 'complete', index: 0, scheduledDate: '2026-11-25', event: { ...series, date: '2026-11-25' },
+        completedDate: '2026-11-26', completionNotes: '' },
+      { kind: 'override', index: 1, scheduledDate: '2026-11-26', event: { ...series, date: '2026-12-05' } },
+      { kind: 'delete', index: 3, scheduledDate: '2026-11-28' },
+    ],
+  }
+  for (const range of [{ from: '2026-11-25', to: '2026-11-29' }, { from: today, to: '2026-12-30' }]) {
+    const expected = occurrences(overridden, range).filter(entry => entry.status === 'scheduled')
+    expect(actionableOccurrences(overridden, range, () => true)).toEqual({
+      count: expected.length, preview: expected.slice(0, 3),
+    })
+  }
 })

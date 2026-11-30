@@ -16,10 +16,10 @@ const typeClass = (type: EventType) => 'event-' + type.toLowerCase()
 
 type Panel = { mode: 'new' } | { mode: 'details' | 'edit' | 'complete' | 'complete-event' | 'delete-event'; id: string } | { mode: 'schedule'; id?: string }
 
-export function Calendar({ date, select }: { date: string; select: (date: string) => void }) {
+export function Calendar({ date, select, eventId }: { date: string; select: (date: string) => void; eventId?: string }) {
   const { data, openItem, run } = useInventory()
   const [filter, setFilter] = useState<EventType | ''>('')
-  const [panel, setPanel] = useState<Panel>()
+  const [panel, setPanel] = useState<Panel | undefined>(eventId ? { mode: 'details', id: eventId } : undefined)
   const panelRef = useRef<HTMLElement>(null)
   useEffect(() => {
     if (panel) panelRef.current?.focus()
