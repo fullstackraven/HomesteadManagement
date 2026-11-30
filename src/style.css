@@ -288,3 +288,35 @@ button.reorder-grip:active { cursor: grabbing }
 .purchase-facts { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; overflow-wrap: anywhere }
 .purchase-facts dt { color: var(--muted) }
 .purchase-facts dd { margin: 0 }
+
+.overview { display: grid; gap: 12px }
+.overview-heading h1 { margin: 0 0 3px }
+.overview-heading time, .overview-coverage div > div, .overview small, .overview-metric span, .overview-empty { color: var(--muted) }
+.overview-heading time { font-size: .9rem }
+.overview-card { min-width: 0; padding: 8px 12px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface) }
+.overview-section-head, .overview-coverage { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.overview-section-head h2 { display: flex; align-items: center; gap: 8px; margin: 0 }
+.overview-section-head h2 svg, .coverage-ring { color: var(--accent) }
+.overview-link, button.overview-metric, .overview-events button { border: 0; background: transparent; text-align: start; border-radius: 6px }
+.overview-link { display: inline-flex; align-items: center; gap: 5px; padding: 0 2px; color: var(--accent); font-weight: 650 }
+.overview-coverage { padding-block: 4px 6px; font-size: .86rem }
+.overview-coverage strong { display: block; color: var(--accent); font-size: 2rem; line-height: 1.1; font-variant-numeric: tabular-nums }
+.coverage-ring { width: 60px; height: 60px; margin-inline-end: 5px }
+.overview-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px }
+.inventory-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.9rem), 1fr)) }
+.calendar-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.overview-metric { display: flex; flex-direction: column; align-items: start; justify-content: center; gap: 2px; min-width: 0; padding: 3px 0; overflow-wrap: anywhere }
+.overview-metric strong { font-variant-numeric: tabular-nums; font-size: 1.16rem; line-height: 1.15 }
+.overview-metric span, .overview small, .overview-empty { font-size: .8rem }
+.purchase-metrics .overview-metric span { order: -1 }
+.purchase-metrics strong { font-size: 1.34rem }
+.purchase-counts { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line) }
+.overview-review { width: 100%; border-top: 1px solid var(--line); border-radius: 0; margin-top: 7px; font-size: .875rem }
+.overview-review svg:last-child { margin-inline-start: auto }
+.overview .overdue { color: var(--danger) }
+.overview-events { list-style: none; padding: 4px 0 0; margin: 7px 0 0; border-top: 1px solid var(--line) }
+.overview-events button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 4px 0; overflow-wrap: anywhere }
+.overview-events button span > small { display: block }
+.overview-date-tile { display: grid; justify-items: center; min-width: 2.6em; padding: 3px; border-radius: 7px; color: var(--accent); background: var(--selected); line-height: 1.05 }
+.overview-date-tile small { color: inherit; text-transform: uppercase }
+.overview-empty { margin: 6px 0 2px }

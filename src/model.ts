@@ -71,7 +71,7 @@ export function initialData(): Data {
   return { categories, items, services: [], events: [], purchases: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
-export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase)
+export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase && unitsNeeded(item) > 0)
 export const normalizePurchaseIntent = <T extends object>(item: T) => ({ ...item, plannedPurchase: false })
 export function coverage(items: Item[]) {
   const active = applicable(items)

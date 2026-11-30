@@ -21,6 +21,7 @@ const route = () => pages.find(page => '#' + page.toLowerCase() === location.has
 
 function App() {
   const [calendarDate, selectCalendarDate] = useState(localDate)
+  const [calendarEvent, setCalendarEvent] = useState<string>()
   const [stored, setData] = useState<Data>()
   const [ownershipUpdates, setOwnershipUpdates] = useState<Record<string, Item['status']>>({})
   const data = stored && { ...stored, items: Object.keys(ownershipUpdates).length ? stored.items.map(item =>
@@ -52,7 +53,7 @@ function App() {
     }).catch(fail)
     const hashChanged = () => {
       const next = route()
-      if (next) { setPage(next); setFocus({}); setPurchaseFocus(undefined) }
+      if (next) { setPage(next); setFocus({}); setPurchaseFocus(undefined); setCalendarEvent(undefined) }
     }
     window.addEventListener('hashchange', hashChanged)
     return () => { active = false; unsubscribe?.(); window.removeEventListener('hashchange', hashChanged) }
@@ -99,6 +100,7 @@ function App() {
     const hash = '#' + next.toLowerCase()
     if (location.hash !== hash) history.pushState(null, '', hash)
     setFocus(nextFocus)
+    setCalendarEvent(undefined)
     setPurchaseFocus(undefined)
     setPage(next)
     window.scrollTo(0, 0)
@@ -163,11 +165,15 @@ function App() {
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
         {item ? <Details key={item.id} item={item} close={closeDetails} replace={setItem} /> :
           page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} /> :
-          page === 'Overview' ? <Overview review={() => navigate('Inventory', { review: true })} purchase={() => {
+          page === 'Overview' ? <Overview inventory={focus => navigate('Inventory', focus)} purchase={mode => {
             navigate('Purchases')
-            setPurchaseFocus({ mode: 'essentials', itemId: '' })
+            if (mode) setPurchaseFocus({ mode, itemId: '' })
+          }} calendar={(date, eventId) => {
+            navigate('Calendar')
+            if (date) selectCalendarDate(date)
+            setCalendarEvent(eventId)
           }} /> :
-          page === 'Purchases' ? <Suspense fallback={<p role="status">Opening purchases…</p>}><Purchases key={JSON.stringify(purchaseFocus)} focus={purchaseFocus} /></Suspense> : page === 'Calendar' ? <Calendar date={calendarDate} select={selectCalendarDate} /> : <Settings offlineReady={offlineReady} />}
+          page === 'Purchases' ? <Suspense fallback={<p role="status">Opening purchases…</p>}><Purchases key={JSON.stringify(purchaseFocus)} focus={purchaseFocus} /></Suspense> : page === 'Calendar' ? <Calendar key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /> : <Settings offlineReady={offlineReady} />}
       </main>
       {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
         const Icon = icons[index]

@@ -27,7 +27,7 @@ export function Settings({ offlineReady }: { offlineReady: boolean }) {
         persistent === undefined ? '' : persistent ? 'Persistent storage granted' : 'Standard browser storage'].filter(Boolean).join(' · '))
     } catch { setStorage('Storage estimate unavailable.') }
   }
-  function toggle(key: 'showExcluded' | 'showArchived' | 'rememberExpanded' | 'spotlight', label: string) {
+  function toggle(key: 'showExcluded' | 'showArchived' | 'rememberExpanded', label: string) {
     return <label className="switch"><input type="checkbox" checked={prefs[key]} onChange={e => void preferences({ [key]: e.target.checked })} />{label}</label>
   }
   async function replace(value: Data, message: string) {
@@ -49,7 +49,7 @@ export function Settings({ offlineReady }: { offlineReady: boolean }) {
       <Field label="Default sorting"><select value={prefs.sort} onChange={e => void preferences({ sort: e.target.value as Preferences['sort'] })}>{sorts.map(s => <option key={s}>{s}</option>)}</select></Field>
       <Field label="Default priority filter"><select value={prefs.priority} onChange={e => void preferences({ priority: e.target.value as Preferences['priority'] })}>{['All', ...priorities].map(p => <option key={p}>{p}</option>)}</select></Field>
       {toggle('showExcluded', 'Show Not Applicable equipment')}{toggle('showArchived', 'Show archived equipment and categories')}
-      {toggle('rememberExpanded', 'Remember expanded categories')}{toggle('spotlight', 'Show Recommended Equipment')}
+      {toggle('rememberExpanded', 'Remember expanded categories')}
     </div></section>
     <section className="panel"><h2>Data management</h2>
       <p className="muted">Last backup {prefs.lastBackup ? new Date(prefs.lastBackup).toLocaleString() : 'has not been exported yet'}.</p>

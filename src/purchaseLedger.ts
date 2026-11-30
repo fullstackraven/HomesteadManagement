@@ -24,6 +24,11 @@ export function spending<T>(records: T[], amount: (value: T) => bigint | null) {
   }
   return { total: incomplete > 0 && incomplete === records.length ? null : total, incomplete }
 }
+export function matchesPurchasePeriod(date: string, period: string, today: string) {
+  const prefix = period === 'month' ? today.slice(0, 7) : period === 'year' ? today.slice(0, 4) : period
+  return period === 'all' || date.startsWith(prefix)
+}
+
 export const newestPurchase = (a: PurchaseTransaction, b: PurchaseTransaction) =>
   b.date.localeCompare(a.date) || b.recordedAt.localeCompare(a.recordedAt) ||
   Number(b.id.startsWith('legacy-current:')) - Number(a.id.startsWith('legacy-current:')) || b.id.localeCompare(a.id)

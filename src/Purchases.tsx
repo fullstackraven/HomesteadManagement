@@ -4,13 +4,13 @@ import { ContextMenu } from './ContextMenu'
 import { useInventory } from './context'
 import { download, plannedCsv, purchaseCsv } from './backup'
 import { localDate, priorities, shopping, unitsNeeded, type PurchaseTransaction } from './model'
-import { actualCents, moneyCents, plannedCents, spending } from './purchaseLedger'
+import { actualCents, moneyCents, plannedCents, matchesPurchasePeriod, spending } from './purchaseLedger'
 import { PurchasePlanForm, PurchaseRecordForm } from './PurchaseForms'
 import { historySorts, PurchaseHistoryList, PurchaseTransactionDetails, type HistorySort } from './PurchaseHistory'
 import { db } from './storage'
 import { Empty } from './ui'
 
-export type PurchaseFocus = { mode: 'plan' | 'record' | 'history' | 'essentials'; itemId: string }
+export type PurchaseFocus = { mode: 'plan' | 'record' | 'history' | 'annual' | 'planned' | 'essentials'; itemId: string }
 const plannedSorts = ['Priority', 'Equipment name', 'Estimated remaining cost', 'Category'] as const
 type PlannedSort = typeof plannedSorts[number]
 type Panel = { mode: 'plan' | 'record' | 'estimate' | 'details'; id?: string }
@@ -18,7 +18,7 @@ type Panel = { mode: 'plan' | 'record' | 'estimate' | 'details'; id?: string }
 export function Purchases({ focus }: { focus?: PurchaseFocus }) {
   const { data, copy, openItem, run } = useInventory()
   const [segment, setSegment] = useState<'planned' | 'history'>(() =>
-    focus?.mode === 'history' || (!focus && history.state?.purchaseSegment === 'history') ? 'history' : 'planned')
+    (focus?.mode === 'history' || focus?.mode === 'annual') || (!focus && history.state?.purchaseSegment === 'history') ? 'history' : 'planned')
   const [linked, setLinked] = useState(focus?.mode === 'history' ? focus.itemId : '')
   const [panel, setPanel] = useState<Panel | undefined>(focus?.mode === 'plan' || focus?.mode === 'record' ? { mode: focus.mode, id: focus.itemId } : undefined)
   const [adding, setAdding] = useState(false)
@@ -35,9 +35,7 @@ export function Purchases({ focus }: { focus?: PurchaseFocus }) {
   const year = today.slice(0, 4)
   const years = [...new Set([...data.purchases.map(record => record.date.slice(0, 4)), period]
     .filter(value => /^\d{4}$/.test(value) && value < year))].sort().reverse()
-  const matchesPeriod = (record: PurchaseTransaction) => period === 'all' || record.date.startsWith(
-    period === 'month' ? today.slice(0, 7) : period === 'year' ? year : period)
-  const filtered = data.purchases.filter(matchesPeriod)
+  const filtered = data.purchases.filter(record => matchesPurchasePeriod(record.date, period, today))
   const visibleHistory = linked ? filtered.filter(record => record.itemId === linked) : filtered
   const categories = new Map(data.categories.map(category => [category.id, category.name]))
   const planned = shopping(data.items)
@@ -84,7 +82,7 @@ export function Purchases({ focus }: { focus?: PurchaseFocus }) {
     if (!saved) return
     setSegment('history')
     if (linked !== saved.itemId) setLinked('')
-    if (!matchesPeriod(saved)) setPeriod(saved.date.startsWith(year) ? 'year' : saved.date.slice(0, 4))
+    if (!matchesPurchasePeriod(saved.date, period, today)) setPeriod(saved.date.startsWith(year) ? 'year' : saved.date.slice(0, 4))
     setRecent(saved.id)
   }
   const apply = (id: string, patch: Parameters<typeof db.patchItem>[1]) => void run(() => db.patchItem(id, patch))
