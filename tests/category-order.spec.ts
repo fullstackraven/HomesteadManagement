@@ -70,8 +70,9 @@ test('desktop mouse drag lifts a category and moves it between adjacent rows', a
   await expect(page.locator('.reorder-lifted')).toContainText(first)
   await page.mouse.up()
   await expect(order(page).nth(2)).toContainText(first)
-  // A pointer drop suppresses document clicks briefly. Use the real keyboard activation.
-  await page.getByRole('button', { name: 'Done', exact: true }).press('Enter')
+  // The pointer sensor removes its click blocker 50 ms after a drop.
+  await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 60)))
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(normal(page).nth(2)).toHaveAttribute('id', 'category-1')
 })
 
@@ -98,7 +99,8 @@ test.describe('touch reordering', () => {
     const index = await order(page).evaluateAll(rows => rows.findIndex(row => row.getAttribute('data-category-id') === 'category-1'))
     expect(index).toBeGreaterThan(6)
     await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeInViewport()
-    await page.getByRole('button', { name: 'Done', exact: true }).press('Enter')
+    await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 60)))
+    await page.getByRole('button', { name: 'Done', exact: true }).tap()
     await expect(normal(page).nth(index)).toHaveAttribute('id', 'category-1')
   })
 })
