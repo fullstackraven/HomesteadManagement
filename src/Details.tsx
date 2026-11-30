@@ -68,6 +68,7 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
             onClick={() => { if (!dirty || confirm('Discard unsaved equipment changes?')) openPurchases({ mode: 'record', itemId: item.id }) }}>Record a completed purchase</button>
           <button type="button" className="secondary"
             onClick={() => { if (!dirty || confirm('Discard unsaved equipment changes?')) openPurchases({ mode: 'history', itemId: item.id }) }}>View purchase history</button>
+          <button type="button" className="secondary" onClick={() => { if (!dirty || confirm('Discard unsaved equipment changes?')) openPurchases({ mode: 'sale', itemId: item.id }) }}>Record a sale</button>
         </div>}
       </section>
       <section className="panel" id="maintenance"><h2>Maintenance</h2><div className="form-grid">

@@ -2,22 +2,22 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { liveQuery } from 'dexie'
 import { useOffline } from './offline'
-import { CalendarDays, ClipboardList, House, LayoutGrid, Settings as SettingsIcon, ShoppingCart } from 'lucide-react'
+import { CalendarDays, ClipboardList, House, LayoutGrid, Settings as SettingsIcon, ArrowLeftRight } from 'lucide-react'
 import { AppContext } from './context'
 import { Inventory, type InventoryFocus } from './Inventory'
 import { Details } from './Details'
 import { Overview } from './Overview'
 import { Calendar } from './Calendar'
-import type { PurchaseFocus } from './Purchases'
+import type { PurchaseFocus } from './Transactions'
 import { Settings } from './Settings'
 import { csv, download, downloadBackup, listText } from './backup'
 import { localDate, pages, type Data, type Item, type Page, type Preferences } from './model'
 import { db } from './storage'
 import './style.css'
 
-const Purchases = lazy(() => import('./Purchases').then(module => ({ default: module.Purchases })))
-const icons = [LayoutGrid, ClipboardList, ShoppingCart, CalendarDays, SettingsIcon]
-const route = () => pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
+const Transactions = lazy(() => import('./Transactions').then(module => ({ default: module.Transactions })))
+const icons = [LayoutGrid, ClipboardList, ArrowLeftRight, CalendarDays, SettingsIcon]
+const route = () => location.hash.toLowerCase() === '#purchases' ? 'Transactions' : pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
 
 function App() {
   const [calendarDate, selectCalendarDate] = useState(localDate)
@@ -141,11 +141,11 @@ function App() {
     data, run, openItem, toggleOwnership,
     openPurchases: (focus: PurchaseFocus) => {
       setItem(undefined)
-      navigate('Purchases')
+      navigate('Transactions')
       setPurchaseFocus(focus)
     },
     preferences: (patch: Partial<Preferences>) => run(() => db.preferences(patch)),
-    exportCsv: (items?: Item[]) => void run(() => download(csv(items ?? data.items, data), `HomesteadManagement-${items ? 'Purchases' : 'Inventory'}-${localDate()}.csv`, 'text/csv;charset=utf-8'), 'CSV download started.'),
+    exportCsv: (items?: Item[]) => void run(() => download(csv(items ?? data.items, data), `HomesteadManagement-${items ? 'Transactions' : 'Inventory'}-${localDate()}.csv`, 'text/csv;charset=utf-8'), 'CSV download started.'),
     copy: (items?: Item[], format?: 'purchases') => {
       const text = listText(items ?? data.items, data, format)
       if (!text) { setNotice({ text: 'There are no items to copy.', error: false }); return }
@@ -166,14 +166,14 @@ function App() {
         {item ? <Details key={item.id} item={item} close={closeDetails} replace={setItem} /> :
           page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} /> :
           page === 'Overview' ? <Overview inventory={focus => navigate('Inventory', focus)} purchase={mode => {
-            navigate('Purchases')
+            navigate('Transactions')
             if (mode) setPurchaseFocus({ mode, itemId: '' })
           }} calendar={(date, eventId) => {
             navigate('Calendar')
             if (date) selectCalendarDate(date)
             setCalendarEvent(eventId)
           }} /> :
-          page === 'Purchases' ? <Suspense fallback={<p role="status">Opening purchases…</p>}><Purchases key={JSON.stringify(purchaseFocus)} focus={purchaseFocus} /></Suspense> : page === 'Calendar' ? <Calendar key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /> : <Settings offlineReady={offlineReady} />}
+          page === 'Transactions' ? <Suspense fallback={<p role="status">Opening transactions…</p>}><Transactions key={JSON.stringify(purchaseFocus)} focus={purchaseFocus} /></Suspense> : page === 'Calendar' ? <Calendar key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /> : <Settings offlineReady={offlineReady} />}
       </main>
       {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
         const Icon = icons[index]

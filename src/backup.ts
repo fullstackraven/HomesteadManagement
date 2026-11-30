@@ -1,10 +1,11 @@
 import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item } from './model'
 
+import type { Sale } from './sales'
 import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 5
+const schemaVersion = 6
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -70,10 +71,20 @@ export function validPurchase(value: unknown): value is PurchaseTransaction {
     (value.quantity === null || boundedInteger(value.quantity, 1, MAX_PURCHASE_VALUE)) && validLegacyPurchase(value)
 }
 
+export function validSale(value: unknown): value is Sale {
+  return object(value) && text(value.id) && (value.itemId === null || text(value.itemId)) &&
+    text(value.itemName) && string(value.categoryName) && string(value.itemType) && validDate(value.date) &&
+    boundedInteger(value.quantity, 1, MAX_PURCHASE_VALUE) && amount(value.price) && string(value.buyer) &&
+    string(value.notes) && typeof value.adjusted === 'boolean' && iso(value.created) && iso(value.modified)
+}
+
 export function parseBackup(source: string): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
-  const { categories, services, deletedDefaults, prefs, exportedAt } = data
+  if (!object(data) || (![1, 2, 3, 4, 5, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  const { categories, services, deletedDefaults, exportedAt } = data
+  const prefs = object(data.prefs) && data.prefs.page === 'Purchases' ? { ...data.prefs, page: 'Transactions' } : data.prefs
+  const sales = data.schemaVersion >= 6 ? data.sales : []
+  if (!Array.isArray(sales) || !sales.every(validSale)) throw new Error('The backup contains invalid sales.')
   const items = data.schemaVersion === 1 && Array.isArray(data.items)
     ? data.items.map(item => object(item) ? normalizePurchaseIntent(item) : item) : data.items
   if (!Array.isArray(categories) || !categories.every(c => object(c) && text(c.id) && text(c.name) && integer(c.order) && typeof c.archived === 'boolean') ||
@@ -84,14 +95,14 @@ export function parseBackup(source: string): Data {
     ? rawEvents.map(event => validLegacyEvent(event) ? migrateEvent(event) : null) : rawEvents
   const rawPurchases = data.schemaVersion >= 3 ? data.purchases : []
   if (!Array.isArray(events) || !events.every(validEvent) || !Array.isArray(rawPurchases) ||
-      !rawPurchases.every(data.schemaVersion < schemaVersion ? validLegacyPurchase : validPurchase)) {
+      !rawPurchases.every(data.schemaVersion < 5 ? validLegacyPurchase : validPurchase)) {
     throw new Error('The backup contains invalid calendar records.')
   }
-  const purchases = data.schemaVersion < schemaVersion ? legacyLedger(items, categories, rawPurchases as LegacyPurchase[]) : rawPurchases as PurchaseTransaction[]
+  const purchases = data.schemaVersion < 5 ? legacyLedger(items, categories, rawPurchases as LegacyPurchase[]) : rawPurchases as PurchaseTransaction[]
   const categoryIds = new Set(categories.map(category => category.id))
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
-  if (!events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) ||
+  if (!events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) || !sales.every(s => validLink(s.itemId)) || !unique(sales.map(s => s.id)) ||
       !unique(events.map(event => event.id)) || !unique(purchases.map(p => p.id)) || categoryIds.size !== categories.length || itemIds.size !== items.length ||
       !items.every(item => categoryIds.has(item.categoryId)) ||
       !services.every(s => object(s) && text(s.id) && validLink(s.itemId) && (s.itemId !== null || text(s.equipmentName)) && validDate(s.date) && string(s.notes) && amount(s.cost) && amount(s.hours)) ||
@@ -105,7 +116,7 @@ export function parseBackup(source: string): Data {
       (prefs.lastBackup !== '' && !iso(prefs.lastBackup)) || !integer(prefs.reminder) || Number(prefs.reminder) > 3650) {
     throw new Error('The backup contains invalid preferences.')
   }
-  return { items: synchronizePurchaseSummaries(items, purchases), categories, services, events, purchases, deletedDefaults, prefs } as Data
+  return { items: synchronizePurchaseSummaries(items, purchases), categories, services, events, purchases, sales, deletedDefaults, prefs } as Data
 }
 
 export function download(content: string, filename: string, type: string) {

@@ -1,9 +1,10 @@
+import type { Sale } from './sales'
 import { catalog } from './catalog'
 
 export const priorities = ['Essential', 'Recommended', 'Future'] as const
 export const statuses = ['Unreviewed', 'Owned', 'Needed', 'Future', 'Not Applicable'] as const
 export const sorts = ['Catalog order', 'Equipment name', 'Priority', 'Category', 'Estimated cost', 'Date added'] as const
-export const pages = ['Overview', 'Inventory', 'Purchases', 'Calendar', 'Settings'] as const
+export const pages = ['Overview', 'Inventory', 'Transactions', 'Calendar', 'Settings'] as const
 export type Priority = typeof priorities[number]
 export type Status = typeof statuses[number]
 export type Sort = typeof sorts[number]
@@ -18,7 +19,7 @@ export type Item = {
   plannedPurchase: boolean; pinned: boolean; archived: boolean; catalog: boolean; created: string; modified: string
 }
 export type Service = { id: string; itemId: string | null; equipmentName?: string; date: string; notes: string; cost: number | null; hours: number | null }
-export const eventTypes = ['Purchase', 'Maintenance', 'Cleaning', 'Repair', 'Replacement', 'Inspection', 'Other'] as const
+export const eventTypes = ['Purchase', 'Sale', 'Maintenance', 'Cleaning', 'Repair', 'Replacement', 'Inspection', 'Other'] as const
 export type EventType = typeof eventTypes[number]
 export type RecurrenceInterval = { unit: 'days' | 'months'; step: number }
 export type Recurrence = RecurrenceInterval & { basis: 'scheduled' | 'completion'; until: string; count: number | null }
@@ -45,7 +46,7 @@ export type Preferences = {
   showExcluded: boolean; showArchived: boolean; rememberExpanded: boolean; expanded: string[]
   lastBackup: string; reminder: number; spotlight: boolean
 }
-export type Data = { items: Item[]; categories: Category[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; deletedDefaults: string[]; prefs: Preferences }
+export type Data = { items: Item[]; categories: Category[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; sales: Sale[]; deletedDefaults: string[]; prefs: Preferences }
 export const defaultPrefs: Preferences = {
   appearance: 'System', page: 'Inventory', sort: 'Catalog order', priority: 'All',
   showExcluded: false, showArchived: false, rememberExpanded: true, expanded: ['category-1'],
@@ -68,7 +69,7 @@ export function initialData(): Data {
       ...newItem(categories[index].id, `default-${index + 1}-${priorityIndex + 1}-${position + 1}`, timestamp),
       name: name[0].toUpperCase() + name.slice(1), priority: priorities[priorityIndex], catalog: true,
     }))))
-  return { categories, items, services: [], events: [], purchases: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
+  return { categories, items, services: [], events: [], purchases: [], sales: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
 export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase && unitsNeeded(item) > 0)

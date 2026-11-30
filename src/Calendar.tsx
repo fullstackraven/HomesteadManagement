@@ -1,3 +1,4 @@
+import { saleCents } from './sales'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Droplets, Hammer, Plus, RefreshCw, ShoppingCart, Wrench } from 'lucide-react'
 import { calendarEntries, dateLabel, monthCells, monthDate, type CalendarEntry } from './calendar'
@@ -9,7 +10,7 @@ import { actualCents, moneyCents } from './purchaseLedger'
 import { Empty } from './ui'
 import { occurrences, recurrenceLabel } from './recurrence'
 
-const icons = { Purchase: ShoppingCart, Maintenance: Wrench, Cleaning: Droplets, Repair: Hammer,
+const icons = { Purchase: ShoppingCart, Sale: ShoppingCart, Maintenance: Wrench, Cleaning: Droplets, Repair: Hammer,
   Replacement: RefreshCw, Inspection: ClipboardCheck, Other: CalendarDays }
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const typeClass = (type: EventType) => 'event-' + type.toLowerCase()
@@ -75,6 +76,7 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
           {entry.purchase.quantity !== null && <p>Quantity purchased {entry.purchase.quantity}</p>}
           <p>Transaction total {actualCents(entry.purchase) === null ? 'unknown' : moneyCents(actualCents(entry.purchase))}</p>
         </>}
+        {entry.source === 'sale' && <p>{entry.sale.quantity} sold · {moneyCents(saleCents(entry.sale))}</p>}
         {service && <>{service.cost !== null && <p>Service cost {money(service.cost)}</p>}
           {service.hours !== null && <p>Operating hours {service.hours}</p>}{service.notes && <p className="event-notes">{service.notes}</p>}</>}
         {entry.source === 'manual' && <>

@@ -320,3 +320,7 @@ button.reorder-grip:active { cursor: grabbing }
 .overview-date-tile { display: grid; justify-items: center; min-width: 2.6em; padding: 3px; border-radius: 7px; color: var(--accent); background: var(--selected); line-height: 1.05 }
 .overview-date-tile small { color: inherit; text-transform: uppercase }
 .overview-empty { margin: 6px 0 2px }
+
+.sale-proceeds { color: var(--accent) }
+.bottom-nav a span { font-size: clamp(.62rem, 2.65vw, .82rem) }
+.purchase-summary { min-width: 0; overflow-wrap: anywhere }

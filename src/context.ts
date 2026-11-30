@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { PurchaseFocus } from './Purchases'
+import type { PurchaseFocus } from './Transactions'
 import type { Data, Item, Preferences } from './model'
 
 export type Context = {

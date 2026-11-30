@@ -1,5 +1,6 @@
+import type { Sale, SaleFields } from './sales'
 import Dexie, { type Table } from 'dexie'
-import { validDate, validEvent, validItem, validPurchase } from './backup'
+import { validDate, validEvent, validItem, validPurchase, validSale } from './backup'
 import { applyService } from './calendar'
 import { eventFields, migrateEvent, occurrenceAt, reviseSeries } from './recurrence'
 import { currentPurchase, legacyLedger, MAX_PURCHASE_VALUE, synchronizePurchaseSummaries } from './purchaseLedger'
@@ -15,6 +16,7 @@ export class InventoryDatabase extends Dexie {
   services!: Table<Service, string>
   events!: Table<ManualEvent, string>
   purchases!: Table<PurchaseTransaction, string>
+  sales!: Table<Sale, string>
   meta!: Table<Meta, string>
   recovery!: Table<{ id: 'latest'; data: Data }, string>
 
@@ -54,36 +56,45 @@ export class InventoryDatabase extends Dexie {
           Object.assign(snapshot.data, { items: synchronizePurchaseSummaries(snapshot.data.items, records), purchases: records })
         })
     })
+    this.version(6).stores({ sales: 'id,itemId,date' }).upgrade(async transaction => {
+      await transaction.table<Meta>('meta').toCollection().modify(meta => {
+        if (String(meta.prefs.page) === 'Purchases') meta.prefs.page = 'Transactions'
+      })
+      await transaction.table<{ data: Data }>('recovery').toCollection().modify(snapshot => {
+        snapshot.data.sales = []
+        if (String(snapshot.data.prefs.page) === 'Purchases') snapshot.data.prefs.page = 'Transactions'
+      })
+    })
   }
 
   async read(): Promise<Data> {
-    return this.transaction('r', [this.items, this.categories, this.services, this.events, this.purchases, this.meta], async () => {
-      const [items, categories, services, events, purchases, meta] = await Promise.all([
-        this.items.toArray(), this.categories.orderBy('id').toArray(), this.services.toArray(), this.events.toArray(), this.purchases.toArray(), this.meta.get('inventory'),
+    return this.transaction('r', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.meta], async () => {
+      const [items, categories, services, events, purchases, sales, meta] = await Promise.all([
+        this.items.toArray(), this.categories.orderBy('id').toArray(), this.services.toArray(), this.events.toArray(), this.purchases.toArray(), this.sales.toArray(), this.meta.get('inventory'),
       ])
       items.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }))
       categories.sort((a, b) => a.order - b.order)
-      return { items, categories, services, events, purchases, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
+      return { items, categories, services, events, purchases, sales, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
     })
   }
 
   async initialize() {
-    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.meta], async () => {
+    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.meta], async () => {
       if (!await this.meta.get('inventory')) await this.write(initialData())
     })
   }
 
   private async write(data: Data) {
-    await Promise.all([this.items.clear(), this.categories.clear(), this.services.clear(), this.events.clear(), this.purchases.clear()])
+    await Promise.all([this.items.clear(), this.categories.clear(), this.services.clear(), this.events.clear(), this.purchases.clear(), this.sales.clear()])
     await Promise.all([
       this.items.bulkPut(data.items), this.categories.bulkPut(data.categories), this.services.bulkPut(data.services),
-      this.events.bulkPut(data.events), this.purchases.bulkPut(data.purchases),
+      this.events.bulkPut(data.events), this.purchases.bulkPut(data.purchases), this.sales.bulkPut(data.sales),
       this.meta.put({ id: 'inventory', prefs: data.prefs, deletedDefaults: data.deletedDefaults }),
     ])
   }
 
   async replace(data: Data) {
-    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.meta, this.recovery], async () => {
+    await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.meta, this.recovery], async () => {
       await this.recovery.put({ id: 'latest', data: await this.read() })
       await this.write(data)
     })
@@ -251,7 +262,7 @@ export class InventoryDatabase extends Dexie {
   }
 
   async mergeItems(sourceId: string, targetId: string) {
-    await this.transaction('rw', [this.items, this.services, this.events, this.purchases], async () => {
+    await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales], async () => {
       const [source, target] = await this.items.bulkGet([sourceId, targetId])
       if (!source || !target || sourceId === targetId || source.archived || target.archived ||
           source.status === 'Not Applicable' || target.status === 'Not Applicable') {
@@ -273,6 +284,8 @@ export class InventoryDatabase extends Dexie {
       }
       if (target.lastService) await this.preserveLegacyService(source, targetId, target)
       await this.purchases.where('itemId').equals(sourceId).modify({ itemId: targetId })
+      // Merge does not add the source stock balance. Prior sale adjustments cannot be replayed against the target.
+      await this.sales.where('itemId').equals(sourceId).modify({ itemId: null })
       await this.relinkEvents(source, target)
       if (!merged.purchaseDate && merged.purchasePrice === null && !source.purchaseDate) merged.purchasePrice = source.purchasePrice
       await this.items.put(merged)
@@ -283,7 +296,7 @@ export class InventoryDatabase extends Dexie {
   }
 
   async removeItem(item: Item) {
-    await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.meta], async () => {
+    await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales, this.meta], async () => {
       if (item.catalog) {
         const meta = await this.meta.get('inventory')
         if (meta) await this.meta.put({ ...meta, deletedDefaults: [...new Set([...meta.deletedDefaults, item.id])] })
@@ -293,9 +306,55 @@ export class InventoryDatabase extends Dexie {
       await this.preserveLegacyService(current, null)
       await this.services.where('itemId').equals(item.id).modify({ itemId: null, equipmentName: current.name })
       await this.purchases.where('itemId').equals(item.id).modify({ itemId: null })
+      await this.sales.where('itemId').equals(item.id).modify({ itemId: null })
       await this.relinkEvents(current, null)
       await this.items.delete(item.id)
     })
+  }
+
+  async saveSale(id: string, fields: SaleFields, expectedModified?: string) {
+    return this.transaction('rw', [this.items, this.categories, this.sales], async () => {
+      const existing = await this.sales.get(id)
+      if (existing?.modified !== expectedModified) throw new Error('This sale changed. Reopen it before saving.')
+      if (existing && existing.itemId !== fields.itemId) throw new Error('The associated inventory item cannot be changed.')
+      const item = fields.itemId ? await this.items.get(fields.itemId) : undefined
+      if (fields.itemId && !item) throw new Error('The inventory item is unavailable.')
+      const category = item ? await this.categories.get(item.categoryId) : undefined
+      const now = new Date(Math.max(Date.now(), existing ? Date.parse(existing.modified) + 1 : 0)).toISOString()
+      const record: Sale = { ...fields, id, itemName: existing?.itemName ?? item?.name ?? fields.itemName.trim(),
+        itemType: existing?.itemType ?? fields.itemType, categoryName: existing?.categoryName ?? category?.name ?? '',
+        created: existing?.created ?? now, modified: now }
+      if (!validSale(record) || record.date > localDate()) throw new Error('Enter a name, a sale date no later than today, and a positive quantity.')
+      const before = existing?.adjusted ? existing.quantity : 0
+      const after = record.adjusted ? record.quantity : 0
+      if (before !== after) await this.adjustSaleStock(item, before - after)
+      else if (!existing && after && !item) throw new Error('Choose inventory to adjust stock.')
+      if (existing) await this.sales.put(record)
+      else await this.sales.add(record)
+      return record
+    })
+  }
+
+  async removeSale(record: Sale, reverse: boolean) {
+    await this.transaction('rw', [this.items, this.sales], async () => {
+      const current = await this.sales.get(record.id)
+      if (current?.modified !== record.modified) throw new Error('This sale changed. Reopen it before deleting.')
+      if (reverse && current.adjusted) {
+        await this.adjustSaleStock(current.itemId ? await this.items.get(current.itemId) : undefined, current.quantity)
+      }
+      await this.sales.delete(record.id)
+    })
+  }
+
+  private async adjustSaleStock(item: Item | undefined, delta: number) {
+    if (!item || item.archived || item.status === 'Not Applicable' || item.quantity === null) {
+      throw new Error('Restore the linked item and enter its current quantity before adjusting stock. Historical sales can be edited without changing stock.')
+    }
+    const quantity = item.quantity + delta
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > MAX_PURCHASE_VALUE) {
+      throw new Error('This adjustment exceeds the available stock or quantity limit.')
+    }
+    await this.patchItem(item.id, { quantity, status: quantity > 0 ? 'Owned' : 'Unreviewed' })
   }
 
   private async latestPurchase(itemId: string) {

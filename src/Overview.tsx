@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { CalendarDays, Check, ChevronRight, ClipboardList, ListChecks, ShoppingCart, type LucideIcon } from 'lucide-react'
+import { CalendarDays, Check, ChevronRight, ClipboardList, ListChecks, ArrowLeftRight, type LucideIcon } from 'lucide-react'
 import { useInventory } from './context'
 import { calendarAttention, dateLabel } from './calendar'
-import { applicable, coverage, localDate, shopping } from './model'
-import { actualCents, moneyCents, plannedCents, matchesPurchasePeriod, spending } from './purchaseLedger'
+import { applicable, coverage, localDate } from './model'
+import { moneyCents } from './purchaseLedger'
+import { finance } from './sales'
 import type { InventoryFocus } from './Inventory'
-import type { PurchaseFocus } from './Purchases'
+import type { PurchaseFocus } from './Transactions'
 
 type Props = {
   inventory: (focus?: InventoryFocus) => void
@@ -58,10 +59,8 @@ export function Overview({ inventory, purchase, calendar }: Props) {
   const needed = applicableItems.filter(item => item.status === 'Needed').length
   const unreviewed = applicableItems.filter(item => item.status === 'Unreviewed')
   const essentialReview = unreviewed.filter(item => item.priority === 'Essential').length
-  const planned = shopping(data.items)
+  const { planned, actual, estimate, revenue, net, incomplete } = finance(data, 'year', today)
   const essential = planned.filter(item => item.priority === 'Essential').length
-  const actual = spending(data.purchases.filter(record => matchesPurchasePeriod(record.date, 'year', today)), actualCents)
-  const estimate = spending(planned, plannedCents)
   const calendarStats = calendarAttention(data, today)
   return <div className="overview">
     <header className="overview-heading"><h1>Overview</h1>
@@ -85,10 +84,13 @@ export function Overview({ inventory, purchase, calendar }: Props) {
         <ChevronRight size={16} aria-hidden="true" />
       </button>}
     </Section>
-    <Section title="Purchases" icon={ShoppingCart} view={() => purchase()}>
+    <Section title="Transactions" icon={ArrowLeftRight} view={() => purchase()}>
       <div className="overview-metrics purchase-metrics">
         <Metric label="Spent this year" value={moneyCents(actual.total)} action={() => purchase('annual')}
           detail={actual.incomplete ? `${actual.incomplete} incomplete ${actual.incomplete === 1 ? 'purchase' : 'purchases'}` : today.slice(0, 4) + ' expenditure'} />
+        <Metric label="Sales revenue" value={moneyCents(revenue.total)} action={() => purchase('sales')}
+          detail={revenue.incomplete ? revenue.incomplete + ' incomplete' : today.slice(0, 4) + ' revenue'} />
+        <Metric label="Net expenditure" value={moneyCents(net)} detail={incomplete ? 'Incomplete records' : undefined} />
         <Metric label="Planned spending" value={moneyCents(estimate.total)} action={() => purchase('planned')}
           detail={estimate.incomplete ? `${estimate.incomplete} without an estimate` : undefined} />
       </div>

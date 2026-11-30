@@ -1,3 +1,4 @@
+import type { Sale } from './sales'
 import { addDays, type Data, type EventType, type EventFields, type Item, type ManualEvent, type PurchaseTransaction, type Service } from './model'
 
 import { actionableOccurrences, occurrences, type DateRange, type Occurrence } from './recurrence'
@@ -7,6 +8,7 @@ type Entry = { id: string; date: string; title: string; type: EventType; itemId:
 export type CalendarEntry = Entry & (
   { source: 'manual'; series: ManualEvent; occurrence: Occurrence } |
   { source: 'purchase'; purchase: PurchaseTransaction } |
+  { source: 'sale'; sale: Sale } |
   { source: 'service'; service?: Service } |
   { source: 'scheduled'; item: Item }
 )
@@ -75,6 +77,10 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
     if (inRange(purchase.date)) entries.push({ id: 'purchase-' + purchase.id, itemId: purchase.itemId,
       equipmentName: purchase.equipmentName, date: purchase.date, title: 'Equipment purchased',
       type: 'Purchase', done: true, source: 'purchase', purchase })
+  }
+  if (!upcoming) for (const sale of data.sales) {
+    if (inRange(sale.date)) entries.push({ id: 'sale-' + sale.id, itemId: sale.itemId,
+      equipmentName: sale.itemName, date: sale.date, title: 'Inventory sold', type: 'Sale', done: true, source: 'sale', sale })
   }
   for (const service of data.services) {
     serviceDates.add(service.itemId + ':' + service.date)
