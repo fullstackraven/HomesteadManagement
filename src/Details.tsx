@@ -1,13 +1,14 @@
+import { ItemTypeField } from './ItemTypeField'
 import { useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { validItem } from './backup'
 import { useInventory } from './context'
-import { localDate, money, priorities, statuses, type Item, type Service } from './model'
+import { localDate, money, priorities, statuses, supplyUnits, type Item, type Service } from './model'
 import { db } from './storage'
 import { Empty, Field } from './ui'
 
-type TextKey = 'name' | 'location' | 'brand' | 'model' | 'serial' | 'purchaseDate' | 'condition' | 'lastService' | 'nextService' | 'notes' | 'serviceNotes'
-type NumberKey = 'quantity' | 'desired' | 'purchasePrice' | 'replacementCost' | 'estimatedCost' | 'interval'
+type TextKey = 'name' | 'location' | 'brand' | 'model' | 'serial' | 'purchaseDate' | 'condition' | 'lastService' | 'nextService' | 'notes' | 'serviceNotes' | 'warrantyUntil'
+type NumberKey = 'quantity' | 'desired' | 'purchasePrice' | 'replacementCost' | 'estimatedCost' | 'interval' | 'reorderAt'
 export function Details({ item, close, replace }: { item: Item; close: () => void; replace: (item: Item) => void }) {
   const { data, run, openPurchases } = useInventory()
   const [draft, setDraft] = useState(item)
@@ -16,6 +17,8 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
   const [mergeOpen, setMergeOpen] = useState(false)
   const [mergeTarget, setMergeTarget] = useState('')
   const existing = data.items.some(value => value.id === item.id)
+  const equipment = draft.type === 'Equipment & assets'
+  const supplies = draft.type === 'Consumables & supplies'
   const dirty = JSON.stringify(item) !== JSON.stringify(draft) || !!service
   const set = <K extends keyof Item>(key: K, value: Item[K]) => setDraft(previous => ({ ...previous, [key]: value }))
   const leave = () => { if (!dirty || confirm('Discard unsaved equipment changes?')) close() }
@@ -43,21 +46,26 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
     <button className="text-button" onClick={leave}><ArrowLeft size={18} /> Back</button>
     <h1>{existing ? item.name : 'Add equipment'}</h1>
     <form onSubmit={event => { event.preventDefault(); if (!busy) void save() }}>
-      <section className="panel"><h2>Equipment</h2><div className="form-grid">
-        {text('name', 'Equipment name')}
+      <section className="panel"><h2>{draft.type}</h2><div className="form-grid">
+        {text('name', equipment ? 'Equipment name' : 'Item name')}
+        <ItemTypeField value={draft.type} change={type => set('type', type)} />
         <Field label="Category"><select value={draft.categoryId} onChange={event => set('categoryId', event.target.value)}>
           {data.categories.filter(c => !c.archived || c.id === draft.categoryId).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select></Field>
         <Field label="Ownership status"><select value={draft.status} onChange={event => set('status', event.target.value as Item['status'])}>{statuses.map(value => <option key={value}>{value}</option>)}</select></Field>
         <Field label="Priority"><select value={draft.priority} onChange={event => set('priority', event.target.value as Item['priority'])}>{priorities.map(value => <option key={value}>{value}</option>)}</select></Field>
         {number('quantity', 'Quantity owned')}{number('desired', 'Desired quantity')}
-        {text('location', 'Storage location')}{text('condition', 'Condition')}
-        {text('brand', 'Brand')}{text('model', 'Model')}{text('serial', 'Serial number')}
+        {text('location', 'Storage location')}
+        {equipment && <>{text('condition', 'Condition')}{text('brand', 'Brand')}{text('model', 'Model')}
+          {text('serial', 'Serial number')}{text('warrantyUntil', 'Warranty expiration', 'date')}</>}
+        {supplies && <><Field label="Unit of measurement"><select value={draft.unit} onChange={event => set('unit', event.target.value)}>
+          {[...new Set([...supplyUnits, draft.unit])].map(unit => <option key={unit}>{unit}</option>)}</select></Field>
+          {number('reorderAt', 'Replenishment threshold')}</>}
         <label className="switch"><input type="checkbox" checked={draft.pinned} onChange={event => set('pinned', event.target.checked)} /> Pin equipment</label>
       </div>{text('notes', 'Equipment notes')}</section>
       <section className="panel"><h2>Purchase information</h2><div className="form-grid">
         {text('purchaseDate', 'Purchase date', 'date')}{number('purchasePrice', 'Actual unit price (USD)', '0.01')}
-        {number('estimatedCost', 'Estimated purchase unit cost (USD)', '0.01')}{number('replacementCost', 'Replacement unit cost (USD)', '0.01')}
+        {number('estimatedCost', 'Estimated purchase unit cost (USD)', '0.01')}{equipment && number('replacementCost', 'Replacement unit cost (USD)', '0.01')}
       </div>
         {!existing && <button type="button" className="secondary" disabled={!draft.plannedPurchase && (draft.archived || draft.status === 'Not Applicable')}
           onClick={() => set('plannedPurchase', !draft.plannedPurchase)}>{draft.plannedPurchase ? 'Remove from Purchases' : 'Add to Purchases'}</button>}
@@ -71,7 +79,7 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
           <button type="button" className="secondary" onClick={() => { if (!dirty || confirm('Discard unsaved equipment changes?')) openPurchases({ mode: 'sale', itemId: item.id }) }}>Record a sale</button>
         </div>}
       </section>
-      <section className="panel" id="maintenance"><h2>Maintenance</h2><div className="form-grid">
+      {equipment && <section className="panel" id="maintenance"><h2>Maintenance</h2><div className="form-grid">
         {text('lastService', 'Last service date', 'date')}{text('nextService', 'Next service date', 'date')}{number('interval', 'Recurring interval (days)')}
       </div>{text('serviceNotes', 'Maintenance notes')}
         {service ? <fieldset><legend>Complete maintenance</legend><div className="form-grid">
@@ -83,7 +91,7 @@ export function Details({ item, close, replace }: { item: Item; close: () => voi
           <button type="button" className="secondary" onClick={() => setService({ id: crypto.randomUUID(), itemId: item.id, date: localDate(), notes: '', cost: null, hours: null })}>Mark maintenance completed</button>}
         <h3>Service history</h3>{history.length ? <ul className="plain-list">{history.map(record => <li key={record.id}><strong>{record.date}</strong>
           <div className="muted">{[record.cost === null ? '' : money(record.cost), record.hours === null ? '' : record.hours + ' hours', record.notes].filter(Boolean).join(' · ')}</div></li>)}</ul> : <Empty>No service records yet.</Empty>}
-      </section>
+      </section>}
       <div className="actions"><button className="primary" disabled={busy}>Save changes</button><button type="button" className="secondary" onClick={leave}>Cancel</button></div>
     </form>
     {existing && <section className="panel actions">

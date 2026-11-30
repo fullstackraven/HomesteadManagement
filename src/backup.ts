@@ -1,11 +1,11 @@
-import { defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item } from './model'
+import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item } from './model'
 
 import type { Sale } from './sales'
 import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 6
+const schemaVersion = 7
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -19,13 +19,14 @@ export function validDate(value: unknown) {
 const amount = (value: unknown) => value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1000000000)
 const integer = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const members = (values: readonly string[], candidate: unknown) => string(candidate) && values.includes(candidate)
-const dateFields = ['purchaseDate', 'lastService', 'nextService']
+const dateFields = ['purchaseDate', 'lastService', 'nextService', 'warrantyUntil']
 const shape = (value: Record<string, unknown>, template: Record<string, unknown>) =>
   Object.entries(template).every(([key, sample]) => sample === null ? amount(value[key]) : typeof sample === typeof value[key])
 
 export function validItem(value: unknown): value is Item {
   return object(value) && shape(value, newItem('', 'validation', '')) &&
     text(value.id) && text(value.name) && text(value.categoryId) &&
+    members(itemTypes, value.type) && text(value.unit) && (value.reorderAt === null || integer(value.reorderAt)) &&
     members(priorities, value.priority) && members(statuses, value.status) &&
     dateFields.every(key => value[key] === '' || validDate(value[key])) &&
     ['quantity', 'desired'].every(key => value[key] === null || integer(value[key])) &&
@@ -80,13 +81,14 @@ export function validSale(value: unknown): value is Sale {
 
 export function parseBackup(source: string): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt } = data
   const prefs = object(data.prefs) && data.prefs.page === 'Purchases' ? { ...data.prefs, page: 'Transactions' } : data.prefs
   const sales = data.schemaVersion >= 6 ? data.sales : []
   if (!Array.isArray(sales) || !sales.every(validSale)) throw new Error('The backup contains invalid sales.')
-  const items = data.schemaVersion === 1 && Array.isArray(data.items)
-    ? data.items.map(item => object(item) ? normalizePurchaseIntent(item) : item) : data.items
+  const items = data.schemaVersion < 7 && Array.isArray(data.items)
+    ? data.items.map(item => object(item) ? { ...itemTypeDefaults,
+      ...(data.schemaVersion === 1 ? normalizePurchaseIntent(item) : item) } : item) : data.items
   if (!Array.isArray(categories) || !categories.every(c => object(c) && text(c.id) && text(c.name) && integer(c.order) && typeof c.archived === 'boolean') ||
       !Array.isArray(items) || !items.every(validItem) || !Array.isArray(services) || !Array.isArray(deletedDefaults) ||
       !object(prefs) || !shape(prefs, defaultPrefs) || !iso(exportedAt)) throw new Error('The backup contains invalid or incomplete records.')

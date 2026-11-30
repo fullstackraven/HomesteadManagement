@@ -25,7 +25,7 @@ const manualEntry = (series: ManualEvent, occurrence: Occurrence, names: Map<str
 const maintenanceAllowed = (event: EventFields, blocked: Set<string>) =>
   event.type !== 'Maintenance' || !event.itemId || !blocked.has(event.itemId)
 
-const maintenanceDue = (item: Item) => !!item.nextService && !item.archived && item.status !== 'Not Applicable'
+const maintenanceDue = (item: Item) => !!item.nextService && item.type === 'Equipment & assets' && !item.archived && item.status !== 'Not Applicable'
 
 const scheduledEntry = (item: Item, date: string, index: number): CalendarEntry => ({
   itemId: item.id, equipmentName: item.name, id: 'next-service-' + item.id + '-' + index, date,

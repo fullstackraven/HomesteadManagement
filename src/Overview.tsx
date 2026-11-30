@@ -69,7 +69,7 @@ export function Overview({ inventory, purchase, calendar }: Props) {
     <Section title="Inventory" icon={ClipboardList} view={() => inventory()}>
       <div className="overview-coverage">
         <div><strong>{stats.percent}%</strong><div>Inventory coverage</div>
-          {active.length !== stats.total && <small>{stats.owned} of {stats.total} applicable entries</small>}
+          {active.length !== stats.total && <small>{stats.owned} of {stats.total} applicable entries{active.some(item => item.type === 'Livestock') && ' outside livestock'}</small>}
         </div>
         <CoverageRing percent={stats.percent} />
       </div>

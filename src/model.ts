@@ -10,7 +10,12 @@ export type Status = typeof statuses[number]
 export type Sort = typeof sorts[number]
 export type Page = typeof pages[number]
 export type Category = { id: string; name: string; order: number; archived: boolean }
+export const itemTypes = ['Equipment & assets', 'Consumables & supplies', 'Livestock'] as const
+export type ItemType = typeof itemTypes[number]
+export const supplyUnits = ['Units', 'Bags', 'Pounds', 'Gallons', 'Bales', 'Boxes'] as const
+export const itemTypeDefaults = { type: itemTypes[0] as ItemType, unit: 'Units', reorderAt: null, warrantyUntil: '' }
 export type Item = {
+  type: ItemType; unit: string; reorderAt: number | null; warrantyUntil: string
   id: string; name: string; categoryId: string; priority: Priority; status: Status
   quantity: number | null; desired: number | null; purchasePrice: number | null
   replacementCost: number | null; estimatedCost: number | null; interval: number | null
@@ -54,7 +59,7 @@ export const defaultPrefs: Preferences = {
 }
 export function newItem(categoryId: string, id = crypto.randomUUID() as string, timestamp = new Date().toISOString()): Item {
   return {
-    id, categoryId, name: '', priority: 'Recommended', status: 'Unreviewed', quantity: null, desired: null,
+    ...itemTypeDefaults, id, categoryId, name: '', priority: 'Recommended', status: 'Unreviewed', quantity: null, desired: null,
     purchasePrice: null, replacementCost: null, estimatedCost: null, interval: null,
     location: '', brand: '', model: '', serial: '', purchaseDate: '', condition: '',
     lastService: '', nextService: '', notes: '', serviceNotes: '', plannedPurchase: false, pinned: false,
@@ -75,7 +80,7 @@ export const applicable = (items: Item[]) => items.filter(item => !item.archived
 export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase && unitsNeeded(item) > 0)
 export const normalizePurchaseIntent = <T extends object>(item: T) => ({ ...item, plannedPurchase: false })
 export function coverage(items: Item[]) {
-  const active = applicable(items)
+  const active = applicable(items).filter(item => item.type !== 'Livestock')
   const owned = active.filter(item => item.status === 'Owned').length
   return { owned, total: active.length, percent: active.length ? Math.round(owned / active.length * 100) : 0 }
 }

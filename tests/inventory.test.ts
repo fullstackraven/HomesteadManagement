@@ -529,3 +529,12 @@ it('records authoritative standalone and stock-adjusting sales with atomic corre
     expect(parseBackup(JSON.stringify(backup(state))).sales).toEqual(state.sales)
   } finally { await db.delete() }
 })
+
+it('preserves typed items across backup and keeps livestock outside readiness coverage', () => {
+  const data = initialData()
+  const [equipment, feed, flock] = data.items
+  data.items = [equipment, { ...feed, type: 'Consumables & supplies', unit: 'Bags', reorderAt: 2, status: 'Owned' },
+    { ...flock, type: 'Livestock', quantity: 12, status: 'Owned' }]
+  expect(coverage(data.items)).toEqual({ owned: 1, total: 2, percent: 50 })
+  expect(parseBackup(JSON.stringify(backup(data))).items).toEqual(data.items)
+})

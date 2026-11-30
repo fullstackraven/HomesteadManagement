@@ -4,7 +4,7 @@ import { validDate, validEvent, validItem, validPurchase, validSale } from './ba
 import { applyService } from './calendar'
 import { eventFields, migrateEvent, occurrenceAt, reviseSeries } from './recurrence'
 import { currentPurchase, legacyLedger, MAX_PURCHASE_VALUE, synchronizePurchaseSummaries } from './purchaseLedger'
-import { initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, defaultPrefs } from './model'
+import { itemTypeDefaults, initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, defaultPrefs } from './model'
 
 export type PurchaseFields = Pick<PurchaseTransaction, 'date' | 'quantity' | 'price' | 'retailer' | 'notes'>
 type PurchaseTarget = { item: Item; create: boolean }
@@ -63,6 +63,12 @@ export class InventoryDatabase extends Dexie {
       await transaction.table<{ data: Data }>('recovery').toCollection().modify(snapshot => {
         snapshot.data.sales = []
         if (String(snapshot.data.prefs.page) === 'Purchases') snapshot.data.prefs.page = 'Transactions'
+      })
+    })
+    this.version(7).upgrade(async transaction => {
+      await transaction.table<Item>('items').toCollection().modify(itemTypeDefaults)
+      await transaction.table<{ data: Data }>('recovery').toCollection().modify(snapshot => {
+        snapshot.data.items = snapshot.data.items.map(item => ({ ...item, ...itemTypeDefaults }))
       })
     })
   }
@@ -322,12 +328,15 @@ export class InventoryDatabase extends Dexie {
       const category = item ? await this.categories.get(item.categoryId) : undefined
       const now = new Date(Math.max(Date.now(), existing ? Date.parse(existing.modified) + 1 : 0)).toISOString()
       const record: Sale = { ...fields, id, itemName: existing?.itemName ?? item?.name ?? fields.itemName.trim(),
-        itemType: existing?.itemType ?? fields.itemType, categoryName: existing?.categoryName ?? category?.name ?? '',
+        itemType: existing?.itemType ?? item?.type ?? fields.itemType, categoryName: existing?.categoryName ?? category?.name ?? '',
         created: existing?.created ?? now, modified: now }
       if (!validSale(record) || record.date > localDate()) throw new Error('Enter a name, a sale date no later than today, and a positive quantity.')
       const before = existing?.adjusted ? existing.quantity : 0
       const after = record.adjusted ? record.quantity : 0
-      if (before !== after) await this.adjustSaleStock(item, before - after)
+      if (before !== after) {
+        if (existing?.adjusted && item && existing.itemType !== item.type) throw new Error('Restore the original item type before correcting its stock adjustment.')
+        await this.adjustSaleStock(item, before - after)
+      }
       else if (!existing && after && !item) throw new Error('Choose inventory to adjust stock.')
       if (existing) await this.sales.put(record)
       else await this.sales.add(record)
@@ -340,7 +349,9 @@ export class InventoryDatabase extends Dexie {
       const current = await this.sales.get(record.id)
       if (current?.modified !== record.modified) throw new Error('This sale changed. Reopen it before deleting.')
       if (reverse && current.adjusted) {
-        await this.adjustSaleStock(current.itemId ? await this.items.get(current.itemId) : undefined, current.quantity)
+        const item = current.itemId ? await this.items.get(current.itemId) : undefined
+        if (item && current.itemType !== item.type) throw new Error('Restore the original item type before reversing its stock adjustment.')
+        await this.adjustSaleStock(item, current.quantity)
       }
       await this.sales.delete(record.id)
     })

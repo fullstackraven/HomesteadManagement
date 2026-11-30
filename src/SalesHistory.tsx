@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useInventory } from './context'
 import { dateLabel } from './calendar'
-import { localDate } from './model'
+import { itemTypes, localDate, type ItemType } from './model'
 import { extendedCents, moneyCents, spending, MAX_PURCHASE_VALUE } from './purchaseLedger'
 import { saleCents, type Sale } from './sales'
 import { db } from './storage'
@@ -15,6 +15,7 @@ export function SaleForm({ itemId, record, close }: { itemId?: string; record?: 
   const [query, search] = useState('')
   const item = data.items.find(value => value.id === selected)
   const [standalone, setStandalone] = useState(!!record && !record.itemId)
+  const [itemType, setItemType] = useState<ItemType>((record?.itemType as ItemType | undefined) ?? itemTypes[0])
   const [name, setName] = useState(record?.itemName ?? '')
   const [date, setDate] = useState(record?.date ?? localDate())
   const [quantity, setQuantity] = useState(String(record?.quantity ?? 1))
@@ -30,7 +31,7 @@ export function SaleForm({ itemId, record, close }: { itemId?: string; record?: 
     setBusy(true)
     let saved: Sale | undefined
     const ok = await run(async () => {
-      saved = await db.saveSale(id, { itemId: selected || null, itemName: name, itemType: 'Equipment & assets',
+      saved = await db.saveSale(id, { itemId: selected || null, itemName: name, itemType: item?.type ?? itemType,
         date, quantity: Number(quantity), price: price === '' ? null : Number(price), buyer: buyer.trim(), notes, adjusted }, record?.modified)
     }, 'Sale saved.')
     if (ok) close(saved)
@@ -41,7 +42,9 @@ export function SaleForm({ itemId, record, close }: { itemId?: string; record?: 
       <button type="button" className="secondary" aria-pressed={!standalone} onClick={() => setStandalone(false)}>Choose inventory</button>
       <button type="button" className="secondary" aria-pressed={standalone} onClick={() => { setStandalone(true); select(''); adjust(false) }}>Standalone sale</button>
     </div>}
-    {standalone ? <label className="field">Item name<input value={name} required onChange={e => setName(e.target.value)} /></label> :
+    {standalone ? <><label className="field">Item name<input value={name} required onChange={e => setName(e.target.value)} /></label>
+      <label className="field">Item type<select value={itemType} disabled={!!record} onChange={e => setItemType(e.target.value as ItemType)}>
+        {itemTypes.map(type => <option key={type}>{type}</option>)}</select></label></> :
       item ? <div className="line"><strong>{item.name}</strong>{!record && !itemId &&
         <button type="button" className="text-button" onClick={() => { select(''); adjust(false) }}>Change item</button>}</div> :
       !record && <><label className="field">Search inventory<input value={query} onChange={e => search(e.target.value)} /></label>
