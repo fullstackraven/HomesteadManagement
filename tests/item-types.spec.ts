@@ -14,7 +14,7 @@ test('creates a supply item and keeps hidden equipment fields across type change
   await page.getByLabel('Replenishment threshold').fill('2')
   await page.screenshot({ path: info.outputPath('supply-details-mobile.png') })
   await page.getByRole('button', { name: 'Save changes' }).click()
-  await page.getByLabel('Search equipment').fill('Supply test item')
+  await page.getByLabel('Search inventory').fill('Supply test item')
   await page.getByRole('button', { name: 'Supply test item', exact: true }).click()
   await expect(page.getByLabel('Unit of measurement')).toHaveValue('Bags')
   await expect(page.getByLabel('Replenishment threshold')).toHaveValue('2')

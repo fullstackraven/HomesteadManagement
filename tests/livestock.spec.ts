@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 
 const base = '/HomesteadManagement/'
 const when = () => new Date(2026, 10, 30, 12)
-const search = (page: Page) => page.getByLabel('Search equipment')
+const search = (page: Page) => page.getByLabel('Search inventory')
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 async function create(page: Page, name: string, species: string, quantity: number, track: 'Individual' | 'Group') {

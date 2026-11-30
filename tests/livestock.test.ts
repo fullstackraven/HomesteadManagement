@@ -1,3 +1,4 @@
+import { inventoryMetrics } from '../src/inventoryMetrics'
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { randomUUID } from 'node:crypto'
@@ -74,19 +75,23 @@ it('applies livestock adjustments once, preserves financial and care history, an
     const base = { itemId: group.id, animalName: group.name, date, notes: '', modified: timestamp }
     const hatch: MovementRecord = { ...base, id: 'hatch', kind: 'movement', movement: 'Hatching', quantity: 4, adjusted: true }
     await db.saveLivestockRecord(hatch)
+    expect(inventoryMetrics((await db.read()).items).livestock).toEqual({ records: 1, animals: 16, species: 1 })
     await expect(db.saveLivestockRecord(hatch)).rejects.toThrow(/changed/)
     const sale = { itemId: group.id, itemName: group.name, itemType: group.type, date, price: 400,
       quantity: 3, buyer: '', notes: '', adjusted: true }
     await db.saveSale('flock-sale', sale)
+    expect(inventoryMetrics((await db.read()).items).livestock).toEqual({ records: 1, animals: 13, species: 1 })
     await db.saveLivestockRecord({ ...hatch, id: 'death', movement: 'Death', quantity: 1 })
     await db.saveLivestockRecord({ ...hatch, id: 'historical', movement: 'Butchering', quantity: 20, adjusted: false })
     expect((await db.items.get(group.id))?.quantity).toBe(12)
+    expect(inventoryMetrics((await db.read()).items).livestock).toEqual({ records: 1, animals: 12, species: 1 })
     const death = (await db.livestockRecords.get('death')) as MovementRecord
     await expect(db.saveLivestockRecord({ ...death, quantity: 200 }, death.modified)).rejects.toThrow(/stock/)
     expect(await db.livestockRecords.get('death')).toEqual(death)
 
     await db.recordPurchase({ item: ewe, create: false }, { date, quantity: 1, price: 5000, retailer: '', notes: '' }, true)
     await expect(db.recordPurchase({ item: ewe, create: false }, { date, quantity: 1, price: 5000, retailer: '', notes: '' }, true)).rejects.toThrow(/one unit/)
+    expect(inventoryMetrics((await db.read()).items)).toMatchObject({ ownedEntries: 2, livestock: { records: 2, animals: 13, species: 2 } })
     const breeding: BreedingRecord = { ...base, id: 'breeding', kind: 'breeding', itemId: ewe.id, animalName: ewe.name,
       expected: '2026-12-13', delivered: '', pregnancy: 'Confirmed', born: null, surviving: null, partner: '', partnerId: null }
     await db.saveLivestockRecord(breeding)
@@ -108,7 +113,7 @@ it('applies livestock adjustments once, preserves financial and care history, an
 
     const completeSale = await db.saveSale('ewe-sale', { ...sale, itemId: ewe.id, itemName: ewe.name, quantity: 1, price: 250 })
     expect((await db.items.get(ewe.id))?.livestock?.lifeStatus).toBe('Sold')
-    expect(livestockTotals((await db.read()).items)).toEqual({ animals: 12, species: 1 })
+    expect(livestockTotals((await db.read()).items)).toEqual({ records: 1, animals: 12, species: 1 })
     await db.removeSale(completeSale, true)
     expect((await db.items.get(ewe.id))?.livestock?.lifeStatus).toBe('Active')
     await db.removeItem(ewe)
@@ -142,6 +147,6 @@ it('records offspring into inventory only once and supports record-only births',
     const saved = (await db.livestockRecords.get(record.id)) as BreedingRecord
     await expect(db.saveLivestockRecord(saved, saved.modified, { kind: 'group', name: 'Lambs' })).rejects.toThrow(/already/)
     await db.saveLivestockRecord({ ...record, id: 'record-only' })
-    expect(livestockTotals((await db.read()).items)).toEqual({ animals: 3, species: 1 })
+    expect(inventoryMetrics((await db.read()).items).livestock).toEqual({ records: 3, animals: 3, species: 1 })
   } finally { await db.delete() }
 })

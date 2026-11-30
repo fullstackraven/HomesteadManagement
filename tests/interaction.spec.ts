@@ -115,7 +115,7 @@ test('swipe archive can be restored and populated swipe delete requires reassign
   await category.getByRole('button', { name: 'Delete', exact: true }).click()
   await category.getByRole('button', { name: 'Reassign and remove' }).click()
   await expect(category).toHaveCount(0)
-  await page.getByLabel('Search equipment').fill('claw hammer')
+  await page.getByLabel('Search inventory').fill('claw hammer')
   await expect(page.locator('#category-1').getByRole('checkbox', { name: 'Own Claw hammer' })).toBeVisible()
   await expect(page.getByText('0 / 528')).toBeVisible()
 })

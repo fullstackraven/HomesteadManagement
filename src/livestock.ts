@@ -60,8 +60,8 @@ export const activeLivestock = (item: Item) => item.type === 'Livestock' && !ite
 
 export function livestockTotals(items: Item[]) {
   const active = items.filter(activeLivestock)
-  return { animals: active.reduce((sum, item) => sum + (item.quantity ?? 0), 0),
-    species: new Set(active.flatMap(item => item.livestock?.species ? [item.livestock.species.trim().toLowerCase()] : [])).size }
+  return { records: active.length, animals: active.reduce((sum, item) => sum + (item.quantity ?? 0), 0),
+    species: new Set(active.map(item => item.livestock?.species.trim().toLowerCase()).filter(Boolean)).size }
 }
 
 export function movementDelta(record: MovementRecord) {
