@@ -63,7 +63,7 @@ function schedule(series: ManualEvent) {
     if (exception?.kind === 'complete') return { index, scheduledDate: exception.scheduledDate, event: exception.event,
       status: 'completed', completedDate: exception.completedDate, completionNotes: exception.completionNotes }
     if (exception?.kind === 'skip' && index < limit) {
-      return { index, scheduledDate: exception.scheduledDate, event: { ...eventFields(series), date: exception.scheduledDate }, status: 'skipped' }
+      return { index, scheduledDate: exception.scheduledDate, event: exception.event ?? { ...eventFields(series), date: exception.scheduledDate }, status: 'skipped' }
     }
     const scheduledDate = dateAt(index)
     if (!scheduledDate || exception?.kind === 'delete') return undefined

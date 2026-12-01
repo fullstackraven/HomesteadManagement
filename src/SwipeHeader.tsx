@@ -1,9 +1,18 @@
 import { useRef, useState, type ReactNode, type PointerEvent } from 'react'
 import { Archive, ArchiveRestore, Trash2 } from 'lucide-react'
 
-const width = 144
 export function SwipeHeader({ open, setOpen, archive, remove, archived, children }: {
   open: boolean; setOpen: (open: boolean) => void; archive: () => void; remove: () => void; archived: boolean; children: ReactNode
+}) {
+  const ArchiveIcon = archived ? ArchiveRestore : Archive
+  return <SwipeSurface open={open} setOpen={setOpen} actions={<>
+    <button onClick={archive} className="swipe-archive"><ArchiveIcon size={18} />{archived ? 'Restore' : 'Archive'}</button>
+    <button onClick={remove} className="swipe-delete"><Trash2 size={18} />Delete</button>
+  </>}>{children}</SwipeSurface>
+}
+
+export function SwipeSurface({ open, setOpen, actions, width = 144, children }: {
+  open: boolean; setOpen: (open: boolean) => void; actions: ReactNode; width?: number; children: ReactNode
 }) {
   const [drag, setDrag] = useState<number | null>(null)
   const gesture = useRef<{ id: number; x: number; y: number; start: number; horizontal: boolean } | null>(null)
@@ -34,16 +43,14 @@ export function SwipeHeader({ open, setOpen, archive, remove, archived, children
       setDrag(null)
     }
   }
-  const ArchiveIcon = archived ? ArchiveRestore : Archive
   return <div className="swipe-header">
-    <div className="swipe-actions" data-visible={open || drag !== null} inert={!open || drag !== null}>
-      <button onClick={archive} className="swipe-archive"><ArchiveIcon size={18} />{archived ? 'Restore' : 'Archive'}</button>
-      <button onClick={remove} className="swipe-delete"><Trash2 size={18} />Delete</button>
+    <div className="swipe-actions" style={{ width }} data-visible={open || drag !== null} inert={!open || drag !== null}>
+      {actions}
     </div>
     <div className={drag !== null ? 'swipe-surface dragging' : 'swipe-surface'} style={{ transform: offset ? `translateX(${offset}px)` : undefined }}
       onPointerDown={event => {
         suppressClick.current = false
-        if (!event.isPrimary || event.button !== 0 || (event.target instanceof Element && event.target.closest('[aria-haspopup="menu"]'))) return
+        if (!actions || !event.isPrimary || event.button !== 0 || (event.target instanceof Element && event.target.closest('[aria-haspopup="menu"]'))) return
         gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, start: open ? -width : 0, horizontal: false }
       }}
       onPointerMove={move} onPointerUp={event => end(event, false)} onPointerCancel={event => end(event, true)}

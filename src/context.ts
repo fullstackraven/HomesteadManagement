@@ -4,6 +4,7 @@ import type { Data, Item, Preferences } from './model'
 
 export type Context = {
   data: Data
+  errorNotice?: string
   run: (action: () => unknown | Promise<unknown>, message?: string) => Promise<boolean>
   preferences: (patch: Partial<Preferences>) => Promise<boolean>
   exportCsv: (items?: Item[]) => void

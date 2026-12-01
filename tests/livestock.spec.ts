@@ -84,7 +84,7 @@ test('tracks an individual purchase, weight, health, follow-up, recurring care a
   await expect(page.getByRole('button', { name: /Dec 2.*Follow-up: Hoof check/ })).toBeVisible()
   for (let index = 0; index < 6; index++) await button(page, 'Next month').click()
   await page.getByRole('button', { name: /^Wednesday, May 19, 2027/ }).click()
-  await expect(page.locator('.calendar-agenda').getByRole('button', { name: /Seasonal hoof check/ })).toBeVisible()
+  await expect(page.locator('.calendar-agenda').getByRole('button', { name: /^Seasonal hoof check/ })).toBeVisible()
 
   await open(page, 'Kunekune gilt #1')
   await button(page, 'Record a sale').click()

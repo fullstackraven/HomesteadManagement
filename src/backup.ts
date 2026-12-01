@@ -55,7 +55,7 @@ function validLegacyEvent(value: unknown): value is LegacyEvent {
 }
 function validException(value: unknown): value is OccurrenceException {
   return object(value) && boundedInteger(value.index, 0, 10_000_000) && validDate(value.scheduledDate) &&
-    (value.kind === 'delete' || value.kind === 'skip' ||
+    (value.kind === 'delete' || (value.kind === 'skip' && (value.event === undefined || validEventFields(value.event))) ||
       (validEventFields(value.event) && (value.kind === 'override' ||
         (value.kind === 'complete' && validDate(value.completedDate) && string(value.completionNotes)))))
 }
@@ -179,7 +179,7 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
   if (!livestockRecords.every(record => validLink(record.itemId) && (record.kind !== 'breeding' || validLink(record.partnerId)) &&
       (record.kind !== 'health' || (record.additionalAnimals ?? []).every(link => validLink(link.itemId)))) ||
-      !unique(livestockRecords.map(record => record.id)) || !events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) || !sales.every(s => validLink(s.itemId)) || !unique(sales.map(s => s.id)) ||
+      !unique(livestockRecords.map(record => record.id)) || !events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || !exception.event || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) || !sales.every(s => validLink(s.itemId)) || !unique(sales.map(s => s.id)) ||
       !unique(events.map(event => event.id)) || !unique(purchases.map(p => p.id)) || categoryIds.size !== categories.length || itemIds.size !== items.length ||
       !items.every(item => categoryIds.has(item.categoryId)) ||
       !services.every(s => object(s) && text(s.id) && validLink(s.itemId) && (s.itemId !== null || text(s.equipmentName)) && validDate(s.date) && string(s.notes) && amount(s.cost) && amount(s.hours)) ||
