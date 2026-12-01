@@ -1,3 +1,6 @@
+import { seasonalYear } from './seasonal/timing'
+import { defaultPlanner, type PlannerData } from './seasonal/model'
+import { annualStatus, validPlanner } from './seasonal/state'
 import { activeLivestock, departureStatus, livestockDefaults, livestockParent, movementDelta, type BirthDestination, type HealthRecord, type LivestockRecord, type LifeStatus } from './livestock'
 import type { Sale, SaleFields } from './sales'
 import Dexie, { type Table } from 'dexie'
@@ -10,7 +13,7 @@ import { itemTypeDefaults, newItem, initialData, localDate, normalizePurchaseInt
 export type PurchaseFields = Pick<PurchaseTransaction, 'date' | 'quantity' | 'price' | 'retailer' | 'notes'>
 type PurchaseTarget = { item: Item; create: boolean }
 
-interface Meta { id: 'inventory'; prefs: Preferences; deletedDefaults: string[] }
+interface Meta { id: 'inventory'; planner?: PlannerData; prefs: Preferences; deletedDefaults: string[] }
 export class InventoryDatabase extends Dexie {
   items!: Table<Item, string>
   categories!: Table<Category, string>
@@ -92,6 +95,8 @@ export class InventoryDatabase extends Dexie {
         snapshot.data.prefs.expandedSubcategories = []
         snapshot.data.prefs.showInactiveLivestock = false
       }))
+    this.version(10).upgrade(transaction => transaction.table<{ data: Data }>('recovery').toCollection()
+      .modify(snapshot => { snapshot.data.planner = defaultPlanner() }))
   }
 
   async read(): Promise<Data> {
@@ -102,7 +107,7 @@ export class InventoryDatabase extends Dexie {
       items.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }))
       categories.sort((a, b) => a.order - b.order)
       subcategories.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
-      return { items, categories, subcategories, services, events, purchases, sales, livestockRecords, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
+      return { planner: meta?.planner ?? defaultPlanner(), items, categories, subcategories, services, events, purchases, sales, livestockRecords, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
     })
   }
 
@@ -117,7 +122,7 @@ export class InventoryDatabase extends Dexie {
     await Promise.all([
       this.items.bulkPut(data.items), this.categories.bulkPut(data.categories), this.services.bulkPut(data.services),
       this.events.bulkPut(data.events), this.purchases.bulkPut(data.purchases), this.sales.bulkPut(data.sales), this.livestockRecords.bulkPut(data.livestockRecords), this.subcategories.bulkPut(data.subcategories),
-      this.meta.put({ id: 'inventory', prefs: data.prefs, deletedDefaults: data.deletedDefaults }),
+      this.meta.put({ id: 'inventory', prefs: data.prefs, planner: data.planner, deletedDefaults: data.deletedDefaults }),
     ])
   }
 
@@ -133,6 +138,16 @@ export class InventoryDatabase extends Dexie {
       const meta = await this.meta.get('inventory')
       if (!meta) throw new Error('Inventory has not initialized.')
       await this.meta.put({ ...meta, prefs: { ...meta.prefs, ...patch } })
+    })
+  }
+
+  async updatePlanner(change: (planner: PlannerData) => PlannerData) {
+    await this.transaction('rw', this.meta, async () => {
+      const meta = await this.meta.get('inventory')
+      if (!meta) throw new Error('Inventory has not initialized.')
+      const planner = change(meta.planner ?? defaultPlanner())
+      if (!validPlanner(planner, validDate)) throw new Error('Check the seasonal task or preference values.')
+      await this.meta.update('inventory', { planner })
     })
   }
 
@@ -214,9 +229,16 @@ export class InventoryDatabase extends Dexie {
   }
 
   async saveEvent(event: ManualEvent) {
-    await this.transaction('rw', this.events, this.items, async () => {
+    await this.transaction('rw', [this.events, this.items, this.meta], async () => {
       if (!validEvent(event)) throw new Error('Enter valid Calendar event details.')
       await this.validateEventLink(event)
+      if (event.seasonal) {
+        const planner = (await this.meta.get('inventory'))?.planner ?? defaultPlanner()
+        const linked = (await this.events.toArray()).filter(value => value.seasonal?.id === event.seasonal?.id)
+        if (annualStatus(planner, linked, event.seasonal.id, event.seasonal.year).status === 'Scheduled') {
+          throw new Error('A Calendar event is already scheduled for this recommendation and year.')
+        }
+      }
       await this.events.add(event)
     })
   }
@@ -234,7 +256,9 @@ export class InventoryDatabase extends Dexie {
         await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index),
           { kind: 'override', index, scheduledDate: current.scheduledDate, event: eventFields(draft) }] })
       } else if (scope === 'future' && index > 0 && series.recurrence) {
-        const successor = reviseSeries({ ...draft, id: crypto.randomUUID() }, series, index, scope)
+        const successor = reviseSeries({ ...draft, id: crypto.randomUUID(),
+          ...(series.seasonal && { seasonal: { ...series.seasonal, year: seasonalYear(draft.date) } }),
+        }, series, index, scope)
         await this.events.put({ ...series, cutoff: index, exceptions: series.exceptions.filter(e => e.index < index) })
         await this.events.add(successor)
         for (const exception of series.exceptions) if (exception.kind === 'complete' && exception.index > index) {
@@ -387,6 +411,11 @@ export class InventoryDatabase extends Dexie {
         }
       })
       await this.relinkEvents(current, null)
+      const planner = (await this.meta.get('inventory'))?.planner
+      if (planner?.custom.some(task => task.itemId === item.id)) {
+        await this.meta.update('inventory', { planner: { ...planner, custom: planner.custom.map(task =>
+          task.itemId === item.id ? { ...task, itemId: null } : task) } })
+      }
       await this.items.delete(item.id)
     })
   }

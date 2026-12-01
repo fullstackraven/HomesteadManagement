@@ -1,3 +1,5 @@
+import { currentSeason } from './seasonal/timing'
+import { periods, seasonDescriptions } from './seasonal/model'
 import { inventoryMetrics } from './inventoryMetrics'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CalendarDays, Check, ChevronRight, ClipboardList, ListChecks, ArrowLeftRight, type LucideIcon } from 'lucide-react'
@@ -11,6 +13,7 @@ import type { InventoryFocus } from './Inventory'
 import type { TransactionFocus } from './Transactions'
 
 type Props = {
+  seasonal: () => void
   inventory: (focus?: InventoryFocus) => void
   purchase: (mode?: TransactionFocus['mode']) => void
   calendar: (date?: string, eventId?: string) => void
@@ -46,7 +49,7 @@ function CoverageRing({ percent }: { percent: number }) {
   </svg>
 }
 
-export function Overview({ inventory, purchase, calendar }: Props) {
+export function Overview({ inventory, purchase, calendar, seasonal }: Props) {
   const { data } = useInventory()
   const [today, setToday] = useState(localDate)
   useEffect(() => {
@@ -58,6 +61,7 @@ export function Overview({ inventory, purchase, calendar }: Props) {
   const { activeEntries, ownedEntries, equipment, livestock, neededEntries, unreviewedEntries, essentialReview } = inventoryMetrics(data.items)
   const { planned, actual, estimate, revenue, net, incomplete } = finance(data, 'year', today)
   const essential = planned.filter(item => item.priority === 'Essential').length
+  const season = currentSeason(today, data.planner.preferences)
   const calendarStats = calendarAttention(data, today)
   return <div className="overview">
     <header className="overview-heading"><h1>Overview</h1>
@@ -115,6 +119,12 @@ export function Overview({ inventory, purchase, calendar }: Props) {
           <ChevronRight size={16} aria-hidden="true" />
         </button>
       </li>)}</ul> : <p className="overview-empty">Nothing scheduled in the next 30 days.</p>}
+      <div className="overview-season">
+        <small>{data.planner.preferences.automatic ? 'Estimated current season' : 'Current season · Manual'}</small>
+        <strong>{season.period}</strong>
+        <p className="muted">{seasonDescriptions[periods.indexOf(season.period)]}</p>
+        <button className="overview-link" onClick={seasonal}>View seasonal planner <ChevronRight size={16} aria-hidden="true" /></button>
+      </div>
     </Section>
   </div>
 }
