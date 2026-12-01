@@ -32,12 +32,12 @@ const scopes: Record<EventScope, string> = {
   one: 'This event only', future: 'This and future events', series: 'Entire series',
 }
 
-type EventFormProps = { date: string; animal?: Item; initial?: Partial<ManualEvent>; series?: ManualEvent; occurrence?: Occurrence; close: (savedDate?: string) => void }
+type EventFormProps = { standalone?: boolean; date: string; animal?: Item; initial?: Partial<ManualEvent>; series?: ManualEvent; occurrence?: Occurrence; close: (savedDate?: string) => void }
 
 export function EventForm(props: EventFormProps) {
   const [scope, setScope] = useState<EventScope>(props.series?.recurrence ? 'one' : 'series')
-  return <div className="panel">
-    <h2>{props.series ? 'Edit event' : 'New event'}</h2>
+  return <div className={props.standalone ? undefined : 'panel'}>
+    {!props.standalone && <h2>{props.series ? 'Edit event' : 'New event'}</h2>}
     {props.series?.recurrence && <Field label="Apply changes to"><select value={scope} onChange={e => setScope(e.target.value as EventScope)}>
       {Object.entries(scopes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select></Field>}

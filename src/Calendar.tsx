@@ -26,15 +26,31 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
   const busy = useRef(new Set<string>())
   const [pending, setPending] = useState<string[]>([])
   const [swipe, setSwipe] = useState('')
-  const [menu, setMenu] = useState('')
   const [recent, setRecent] = useState<CalendarEntry>()
   const recentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(recentTimer.current), [])
+  const editing = panel?.mode === 'edit'
+  const modal = !!panel && !editing
+  const calendarScroll = useRef<number | undefined>(undefined)
+  const editorTrigger = useRef<HTMLElement | null>(null)
+  const editorHeading = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    if (editing) {
+      editorHeading.current?.focus({ preventScroll: true })
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    } else if (!panel && calendarScroll.current !== undefined) {
+      const trigger = editorTrigger.current
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+      window.scrollTo({ top: calendarScroll.current, behavior: 'instant' })
+      calendarScroll.current = undefined
+      editorTrigger.current = null
+    }
+  }, [editing, panel])
   useLayoutEffect(() => {
     const dialog = panelRef.current
     if (dialog && !dialog.open) dialog.showModal()
     return () => dialog?.close()
-  }, [!!panel])
+  }, [modal])
   useEffect(() => {
     if (!swipe) return
     function outside(event: PointerEvent) {
@@ -83,6 +99,22 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
       setPending([...busy.current])
     }
   }
+  function editEvent(value: CalendarEntry) {
+    calendarScroll.current = window.scrollY
+    editorTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setSwipe('')
+    setPanel({ mode: 'edit', id: value.id })
+  }
+  function skipEvent(value: Extract<CalendarEntry, { source: 'manual' }>) {
+    setSwipe('')
+    return run(() => db.removeEvent(value.series.id, value.occurrence.index, 'one', true), 'Occurrence skipped.')
+  }
+  async function deleteEvent(value: Extract<CalendarEntry, { source: 'manual' }>) {
+    setSwipe('')
+    if (value.series.recurrence) setPanel({ mode: 'delete-event', id: value.id })
+    else if (confirm('Delete this event?') &&
+      await run(() => db.removeEvent(value.series.id, value.occurrence.index, 'one'), 'Event deleted.')) close()
+  }
   function row(value: CalendarEntry, showDate = false) {
     const Icon = icons[value.type]
     const key = (showDate ? 'upcoming:' : 'agenda:') + value.id
@@ -90,31 +122,20 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
     const actionable = manual?.occurrence.status === 'scheduled' || value.done && !!manual
     const show = (mode: 'details' | 'edit' | 'complete' | 'delete-event' | 'schedule') => {
       setSwipe('')
-      setMenu('')
       setPanel({ mode, id: value.id })
     }
-    const skip = manual?.series.recurrence && !value.done && manual.occurrence.status !== 'skipped' ? () => {
-      setSwipe('')
-      void run(() => db.removeEvent(manual.series.id, manual.occurrence.index, 'one', true), 'Occurrence skipped.')
-    } : undefined
-    const restore = manual?.occurrence.status === 'skipped' ? () => {
-      void run(() => db.reopenEvent(manual.series.id, manual.occurrence.index, manual.occurrence.scheduledDate), 'Occurrence restored.')
-    } : undefined
-    const remove = manual && !value.done ? () => {
-      setSwipe('')
-      if (manual.series.recurrence) show('delete-event')
-      else if (confirm('Delete this event?')) void run(() => db.removeEvent(manual.series.id, manual.occurrence.index, 'one'), 'Event deleted.')
-    } : undefined
+    const skip = manual?.series.recurrence && !value.done && manual.occurrence.status !== 'skipped'
+      ? () => void skipEvent(manual) : undefined
+    const remove = manual && !value.done ? () => void deleteEvent(manual) : undefined
     return <CalendarEventRow key={key} entry={value} showDate={showDate} status={status(value)}
       icon={<span className={'event-icon ' + typeClass(value.type)}><Icon size={16} aria-hidden="true" /></span>}
       busy={pending.includes(value.id)} edit={() => {
-        if (manual && !value.done && manual.occurrence.status !== 'skipped') show('edit')
+        if (manual && !value.done && manual.occurrence.status !== 'skipped') editEvent(value)
         else show(value.source === 'scheduled' && !value.projected ? 'schedule' : 'details')
       }}
-      details={() => show('details')} skip={skip} restore={restore} remove={remove}
+      skip={skip} remove={remove}
       toggle={actionable ? () => void toggleTask(value, showDate) : value.source === 'scheduled' && !value.projected ? () => show('complete') : undefined}
-      open={swipe === key} setOpen={open => { setSwipe(open ? key : ''); if (open) setMenu('') }}
-      menu={menu === key} setMenu={open => { setMenu(open ? key : ''); if (open) setSwipe('') }} />
+      open={swipe === key} setOpen={open => setSwipe(open ? key : '')} />
   }
   const equipment = entry && data.items.find(item => item.id === entry.itemId)
   const next = entry?.source === 'manual' && entry.series.recurrence
@@ -124,13 +145,28 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
   const animal = equipment ?? livestockLink
   const service = entry?.source === 'service' ? entry.service : undefined
   return <>
-    <div className="actions calendar-actions"><button className="primary calendar-new" onClick={() => setPanel({ mode: 'new' })}><Plus size={17} /> New Event</button></div>
-    {panel && <dialog ref={panelRef} className="calendar-dialog calendar-panel"
-      aria-label={panel.mode === 'edit' ? 'Edit event' : 'Calendar event panel'}
+    {editing && <section className="calendar-edit-page" aria-labelledby="calendar-edit-title">
+      <button className="text-button" onClick={() => close()}><ArrowLeft size={17} aria-hidden="true" /> Back to Calendar</button>
+      <h1 id="calendar-edit-title" ref={editorHeading} tabIndex={-1}>Edit event</h1>
+      {entry?.source === 'manual' ? <>
+        <EventForm date={entry.date} series={entry.series} occurrence={entry.occurrence} close={() => close()} standalone />
+        <details className="subsection">
+          <summary>Event actions</summary>
+          <div className="actions">
+            {entry.occurrence.status === 'scheduled' && <button className="secondary" onClick={() => setPanel({ mode: 'complete-event', id: entry.id })}>Record completion details</button>}
+            <button className="secondary" onClick={() => setPanel({ mode: 'details', id: entry.id })}>View event details</button>
+            {entry.series.recurrence && <button className="secondary" onClick={async () => {
+              if (await skipEvent(entry)) close()
+            }}>Skip occurrence</button>}
+            <button className="danger" onClick={() => void deleteEvent(entry)}>Delete event</button>
+          </div>
+        </details>
+      </> : <p>This event is no longer available.</p>}
+    </section>}
+    {modal && <dialog ref={panelRef} className="calendar-dialog calendar-panel" aria-label="Calendar event panel"
       onCancel={event => { event.preventDefault(); close() }}>
       {errorNotice && <p className="calendar-error" role="alert">{errorNotice}</p>}
       {panel.mode === 'new' && <EventForm date={date} close={close} />}
-      {panel.mode === 'edit' && entry?.source === 'manual' && <EventForm date={entry.date} series={entry.series} occurrence={entry.occurrence} close={() => close()} />}
       {panel.mode === 'complete-event' && entry?.source === 'manual' && <EventCompletionForm series={entry.series} occurrence={entry.occurrence} close={() => close()} />}
       {panel.mode === 'delete-event' && entry?.source === 'manual' && <DeleteEventForm series={entry.series} occurrence={entry.occurrence} close={() => close()} />}
       {panel.mode === 'schedule' && <ScheduleForm date={entry?.date ?? date} item={entry?.source === 'scheduled' ? entry.item : undefined} close={entry ? () => close() : close} />}
@@ -168,14 +204,13 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
           {entry.occurrence.completionNotes && <p className="event-notes">{entry.occurrence.completionNotes}</p>}
           {entry.done ? <button className="secondary" onClick={() => setPanel({ mode: 'complete-event', id: entry.id })}>Correct completion</button> : <div className="actions">
             {entry.occurrence.status === 'scheduled' && <button className="primary" onClick={() => setPanel({ mode: 'complete-event', id: entry.id })}>Mark complete</button>}
-            {entry.occurrence.status !== 'skipped' && <button className="secondary" onClick={() => setPanel({ mode: 'edit', id: entry.id })}>Edit event</button>}
-            {entry.series.recurrence && entry.occurrence.status !== 'skipped' && <button className="secondary" onClick={async () => {
-              if (await run(() => db.removeEvent(entry.series.id, entry.occurrence.index, 'one', true), 'Occurrence skipped.')) close()
+            {entry.occurrence.status !== 'skipped' && <button className="secondary" onClick={() => editEvent(entry)}>Edit event</button>}
+            {entry.occurrence.status === 'skipped' ? <button className="secondary" onClick={async () => {
+              if (await run(() => db.reopenEvent(entry.series.id, entry.occurrence.index, entry.occurrence.scheduledDate), 'Occurrence restored.')) close()
+            }}>Undo skip</button> : entry.series.recurrence && <button className="secondary" onClick={async () => {
+              if (await skipEvent(entry)) close()
             }}>Skip occurrence</button>}
-            <button className="danger" onClick={async () => {
-              if (entry.series.recurrence) setPanel({ mode: 'delete-event', id: entry.id })
-              else if (confirm('Delete this event?') && await run(() => db.removeEvent(entry.series.id, entry.occurrence.index, 'one'), 'Event deleted.')) close()
-            }}>Delete event</button>
+            <button className="danger" onClick={() => void deleteEvent(entry)}>Delete event</button>
           </div>}
         </>}
         {entry.source === 'scheduled' && entry.projected && <p className="muted">This date is projected from the equipment service interval.</p>}
@@ -189,7 +224,8 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
         {equipment && entry.source !== 'livestock' && <button className="secondary" onClick={() => { close(); openItem(equipment) }}>{equipment.type === 'Livestock' ? 'Open livestock' : 'Open equipment'}</button>}
       </div>}
     </dialog>}
-    <div inert={!!panel}>
+    <div hidden={editing} inert={modal}>
+      <div className="actions calendar-actions"><button className="primary calendar-new" onClick={() => setPanel({ mode: 'new' })}><Plus size={17} /> New Event</button></div>
       <div className="calendar-month line">
         <h2>{dateLabel(date, { month: 'long', year: 'numeric' })}</h2>
         <div className="calendar-controls">

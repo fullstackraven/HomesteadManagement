@@ -370,10 +370,15 @@ button.reorder-grip:active { cursor: grabbing }
 .calendar-toggle > span { display: grid; place-items: center; width: 22px; height: 22px; border: 2px solid var(--event-color); border-radius: 50% }
 .calendar-task-row[data-completed=true] .calendar-toggle > span { border-color: var(--accent); background: var(--accent); color: var(--bg) }
 .calendar-task-row[data-completed=true] strong { color: var(--muted); text-decoration: line-through }
-.calendar-task-row .swipe-surface { background: var(--surface) }
+.calendar-task-row .swipe-header { border-radius: 0 }
+.calendar-task-row .swipe-surface { background: var(--bg) }
 .swipe-skip { background: #855b25 }
 .calendar-dialog { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; width: min(560px, calc(100% - 24px)); box-sizing: border-box; padding: 16px; max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overscroll-behavior: contain; overflow: auto }
 .calendar-dialog::backdrop { background: #0008 }
 body:has(.calendar-dialog[open]) { overflow: hidden }
 .calendar-error { color: var(--danger); position: sticky; top: 0; background: var(--surface); z-index: 1 }
 body:has(.calendar-dialog[open]) .toast { visibility: hidden }
+main:has(.calendar-edit-page) > :is(h1, .seasonal-tabs) { display: none }
+.calendar-edit-page h1 { margin-block: 12px 20px }
+.calendar-edit-page input[type=date] { box-sizing: border-box; inline-size: 100%; min-inline-size: 0 }
+.calendar-edit-page input[type=date]::-webkit-date-and-time-value { text-align: start; min-inline-size: 0 }
