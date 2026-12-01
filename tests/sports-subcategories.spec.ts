@@ -16,7 +16,7 @@ test('finds and manages default sports subcategories on a narrow screen', async 
   await expect(page.getByRole('combobox', { name: 'Subcategory', exact: true })).toHaveValue('default-sports-fishing')
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
-  await page.getByRole('button', { name: 'Clear search' }).click()
+  await expect(search).toHaveValue('')
   const sports = page.getByRole('button', { name: /^Hunting, Fishing & Shooting Sports/ })
   await expect(sports).toHaveAttribute('aria-expanded', 'false')
   await sports.click()
