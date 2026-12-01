@@ -61,7 +61,7 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
   const animal = equipment ?? livestockLink
   const service = entry?.source === 'service' ? entry.service : undefined
   return <>
-    <div className="title-line"><h1>Calendar</h1><button className="primary calendar-new" onClick={() => setPanel({ mode: 'new' })}><Plus size={17} /> New Event</button></div>
+    <div className="actions calendar-actions"><button className="primary calendar-new" onClick={() => setPanel({ mode: 'new' })}><Plus size={17} /> New Event</button></div>
     {panel && <section ref={panelRef} tabIndex={-1} className="calendar-panel" aria-label="Calendar event panel">
       {panel.mode === 'new' && <EventForm date={date} close={close} />}
       {panel.mode === 'edit' && entry?.source === 'manual' && <EventForm date={date} series={entry.series} occurrence={entry.occurrence} close={close} />}

@@ -1,3 +1,4 @@
+import { SeasonalPreferencesForm } from './seasonal/Preferences'
 import { useEffect, useState } from 'react'
 import { downloadBackup, parseBackup } from './backup'
 import { useInventory } from './context'
@@ -43,6 +44,7 @@ export function Settings({ offlineReady }: { offlineReady: boolean }) {
   }
   return <>
     <h1>Settings</h1>
+    <SeasonalPreferencesForm />
     <section className="panel"><h2>Appearance</h2><div className="segmented" role="group" aria-label="Appearance">{(['Light', 'Dark', 'System'] as const).map(value =>
       <button key={value} aria-pressed={prefs.appearance === value} onClick={() => void preferences({ appearance: value })}>{value}</button>)}</div></section>
     <section className="panel"><h2>Inventory preferences</h2><div className="form-grid">

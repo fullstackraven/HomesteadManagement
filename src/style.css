@@ -340,3 +340,24 @@ button.reorder-grip:active { cursor: grabbing }
 .livestock-group .equipment-list { padding-inline-start: 12px }
 .livestock-inactive { border-block-start: 1px solid var(--line); padding-block-start: 5px }
 .subcategory-editor { min-width: 0 }
+
+.seasonal-tabs { margin-bottom: 14px }
+.calendar-actions { justify-content: flex-end }
+.seasonal-planner h2 { margin-block: 3px 0 }
+.seasonal-planner .search, .seasonal-area { margin-block: 8px; width: 100% }
+.seasonal-period select { flex: 1; min-width: 0 }
+.seasonal-year { justify-content: flex-end; color: var(--muted); font-size: .85rem }
+.seasonal-group { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px }
+.seasonal-group h2 { display: flex; align-items: center; gap: 8px }
+.seasonal-group h2 svg { color: var(--accent) }
+.seasonal-group .history-row { padding-block: 8px }
+.seasonal-group .history-row[aria-expanded=true] > svg { transform: rotate(90deg) }
+.seasonal-detail { overflow-wrap: anywhere }
+.overview-season { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px }
+.overview-season > strong { display: block }
+.overview-season p { margin: 4px 0; font-size: .85rem }
+.seasonal-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.seasonal-period select, .seasonal-area {
+  min-height: 44px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 0 10px; font-size: 1rem
+}

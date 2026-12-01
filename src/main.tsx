@@ -15,11 +15,15 @@ import { localDate, pages, type Data, type Item, type Page, type Preferences } f
 import { db } from './storage'
 import './style.css'
 
+const SeasonalPlanner = lazy(() => import('./seasonal/Planner').then(module => ({ default: module.SeasonalPlanner })))
 const Transactions = lazy(() => import('./Transactions').then(module => ({ default: module.Transactions })))
 const icons = [LayoutGrid, ClipboardList, ArrowLeftRight, CalendarDays, SettingsIcon]
-const route = () => location.hash.toLowerCase() === '#purchases' ? 'Transactions' : pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
+const plannerHash = '#seasonal-planner'
+const route = () => location.hash.toLowerCase() === plannerHash ? 'Calendar' : location.hash.toLowerCase() === '#purchases' ? 'Transactions' : pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
 
 function App() {
+  const [seasonal, setSeasonal] = useState(() => location.hash.toLowerCase() === plannerHash)
+  const [plannerVisited, setPlannerVisited] = useState(seasonal)
   const [calendarDate, selectCalendarDate] = useState(localDate)
   const [calendarEvent, setCalendarEvent] = useState<string>()
   const [stored, setData] = useState<Data>()
@@ -54,7 +58,7 @@ function App() {
     }).catch(fail)
     const hashChanged = () => {
       const next = route()
-      if (next) { setPage(next); setFocus({}); setTransactionFocus(undefined); setCalendarEvent(undefined) }
+      if (next) { setSeasonal(location.hash.toLowerCase() === plannerHash); if (location.hash.toLowerCase() === plannerHash) setPlannerVisited(true); setPage(next); setFocus({}); setTransactionFocus(undefined); setCalendarEvent(undefined) }
     }
     window.addEventListener('hashchange', hashChanged)
     return () => { active = false; unsubscribe?.(); window.removeEventListener('hashchange', hashChanged) }
@@ -97,8 +101,10 @@ function App() {
       return false
     }
   }
-  function navigate(next: Page, nextFocus: InventoryFocus = {}) {
-    const hash = '#' + next.toLowerCase()
+  function navigate(next: Page, nextFocus: InventoryFocus = {}, planner = false) {
+    setSeasonal(planner)
+    if (planner) setPlannerVisited(true)
+    const hash = planner ? plannerHash : '#' + next.toLowerCase()
     if (location.hash !== hash) history.pushState(null, '', hash)
     setFocus(nextFocus)
     setCalendarEvent(undefined)
@@ -169,7 +175,7 @@ function App() {
         {shownItem ? <Details key={shownItem.id + (shownItem.type === 'Livestock' ? [shownItem.modified, shownItem.quantity, shownItem.livestock?.lifeStatus].join(':') : '')}
           item={shownItem} recordFocus={recordFocus} close={closeDetails} replace={setItem} /> :
           page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} /> :
-          page === 'Overview' ? <Overview inventory={focus => navigate('Inventory', focus)} purchase={mode => {
+          page === 'Overview' ? <Overview seasonal={() => navigate('Calendar', {}, true)} inventory={focus => navigate('Inventory', focus)} purchase={mode => {
             navigate('Transactions')
             if (mode) setTransactionFocus({ mode, itemId: '' })
           }} calendar={(date, eventId) => {
@@ -177,7 +183,19 @@ function App() {
             if (date) selectCalendarDate(date)
             setCalendarEvent(eventId)
           }} /> :
-          page === 'Transactions' ? <Suspense fallback={<p role="status">Opening transactions…</p>}><Transactions key={JSON.stringify(transactionFocus)} focus={transactionFocus} /></Suspense> : page === 'Calendar' ? <Calendar key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /> : <Settings offlineReady={offlineReady} />}
+          page === 'Transactions' ? <Suspense fallback={<p role="status">Opening transactions…</p>}><Transactions key={JSON.stringify(transactionFocus)} focus={transactionFocus} /></Suspense> : page === 'Calendar' ? <>
+            <h1>Calendar</h1>
+            <div className="segmented seasonal-tabs" aria-label="Calendar views" role="group">
+              <button aria-pressed={!seasonal} onClick={() => navigate('Calendar')}>Calendar</button>
+              <button aria-pressed={seasonal} onClick={() => navigate('Calendar', {}, true)}>Seasonal Planner</button>
+            </div>
+            <div hidden={seasonal}><Calendar key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /></div>
+            <div hidden={!seasonal}>{plannerVisited && <Suspense fallback={<p role="status">Opening Seasonal Planner…</p>}><SeasonalPlanner openEvent={(date, eventId) => {
+              navigate('Calendar')
+              selectCalendarDate(date)
+              setCalendarEvent(eventId)
+            }} /></Suspense>}</div>
+          </> : <Settings offlineReady={offlineReady} />}
       </main>
       {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
         const Icon = icons[index]

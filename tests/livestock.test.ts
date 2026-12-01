@@ -225,3 +225,22 @@ it('opens version 8 data and backups without creating livestock groups or assign
     expect(parseBackup(JSON.stringify(backup(recovery))).subcategories).toEqual([])
   } finally { await db.delete() }
 })
+
+it('writes planner data atomically and blocks accidental duplicate Calendar bookings', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    await db.updatePlanner(planner => ({ ...planner, notes: { 'freeze-water': 'Check the trough' } }))
+    const event: ManualEvent = { id: 'seasonal-first', title: 'Seasonal water check', type: 'Other', date: '2026-12-01',
+      seasonal: { id: 'freeze-water', year: 2027 }, itemId: null, equipmentName: '', notes: '',
+      cutoff: null, recurrence: null, anchorDay: 1, exceptions: [] }
+    await db.saveEvent(event)
+    await expect(db.saveEvent({ ...event, id: 'seasonal-duplicate' })).rejects.toThrow(/already scheduled/)
+    await db.removeEvent(event.id, 0, 'one')
+    await db.saveEvent({ ...event, id: 'seasonal-replacement' })
+    const state = await db.read()
+    expect(state.planner.notes).toEqual({ 'freeze-water': 'Check the trough' })
+    expect(state.events.map(row => row.id)).toEqual(['seasonal-replacement'])
+    expect(parseBackup(JSON.stringify(backup(state)))).toEqual(state)
+  } finally { await db.delete() }
+})

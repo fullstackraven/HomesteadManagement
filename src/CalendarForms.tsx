@@ -32,7 +32,7 @@ const scopes: Record<EventScope, string> = {
   one: 'This event only', future: 'This and future events', series: 'Entire series',
 }
 
-type EventFormProps = { date: string; animal?: Item; series?: ManualEvent; occurrence?: Occurrence; close: (savedDate?: string) => void }
+type EventFormProps = { date: string; animal?: Item; initial?: Partial<ManualEvent>; series?: ManualEvent; occurrence?: Occurrence; close: (savedDate?: string) => void }
 
 export function EventForm(props: EventFormProps) {
   const [scope, setScope] = useState<EventScope>(props.series?.recurrence ? 'one' : 'series')
@@ -45,9 +45,9 @@ export function EventForm(props: EventFormProps) {
   </div>
 }
 
-function EventEditor({ date, animal, series, occurrence, scope, close }: EventFormProps & { scope: EventScope }) {
+function EventEditor({ date, animal, initial, series, occurrence, scope, close }: EventFormProps & { scope: EventScope }) {
   const { data, run } = useInventory()
-  const event = scope === 'series' ? series : occurrence?.event
+  const event = (scope === 'series' ? series : occurrence?.event) ?? initial
   const rule = series?.recurrence
   const [itemId, setItemId] = useState(event?.itemId ?? animal?.id ?? null)
   const [type, setType] = useState(event?.type ?? (animal ? 'Livestock care' : 'Other'))
@@ -83,8 +83,8 @@ function EventEditor({ date, animal, series, occurrence, scope, close }: EventFo
     const fields = new FormData(e.currentTarget)
     const next: ManualEvent = {
       id: series?.id ?? crypto.randomUUID(), title: String(fields.get('title')).trim(), type, date: start,
-      notes: String(fields.get('notes')), itemId, equipmentName: item?.name ?? (event?.itemId === null ? event.equipmentName : ''),
-      recurrence, anchorDay, cutoff: null, exceptions: [],
+      notes: String(fields.get('notes')), itemId, equipmentName: item?.name ?? (event?.itemId === null ? (event.equipmentName ?? '') : ''),
+      recurrence, anchorDay, cutoff: null, exceptions: [], ...((series?.seasonal ?? initial?.seasonal) && { seasonal: series?.seasonal ?? initial?.seasonal }),
     }
     setBusy(true)
     try {

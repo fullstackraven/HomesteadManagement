@@ -1,3 +1,5 @@
+import { defaultPlanner } from './seasonal/model'
+import { validPlanner, validSeasonYear } from './seasonal/state'
 import { livestockParent, acquisitions, healthTypes, lifeStatuses, livestockDefaults, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
 import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item, type Category, type Subcategory } from './model'
 
@@ -6,7 +8,7 @@ import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 9
+const schemaVersion = 10
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -62,6 +64,7 @@ export function validEvent(value: unknown): value is ManualEvent {
       (value.cutoff !== null && !boundedInteger(value.cutoff, 0, 10_000_000)) ||
       !Array.isArray(value.exceptions) || !value.exceptions.every(validException) ||
       !unique(value.exceptions.map(exception => exception.index))) return false
+  if (value.seasonal !== undefined && (!object(value.seasonal) || !text(value.seasonal.id) || !validSeasonYear(value.seasonal.year))) return false
   const rule = value.recurrence
   return (rule === null || (object(rule) && validInterval(rule) && members(['scheduled', 'completion'], rule.basis) &&
     (rule.until === '' || (string(rule.until) && validDate(rule.until) && string(value.date) && rule.until >= value.date)) &&
@@ -114,7 +117,7 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
 
 export function parseBackup(source: string): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt } = data
   const prefs = object(data.prefs) ? {
     ...(data.schemaVersion < 9 ? { expandedSubcategories: [], showInactiveLivestock: false } : {}),
@@ -125,6 +128,8 @@ export function parseBackup(source: string): Data {
     object(group) && text(group.id) && text(group.parentId) && text(group.name) && integer(group.order))) {
     throw new Error('The backup contains invalid livestock subcategories.')
   }
+  const planner = data.schemaVersion >= 10 ? data.planner : defaultPlanner()
+  if (!validPlanner(planner, validDate)) throw new Error('The backup contains invalid Seasonal Planner records.')
   const livestockRecords = data.schemaVersion >= 8 ? data.livestockRecords : []
   if (!Array.isArray(livestockRecords) || !livestockRecords.every(validLivestockRecord)) throw new Error('The backup contains invalid livestock records.')
   const sales = data.schemaVersion >= 6 ? data.sales : []
@@ -175,7 +180,7 @@ export function parseBackup(source: string): Data {
       (prefs.lastBackup !== '' && !iso(prefs.lastBackup)) || !integer(prefs.reminder) || Number(prefs.reminder) > 3650) {
     throw new Error('The backup contains invalid preferences.')
   }
-  return { items: synchronizePurchaseSummaries(items, purchases), categories, subcategories, services, events, purchases, sales, livestockRecords, deletedDefaults, prefs } as Data
+  return { planner: { ...planner, custom: planner.custom.map(task => task.itemId && !itemIds.has(task.itemId) ? { ...task, itemId: null } : task) }, items: synchronizePurchaseSummaries(items, purchases), categories, subcategories, services, events, purchases, sales, livestockRecords, deletedDefaults, prefs } as Data
 }
 
 export function download(content: string, filename: string, type: string) {
