@@ -256,6 +256,11 @@ it('completes only the chosen fixed occurrences, once each, without moving the s
   expect(occurrenceAt(series, 0)).toMatchObject({ scheduledDate: '2024-01-31', completedDate: '2024-02-02' })
   expect(occurrenceAt(series, 1)).toMatchObject({ scheduledDate: '2024-02-29', completedDate: '2024-02-01' })
   expect(occurrenceAt(series, 2)?.event.date).toBe('2024-03-31')
+  await db.reopenEvent(manual.id, 0, '2024-01-31')
+  const reopened = (await db.read()).events[0]
+  expect(occurrenceAt(reopened, 0)?.status).toBe('scheduled')
+  expect(occurrenceAt(reopened, 1)?.status).toBe('completed')
+  expect(occurrenceAt(reopened, 2)?.scheduledDate).toBe('2024-03-31')
 })
 
 it('projects completion-based dates, blocks future completions and safely recalculates corrections', async () => {

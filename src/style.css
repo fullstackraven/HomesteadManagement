@@ -361,3 +361,19 @@ button.reorder-grip:active { cursor: grabbing }
   min-height: 44px; background: var(--surface); color: var(--text);
   border: 1px solid var(--line); border-radius: var(--radius); padding: 0 10px; font-size: 1rem
 }
+
+.calendar-task-line { display: flex; align-items: center; gap: 5px; padding: 2px 0 }
+.calendar-task-line .calendar-event { min-height: 44px; overflow-wrap: anywhere }
+.calendar-task-line .calendar-event > svg { flex: none }
+.calendar-task-line .event-icon { margin-inline: 5px }
+.calendar-toggle { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent }
+.calendar-toggle > span { display: grid; place-items: center; width: 22px; height: 22px; border: 2px solid var(--event-color); border-radius: 50% }
+.calendar-task-row[data-completed=true] .calendar-toggle > span { border-color: var(--accent); background: var(--accent); color: var(--bg) }
+.calendar-task-row[data-completed=true] strong { color: var(--muted); text-decoration: line-through }
+.calendar-task-row .swipe-surface { background: var(--surface) }
+.swipe-skip { background: #855b25 }
+.calendar-dialog { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; width: min(560px, calc(100% - 24px)); box-sizing: border-box; padding: 16px; max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overscroll-behavior: contain; overflow: auto }
+.calendar-dialog::backdrop { background: #0008 }
+body:has(.calendar-dialog[open]) { overflow: hidden }
+.calendar-error { color: var(--danger); position: sticky; top: 0; background: var(--surface); z-index: 1 }
+body:has(.calendar-dialog[open]) .toast { visibility: hidden }

@@ -334,6 +334,28 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
+  async reopenEvent(id: string, index: number, expectedDate: string) {
+    await this.transaction('rw', [this.events, this.livestockRecords], async () => {
+      const series = await this.events.get(id)
+      const current = series && occurrenceAt(series, index)
+      if (!series || !current || (current.status !== 'completed' && current.status !== 'skipped') || current.scheduledDate !== expectedDate) {
+        throw new Error('This completion has changed. Reopen the event to try again.')
+      }
+      if (current.status === 'completed' && await this.livestockRecords.get('care-completion:' + id + ':' + index)) {
+        throw new Error('This completion has a livestock health record. Open the event to correct the completion details.')
+      }
+      const pending = { ...series, exceptions: series.exceptions.filter(exception => exception.index !== index) }
+      const original = occurrenceAt(pending, index)
+      if (!original || (current.status === 'completed' && original.status !== 'scheduled') || original.scheduledDate !== expectedDate) {
+        throw new Error('Later completions or schedule changes prevent reopening this occurrence.')
+      }
+      if (JSON.stringify(original.event) !== JSON.stringify(current.event)) {
+        pending.exceptions.push({ kind: 'override', index, scheduledDate: expectedDate, event: current.event })
+      }
+      await this.events.put(pending)
+    })
+  }
+
   async removeEvent(id: string, index: number, scope: EventScope, skip = false) {
     await this.transaction('rw', this.events, async () => {
       const series = await this.events.get(id)
@@ -343,7 +365,8 @@ export class InventoryDatabase extends Dexie {
       if (!series.recurrence && !series.exceptions.length) { await this.events.delete(id); return }
       if (scope === 'one') {
         await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index),
-          { kind: skip ? 'skip' : 'delete', index, scheduledDate: current.scheduledDate }] })
+          skip ? { kind: 'skip', index, scheduledDate: current.scheduledDate, event: current.event }
+            : { kind: 'delete', index, scheduledDate: current.scheduledDate }] })
       } else {
         const cutoff = scope === 'series' ? 0 : index
         await this.events.put({ ...series, cutoff, exceptions: series.exceptions.filter(e => e.kind === 'complete' || e.index < cutoff) })
@@ -355,9 +378,9 @@ export class InventoryDatabase extends Dexie {
     const reassign = <T extends EventFields>(event: T): T => event.itemId === previous.id
       ? { ...event, itemId: destination?.id ?? null, equipmentName: destination?.name ?? previous.name } : event
     const changed = (await this.events.toArray()).filter(series => series.itemId === previous.id ||
-      series.exceptions.some(exception => 'event' in exception && exception.event.itemId === previous.id))
+      series.exceptions.some(exception => 'event' in exception && exception.event?.itemId === previous.id))
     await this.events.bulkPut(changed.map(series => ({
-      ...reassign(series), exceptions: series.exceptions.map(exception => 'event' in exception
+      ...reassign(series), exceptions: series.exceptions.map(exception => 'event' in exception && exception.event
         ? { ...exception, event: reassign(exception.event) } : exception),
     })))
   }

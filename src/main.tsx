@@ -113,6 +113,7 @@ function App() {
     window.scrollTo(0, 0)
   }
   function openItem(next: Item, returnTo?: TransactionFocus, focus?: string) {
+    if (page === 'Calendar') setCalendarEvent(undefined)
     if (returnTo) setTransactionFocus(returnTo)
     setRecordFocus(focus)
     scrollBeforeDetails = window.scrollY
@@ -147,7 +148,7 @@ function App() {
     await db.preferences({ lastBackup })
   }, 'Backup download started.')
   return <AppContext.Provider value={{
-    data, run, openItem, toggleOwnership,
+    data, run, openItem, toggleOwnership, errorNotice: notice.error ? notice.text : undefined,
     openTransactions: (focus: TransactionFocus) => {
       setItem(undefined)
       navigate('Transactions')
