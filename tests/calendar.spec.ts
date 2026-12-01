@@ -317,6 +317,7 @@ test('keeps task rows flat, swipes actions, and edits on a standalone page', asy
   await expect(day).toHaveAttribute('aria-pressed', 'true')
   await agenda(page).getByRole('button', { name: 'Reopen Check the gate' }).click()
   await expect(complete).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss message' }).click()
   const row = agenda(page).locator('.calendar-task-row')
   const title = row.locator('.calendar-event')
   const filter = page.getByRole('combobox', { name: 'Filter event types' })
@@ -346,7 +347,12 @@ test('keeps task rows flat, swipes actions, and edits on a standalone page', asy
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(390)
     await page.screenshot({ path: info.outputPath('calendar-editor-' + theme + '.png') })
   }
-  await editor.getByRole('button', { name: 'Cancel' }).click()
+  const cancel = editor.getByRole('button', { name: 'Cancel' })
+  await cancel.scrollIntoViewIfNeeded()
+  const cancelBox = (await cancel.boundingBox())!
+  const dockBox = (await page.getByRole('navigation').boundingBox())!
+  expect(cancelBox.y + cancelBox.height).toBeLessThanOrEqual(dockBox.y)
+  await cancel.click()
   await expect(title).toContainText('Check the gate')
   await expect(filter).toHaveValue('Inspection')
   await expect(day).toHaveAttribute('aria-pressed', 'true')
