@@ -3,6 +3,9 @@ import { initialData, newItem, type Item } from '../src/model'
 
 export function reportedInventory() {
   const data = initialData()
+  data.categories = data.categories.filter(category => category.id !== 'category-21')
+  data.items = data.items.filter(item => item.categoryId !== 'category-21')
+  data.subcategories = []
   const category = { id: 'livestock', name: 'Livestock', archived: false, order: data.categories.length }
   data.categories.push(category)
   data.prefs.expanded.push(category.id)

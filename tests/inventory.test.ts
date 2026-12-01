@@ -1,3 +1,5 @@
+import { reportedInventory } from './inventoryMetrics.fixture'
+import { legacyCatalogFixture } from './legacyCatalog.fixture'
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { randomUUID } from 'node:crypto'
@@ -36,11 +38,11 @@ afterEach(async () => {
 describe('Catalog and statistics', () => {
   it('creates the complete catalog with stable, distinct IDs and blank personal data', () => {
     const data = initialData()
-    expect(data.categories).toHaveLength(20)
-    expect(data.items).toHaveLength(528)
+    expect(data.categories).toHaveLength(21)
+    expect(data.items).toHaveLength(674)
     expect(data.categories.map(category => data.items.filter(item => item.categoryId === category.id).length))
-      .toEqual([24, 39, 26, 31, 31, 28, 34, 18, 29, 24, 28, 23, 27, 21, 27, 22, 18, 20, 19, 39])
-    expect(new Set(data.items.map(item => item.id)).size).toBe(528)
+      .toEqual([24, 39, 26, 31, 31, 28, 34, 18, 29, 24, 28, 23, 27, 21, 27, 22, 18, 20, 19, 39, 146])
+    expect(new Set(data.items.map(item => item.id)).size).toBe(674)
     expect(data.items.map(item => item.id)).toEqual(initialData().items.map(item => item.id))
     expect(data.items.every(item => !item.plannedPurchase && item.status === 'Unreviewed' && item.quantity === null && item.desired === null && item.purchasePrice === null)).toBe(true)
   })
@@ -77,11 +79,11 @@ describe('IndexedDB and exports', () => {
     const reopened = database(first.name)
     await reopened.initialize()
     const data = await reopened.read()
-    expect(data.items).toHaveLength(527)
+    expect(data.items).toHaveLength(673)
     expect(data.deletedDefaults).toEqual([removed.id])
     expect(data.items.find(item => item.id === retained.id)).toMatchObject({ status: 'Owned', quantity: 4, notes: 'Test only' })
     await reopened.restoreCatalog()
-    expect((await reopened.read()).items).toHaveLength(528)
+    expect((await reopened.read()).items).toHaveLength(674)
     expect((await reopened.items.get(retained.id))?.quantity).toBe(4)
   })
   it('reassigns equipment before deleting a category and rejects an invalid destination', async () => {
@@ -90,8 +92,8 @@ describe('IndexedDB and exports', () => {
     await expect(db.removeCategory('category-1', 'category-1')).rejects.toThrow()
     await db.removeCategory('category-1', 'category-2')
     const data = await db.read()
-    expect(data.categories).toHaveLength(19)
-    expect(data.items).toHaveLength(528)
+    expect(data.categories).toHaveLength(20)
+    expect(data.items).toHaveLength(674)
     expect(data.items.filter(item => item.categoryId === 'category-2')).toHaveLength(63)
   })
   it('merges duplicate equipment, retains the source and transfers its service history', async () => {
@@ -144,7 +146,7 @@ describe('IndexedDB and exports', () => {
 
 
 it('updates a real version 1 database and normalizes legacy downloads without inferring intent', async () => {
-  const { events, purchases, ...now } = initialData()
+  const { events, purchases, ...now } = legacyCatalogFixture()
   expect(events).toEqual([])
   expect(purchases).toEqual([])
   const [item, removed] = now.items
@@ -168,12 +170,17 @@ it('updates a real version 1 database and normalizes legacy downloads without in
     id: 'legacy-current:' + item.id, itemId: item.id, equipmentName: item.name, categoryName: now.categories[0].name,
     date: legacyItem.purchaseDate, price: legacyItem.purchasePrice, quantity: null, retailer: '', notes: '', recordedAt: '',
   }] }
-  expect(await db.read()).toEqual(expected)
+  const upgraded = await db.read()
+  expect({ ...upgraded, sportsCatalogApplied: undefined, items: upgraded.items.filter(item => !item.id.startsWith('default-21-')),
+    categories: upgraded.categories.filter(category => category.id !== 'category-21'), subcategories: [] }).toEqual(expected)
+  expect(upgraded.subcategories).toHaveLength(7)
   expect((await db.recovery.get('latest'))?.data).toEqual(expected)
   const imported = parseBackup(JSON.stringify({ ...legacy, schemaVersion: 1, exportedAt: item.created }))
   expect(imported).toEqual(expected)
   await db.replace(imported)
-  expect(parseBackup(JSON.stringify(backup(await db.read())))).toEqual(expected)
+  const restored = parseBackup(JSON.stringify(backup(await db.read())))
+  expect(restored.items.find(value => value.id === item.id)).toEqual(expected.items[0])
+  expect(restored.subcategories).toHaveLength(7)
   await db.restoreCatalog()
   expect(shopping((await db.read()).items)).toEqual([])
 })
@@ -194,7 +201,7 @@ it('migrates version 2 records and calendar-free recovery snapshots', async () =
   const name = randomUUID()
   const old = new Dexie(name)
   old.version(2).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId', meta: 'id', recovery: 'id' })
-  const { events, purchases, ...data } = initialData()
+  const { events, purchases, ...data } = legacyCatalogFixture()
   data.items[0].plannedPurchase = true
   await old.table('items').bulkPut(data.items)
   await old.table('categories').bulkPut(data.categories)
@@ -204,7 +211,10 @@ it('migrates version 2 records and calendar-free recovery snapshots', async () =
   const db = database(name)
   await db.initialize()
   const expected = { ...data, events, purchases }
-  expect(await db.read()).toEqual(expected)
+  const upgraded = await db.read()
+  expect({ ...upgraded, sportsCatalogApplied: undefined, items: upgraded.items.filter(item => !item.id.startsWith('default-21-')),
+    categories: upgraded.categories.filter(category => category.id !== 'category-21'), subcategories: [] }).toEqual(expected)
+  expect(upgraded.subcategories).toHaveLength(7)
   expect((await db.recovery.get('latest'))?.data).toEqual(expected)
   expect(parseBackup(JSON.stringify({ ...data, schemaVersion: 2, exportedAt: new Date().toISOString() }))).toEqual(expected)
 })
@@ -302,7 +312,7 @@ it('migrates v3 pending roots independently and keeps historical predecessors in
   const name = randomUUID()
   const old = new Dexie(name)
   old.version(3).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId', meta: 'id', recovery: 'id', events: 'id,itemId', purchases: 'id,itemId' })
-  const { events: _, ...data } = initialData()
+  const { events: _, ...data } = legacyCatalogFixture()
   const legacy: LegacyEvent[] = [
     { id: 'complete', title: 'Same title', type: 'Maintenance', date: '2026-05-19', notes: '', itemId: data.items[0].id,
       equipmentName: data.items[0].name, completedDate: '2026-05-20', recurrence: { unit: 'months', step: 6 }, anchorDay: 19 },
@@ -320,7 +330,7 @@ it('migrates v3 pending roots independently and keeps historical predecessors in
   const db = database(name)
   await db.initialize()
   const actual = await db.read()
-  expect(actual.items).toEqual(data.items)
+  expect(actual.items.filter(item => !item.id.startsWith('default-21-'))).toEqual(data.items)
   expect(actual.events).toHaveLength(3)
   expect(occurrenceAt(actual.events[0], 0)?.completedDate).toBe('2026-05-20')
   expect(occurrenceAt(actual.events[0], 1)).toBeUndefined()
@@ -399,7 +409,7 @@ it('migrates existing purchase summaries and history without fabricating quantit
   const old = new Dexie(name)
   old.version(4).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId', meta: 'id',
     recovery: 'id', events: 'id,itemId', purchases: 'id,itemId' })
-  const { purchases: _, ...data } = initialData()
+  const { purchases: _, ...data } = legacyCatalogFixture()
   const item = data.items[0]
   Object.assign(item, { purchaseDate: '2025-05-20', purchasePrice: 25, quantity: 15, desired: 20, plannedPurchase: true })
   const previous = { id: 'previous-receipt', itemId: item.id, equipmentName: item.name, date: '2025-04-20', price: 20 }
@@ -414,7 +424,7 @@ it('migrates existing purchase summaries and history without fabricating quantit
   const db = database(name)
   await db.initialize()
   const data5 = await db.read()
-  expect(data5.items).toEqual(legacy.items)
+  expect(data5.items.filter(item => !item.id.startsWith('default-21-'))).toEqual(legacy.items)
   expect(data5.events).toEqual(legacy.events)
   expect(data5.purchases).toHaveLength(2)
   expect(data5.purchases).toEqual(expect.arrayContaining([
@@ -538,4 +548,60 @@ it('preserves typed items across backup and keeps livestock outside readiness co
     { ...flock, type: 'Livestock', quantity: 12, status: 'Owned', livestock: { ...livestockDefaults, species: 'Chicken', tracking: 'Group' } }]
   expect(coverage(data.items)).toEqual({ owned: 1, total: 2, percent: 50 })
   expect(parseBackup(JSON.stringify(backup(data))).items).toEqual(data.items)
+})
+
+it('reconciles sports defaults once and preserves matching local records and user edits', async () => {
+  const db = database()
+  const legacy = legacyCatalogFixture()
+  const personal = { ...legacy.items[0], id: 'local-reel', name: '  SPINNING REEL ', status: 'Owned' as const, catalog: false, quantity: 3 }
+  const safe = { ...personal, id: 'local-safe', name: 'Gun safe' }
+  const generic = { ...personal, id: 'local-ear', name: 'Hearing protection' }
+  await db.replace({ ...legacy, items: [...legacy.items, personal, safe, generic], deletedDefaults: ['default-21-1-3'] })
+  const installed = await db.read()
+  const sports = installed.items.filter(item => item.categoryId === 'category-21')
+  expect(sports).toHaveLength(143)
+  expect(sports.map(item => item.name)).not.toContain('Spinning reels')
+  expect(sports.map(item => item.name)).not.toContain('Firearm safe')
+  expect(sports.map(item => item.name)).toContain('Electronic hearing protection')
+  expect(await db.items.get(personal.id)).toEqual(personal)
+  expect(sports.every(item => item.status === legacy.items[0].status)).toBe(true)
+  const groups = installed.subcategories.filter(group => group.parentId === 'category-21')
+  expect(groups.map(group => sports.filter(item => item.subcategoryId === group.id).length)).toEqual([27, 32, 31, 22, 18, 5, 8])
+  const group = groups[0]
+  await db.saveSubcategory(group.parentId, 'Angling', group.id)
+  await db.removeSubcategory(group.id, null, true)
+  await db.items.delete(personal.id)
+  await db.initialize()
+  expect(await db.subcategories.get(group.id)).toBeUndefined()
+  expect(await db.items.get('default-21-1-2')).toBeUndefined()
+  expect(await db.items.get('default-21-1-1')).toMatchObject({ subcategoryId: null })
+})
+
+it('assigns standard equipment and supplies to custom groups under their own category', async () => {
+  const db = database()
+  await db.initialize()
+  const state = await db.read()
+  const item = state.items.find(record => record.id === 'default-21-1-6')!
+  const group = await db.saveSubcategory(item.categoryId, 'Custom tackle')
+  const other = await db.saveSubcategory(state.categories[0].id, 'Custom tackle')
+  await db.assignSubcategory(item.id, group.id)
+  await expect(db.assignSubcategory(item.id, other.id)).rejects.toThrow(/from this category/)
+  expect((await db.items.get(item.id))?.subcategoryId).toBe(group.id)
+  const before = coverage(state.items)
+  expect(coverage((await db.read()).items)).toEqual(before)
+  expect(parseBackup(JSON.stringify(backup(await db.read()))).items.find(record => record.id === item.id)?.subcategoryId).toBe(group.id)
+  await db.removeSubcategory(group.id, null, true)
+  expect((await db.items.get(item.id))?.subcategoryId).toBeNull()
+})
+
+it('includes sports inventory in coverage while excluding archived and inapplicable items', () => {
+  const base = reportedInventory().items
+  const sports = initialData().items.filter(item => item.categoryId === 'category-21')
+  expect(sports).toHaveLength(146)
+  expect(coverage([...base, ...sports])).toEqual({ total: 678, owned: 344, percent: 51 })
+  const reviewed = sports.map((item, index) => index < 100 ? { ...item, status: 'Owned' as const } : item)
+  expect(coverage([...base, ...reviewed])).toEqual({ total: 678, owned: 444, percent: 65 })
+  reviewed[144] = { ...reviewed[144], status: 'Not Applicable' }
+  reviewed[145] = { ...reviewed[145], archived: true }
+  expect(coverage([...base, ...reviewed]).total).toBe(676)
 })

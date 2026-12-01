@@ -3,7 +3,7 @@ import { ChevronDown, Folder, Plus } from 'lucide-react'
 import { ContextMenu } from './ContextMenu'
 import { useInventory } from './context'
 import { livestockDefaults, livestockTotals } from './livestock'
-import { newItem, type Category, type Item, type Subcategory } from './model'
+import { coverage, newItem, type Category, type Item, type Subcategory } from './model'
 import { db } from './storage'
 import { Empty, Field } from './ui'
 
@@ -17,12 +17,12 @@ export function SubcategorySelect({ groups, value, change, create = false }: {
   </select></Field>
 }
 
-export function MoveLivestockForm({ item, groups, close }: { item: Item; groups: Subcategory[]; close: () => void }) {
+export function MoveInventoryForm({ item, groups, close }: { item: Item; groups: Subcategory[]; close: () => void }) {
   const { run } = useInventory()
   const [destination, setDestination] = useState(item.subcategoryId ?? '')
   return <form className="inset" onSubmit={async event => {
     event.preventDefault()
-    if (await run(() => db.assignSubcategory(item.id, destination || null), 'Livestock moved.')) close()
+    if (await run(() => db.assignSubcategory(item.id, destination || null), 'Item moved.')) close()
   }}>
     <SubcategorySelect groups={groups} value={destination} change={setDestination} />
     <div className="actions"><button className="primary">Move</button>
@@ -30,8 +30,8 @@ export function MoveLivestockForm({ item, groups, close }: { item: Item; groups:
   </form>
 }
 
-export function LivestockSubcategories({ category, groups, all, matches, query, filtering, renderRows, expanded, toggle, expandNew }: {
-  category: Category; groups: Subcategory[]; all: Item[]; matches: Item[]; query: string; filtering: boolean
+export function InventorySubcategories({ category, livestock, groups, all, matches, query, filtering, renderRows, expanded, toggle, expandNew }: {
+  category: Category; livestock: boolean; groups: Subcategory[]; all: Item[]; matches: Item[]; query: string; filtering: boolean
   renderRows: (items: Item[]) => ReactNode
   expanded: (key: string) => boolean; toggle: (key: string) => void; expandNew: (key: string) => void
 }) {
@@ -40,10 +40,11 @@ export function LivestockSubcategories({ category, groups, all, matches, query, 
   const [action, setAction] = useState<{ id: string; kind: 'create' | 'rename' | 'delete' | 'order' }>()
   const [destination, setDestination] = useState('')
   const [busy, setBusy] = useState(false)
-  const addAnimal = (group?: Subcategory) => openItem({
-    ...newItem(category.id), type: 'Livestock', quantity: 0, livestock: { ...livestockDefaults }, subcategoryId: group?.id,
+  const addItem = (group?: Subcategory) => openItem({
+    ...newItem(category.id), ...(livestock && { type: 'Livestock' as const, quantity: 0, livestock: { ...livestockDefaults } }),
+    subcategoryId: group?.id,
   })
-  const unassigned = matches.filter(item => item.type === 'Livestock' && !item.subcategoryId)
+  const unassigned = matches.filter(item => !item.subcategoryId)
   const tag = category.id + ':uncategorized'
   function nameForm(group?: Subcategory) {
     return <form className="inset" onSubmit={async event => {
@@ -65,11 +66,18 @@ export function LivestockSubcategories({ category, groups, all, matches, query, 
     </form>
   }
   function groupHeading(key: string, title: string, items: Item[], controls?: ReactNode) {
-    const { animals } = livestockTotals(items)
+    let count: string
+    if (livestock) {
+      const { animals } = livestockTotals(items)
+      count = `${animals} active ${animals === 1 ? 'animal' : 'animals'}`
+    } else {
+      const { owned, total } = coverage(items)
+      count = `${owned} of ${total} owned`
+    }
     return <div className="line livestock-group-heading">
       <button className="text-button" onClick={() => toggle(key)} aria-expanded={expanded(key)}>
         <Folder size={18} aria-hidden="true" /><span><strong>{title}</strong>
-          <small className="muted">{animals} active {animals === 1 ? 'animal' : 'animals'}</small></span>
+          <small className="muted">{count}</small></span>
         <ChevronDown size={17} aria-hidden="true" />
       </button>
       {controls}
@@ -79,7 +87,6 @@ export function LivestockSubcategories({ category, groups, all, matches, query, 
     {groups.length === 0
       ? renderRows(matches)
       : <>
-        {renderRows(matches.filter(item => item.type !== 'Livestock'))}
         {groups.map((group, index) => {
           const assigned = all.filter(item => item.subcategoryId === group.id)
           const rows = matches.filter(item => item.subcategoryId === group.id)
@@ -87,7 +94,7 @@ export function LivestockSubcategories({ category, groups, all, matches, query, 
           return <section className="livestock-group" key={group.id}>
             {groupHeading(group.id, group.name, assigned, !category.archived && <ContextMenu
               label={'Subcategory actions for ' + group.name} open={menu === group.id} change={open => setMenu(open ? group.id : '')}>
-              <button role="menuitem" onClick={() => addAnimal(group)}>Add livestock</button>
+              <button role="menuitem" onClick={() => addItem(group)}>{livestock ? 'Add livestock' : 'Add item'}</button>
               <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'rename' })}>Rename subcategory</button>
               <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'order' })}>Reorder subcategories</button>
               <button role="menuitem" onClick={() => { setDestination(''); setAction({ id: group.id, kind: 'delete' }) }}>Delete subcategory</button>
@@ -102,27 +109,27 @@ export function LivestockSubcategories({ category, groups, all, matches, query, 
               event.preventDefault()
               if (await run(() => db.removeSubcategory(group.id, destination || null, !!assigned.length), 'Subcategory deleted.')) setAction(undefined)
             }}>
-              {assigned.length > 0 ? <Field label="Move livestock to"><select value={destination} onChange={event => setDestination(event.target.value)}>
+              {assigned.length > 0 ? <Field label={livestock ? 'Move livestock to' : 'Move items to'}><select value={destination} onChange={event => setDestination(event.target.value)}>
                 <option value="">Uncategorized</option>
                 {groups.filter(value => value.id !== group.id).map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
               </select></Field> : <p>Delete {group.name}?</p>}
               <div className="actions"><button className="danger">Confirm deletion</button>
                 <button type="button" className="secondary" onClick={() => setAction(undefined)}>Cancel</button></div>
             </form>}
-            {expanded(group.id) && (rows.length ? renderRows(rows) : <Empty>{assigned.length ? 'No livestock match the current view.' : 'No livestock assigned.'}</Empty>)}
+            {expanded(group.id) && (rows.length ? renderRows(rows) : <Empty>{assigned.length ? 'No items match the current view.' : 'No items assigned.'}</Empty>)}
           </section>
         })}
         {unassigned.length > 0 && <section className="livestock-group">
-          {groupHeading(tag, 'Uncategorized', all.filter(item => item.type === 'Livestock' && !item.subcategoryId))}
+          {groupHeading(tag, 'Uncategorized', all.filter(item => !item.subcategoryId))}
           {expanded(tag) && renderRows(unassigned)}
         </section>}
       </>}
     {action?.kind === 'create' && nameForm()}
     {!category.archived && <div className="actions">
       <button className="text-button" onClick={() => setAction({ id: '', kind: 'create' })}><Plus size={16} aria-hidden="true" /> Add subcategory</button>
-      <button className="text-button" onClick={() => addAnimal()}><Plus size={16} aria-hidden="true" /> Add livestock</button>
+      {livestock && <button className="text-button" onClick={() => addItem()}><Plus size={16} aria-hidden="true" /> Add livestock</button>}
     </div>}
-    <label className="switch livestock-inactive"><input type="checkbox" checked={data.prefs.showInactiveLivestock}
-      onChange={event => void preferences({ showInactiveLivestock: event.target.checked })} /> Show inactive livestock</label>
+    {livestock && <label className="switch livestock-inactive"><input type="checkbox" checked={data.prefs.showInactiveLivestock}
+      onChange={event => void preferences({ showInactiveLivestock: event.target.checked })} /> Show inactive livestock</label>}
   </>
 }

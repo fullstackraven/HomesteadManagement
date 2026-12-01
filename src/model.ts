@@ -1,3 +1,4 @@
+import { sportsAdditions } from './sportsCatalog'
 import { defaultPlanner, type PlannerData } from './seasonal/model'
 import type { LivestockProfile, LivestockRecord } from './livestock'
 import type { Sale } from './sales'
@@ -58,7 +59,7 @@ export type Preferences = {
   expandedSubcategories: string[]; showInactiveLivestock: boolean
   lastBackup: string; reminder: number; spotlight: boolean
 }
-export type Data = { planner: PlannerData; items: Item[]; categories: Category[]; subcategories: Subcategory[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; sales: Sale[]; livestockRecords: LivestockRecord[]; deletedDefaults: string[]; prefs: Preferences }
+export type Data = { sportsCatalogApplied?: boolean; planner: PlannerData; items: Item[]; categories: Category[]; subcategories: Subcategory[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; sales: Sale[]; livestockRecords: LivestockRecord[]; deletedDefaults: string[]; prefs: Preferences }
 export const defaultPrefs: Preferences = {
   appearance: 'System', page: 'Inventory', sort: 'Catalog order', priority: 'All',
   showExcluded: false, showArchived: false, rememberExpanded: true, expanded: ['category-1'],
@@ -82,7 +83,10 @@ export function initialData(): Data {
       ...newItem(categories[index].id, `default-${index + 1}-${priorityIndex + 1}-${position + 1}`, timestamp),
       name: name[0].toUpperCase() + name.slice(1), priority: priorities[priorityIndex], catalog: true,
     }))))
-  return { planner: defaultPlanner(), categories, subcategories: [], items, services: [], events: [], purchases: [], sales: [], livestockRecords: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
+  const sports = sportsAdditions({ categories, subcategories: [], items, deletedDefaults: [] },
+    (categoryId, id) => newItem(categoryId, id, timestamp))
+  return { sportsCatalogApplied: true, planner: defaultPlanner(), categories: [...categories, ...sports.categories],
+    subcategories: sports.subcategories, items: [...items, ...sports.items], services: [], events: [], purchases: [], sales: [], livestockRecords: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
 export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase && unitsNeeded(item) > 0 && (item.type !== 'Livestock' || item.livestock?.lifeStatus === 'Active'))

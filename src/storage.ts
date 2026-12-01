@@ -1,3 +1,4 @@
+import { sportsAdditions, sportsCategoryId } from './sportsCatalog'
 import { seasonalYear } from './seasonal/timing'
 import { defaultPlanner, type PlannerData } from './seasonal/model'
 import { annualStatus, validPlanner } from './seasonal/state'
@@ -13,7 +14,7 @@ import { itemTypeDefaults, newItem, initialData, localDate, normalizePurchaseInt
 export type PurchaseFields = Pick<PurchaseTransaction, 'date' | 'quantity' | 'price' | 'retailer' | 'notes'>
 type PurchaseTarget = { item: Item; create: boolean }
 
-interface Meta { id: 'inventory'; planner?: PlannerData; prefs: Preferences; deletedDefaults: string[] }
+interface Meta { id: 'inventory'; sportsCatalogApplied?: boolean; planner?: PlannerData; prefs: Preferences; deletedDefaults: string[] }
 export class InventoryDatabase extends Dexie {
   items!: Table<Item, string>
   categories!: Table<Category, string>
@@ -107,13 +108,22 @@ export class InventoryDatabase extends Dexie {
       items.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }))
       categories.sort((a, b) => a.order - b.order)
       subcategories.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
-      return { planner: meta?.planner ?? defaultPlanner(), items, categories, subcategories, services, events, purchases, sales, livestockRecords, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
+      return { ...(meta?.sportsCatalogApplied !== undefined && { sportsCatalogApplied: meta.sportsCatalogApplied }), planner: meta?.planner ?? defaultPlanner(), items, categories, subcategories, services, events, purchases, sales, livestockRecords, deletedDefaults: meta?.deletedDefaults ?? [], prefs: { ...defaultPrefs, ...meta?.prefs } }
     })
   }
 
   async initialize() {
     await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.subcategories, this.meta], async () => {
-      if (!await this.meta.get('inventory')) await this.write(initialData())
+      const meta = await this.meta.get('inventory')
+      if (!meta) await this.write(initialData())
+      else if (!meta.sportsCatalogApplied) {
+        const state = await this.read()
+        const additions = sportsAdditions(state, newItem)
+        await this.categories.bulkAdd(additions.categories)
+        await this.subcategories.bulkAdd(additions.subcategories)
+        await this.items.bulkAdd(additions.items)
+        await this.meta.update('inventory', { sportsCatalogApplied: true })
+      }
     })
   }
 
@@ -122,14 +132,19 @@ export class InventoryDatabase extends Dexie {
     await Promise.all([
       this.items.bulkPut(data.items), this.categories.bulkPut(data.categories), this.services.bulkPut(data.services),
       this.events.bulkPut(data.events), this.purchases.bulkPut(data.purchases), this.sales.bulkPut(data.sales), this.livestockRecords.bulkPut(data.livestockRecords), this.subcategories.bulkPut(data.subcategories),
-      this.meta.put({ id: 'inventory', prefs: data.prefs, planner: data.planner, deletedDefaults: data.deletedDefaults }),
+      this.meta.put({ id: 'inventory', prefs: data.prefs, planner: data.planner, sportsCatalogApplied: data.sportsCatalogApplied, deletedDefaults: data.deletedDefaults }),
     ])
   }
 
   async replace(data: Data) {
     await this.transaction('rw', [this.items, this.categories, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.subcategories, this.meta, this.recovery], async () => {
       await this.recovery.put({ id: 'latest', data: await this.read() })
-      await this.write(data)
+      if (data.sportsCatalogApplied) await this.write(data)
+      else {
+        const additions = sportsAdditions(data, newItem)
+        await this.write({ ...data, sportsCatalogApplied: true, categories: [...data.categories, ...additions.categories],
+          subcategories: [...data.subcategories, ...additions.subcategories], items: [...data.items, ...additions.items] })
+      }
     })
   }
 
@@ -169,7 +184,6 @@ export class InventoryDatabase extends Dexie {
         throw new Error('The item was moved elsewhere. Reopen it before saving.')
       }
       if (newSubcategory !== undefined) {
-        if (item.type !== 'Livestock') throw new Error('Only livestock can use a subcategory.')
         const group = await this.writeSubcategory(item.categoryId, newSubcategory)
         item = { ...item, subcategoryId: group.id }
       }
@@ -751,11 +765,11 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  private async validateSubcategory(item: Pick<Item, 'type' | 'subcategoryId' | 'categoryId'>) {
+  private async validateSubcategory(item: Pick<Item, 'subcategoryId' | 'categoryId'>) {
     if (item.subcategoryId == null) return
     const group = await this.subcategories.get(item.subcategoryId)
-    if (item.type !== 'Livestock' || group?.parentId !== item.categoryId) {
-      throw new Error('Choose a subcategory from this livestock category.')
+    if (group?.parentId !== item.categoryId) {
+      throw new Error('Choose a subcategory from this category.')
     }
   }
 
@@ -763,7 +777,7 @@ export class InventoryDatabase extends Dexie {
     const parent = await this.categories.get(parentId)
     const groups = await this.subcategories.where('parentId').equals(parentId).toArray()
     const trimmed = name.trim()
-    if (!parent || parent.archived || !livestockParent(parent)) throw new Error('Choose an active Livestock category.')
+    if (!parent || parent.archived) throw new Error('Choose an active inventory category.')
     if (!trimmed) throw new Error('Enter a subcategory name.')
     if (groups.some(group => group.id !== id && group.name.trim().toLowerCase() === trimmed.toLowerCase())) {
       throw new Error('A subcategory with that name already exists.')
@@ -773,7 +787,7 @@ export class InventoryDatabase extends Dexie {
     const group = current ? { ...current, name: trimmed } : {
       id: crypto.randomUUID(), parentId, name: trimmed, order: Math.max(-1, ...groups.map(value => value.order)) + 1,
     }
-    if (!parent.livestockRoot) await this.categories.update(parentId, { livestockRoot: true })
+    if (livestockParent(parent) && !parent.livestockRoot) await this.categories.update(parentId, { livestockRoot: true })
     await this.subcategories.put(group)
     return group
   }
@@ -800,7 +814,7 @@ export class InventoryDatabase extends Dexie {
   async assignSubcategory(itemId: string, groupId: string | null) {
     await this.transaction('rw', [this.items, this.subcategories], async () => {
       const item = await this.items.get(itemId)
-      if (!item || item.type !== 'Livestock') throw new Error('This livestock record is unavailable.')
+      if (!item) throw new Error('This inventory item is unavailable.')
       await this.validateSubcategory({ ...item, subcategoryId: groupId })
       await this.patchItem(itemId, { subcategoryId: groupId })
     })
@@ -814,7 +828,7 @@ export class InventoryDatabase extends Dexie {
         throw new Error('Choose another subcategory under the same parent.')
       }
       const assigned = this.items.where('categoryId').equals(group.parentId).filter(item => item.subcategoryId === id)
-      if (!confirmed && await assigned.count()) throw new Error('Confirm how to reassign the livestock in this subcategory.')
+      if (!confirmed && await assigned.count()) throw new Error('Confirm how to reassign the items in this subcategory.')
       await assigned.modify({ subcategoryId: destination })
       await this.subcategories.delete(id)
       const meta = await this.meta.get('inventory')
@@ -892,10 +906,11 @@ export class InventoryDatabase extends Dexie {
       const categories = await this.categories.toArray()
       const ids = new Set(categories.map(category => category.id))
       let nextOrder = Math.max(-1, ...categories.map(category => category.order)) + 1
-      await this.categories.bulkAdd(defaults.categories.filter(c => !ids.has(c.id)).map(c => ({ ...c, order: nextOrder++ })))
+      await this.categories.bulkAdd(defaults.categories.filter(c => c.id !== sportsCategoryId && !ids.has(c.id)).map(c => ({ ...c, order: nextOrder++ })))
       const existing = new Set(await this.items.toCollection().primaryKeys())
-      await this.items.bulkAdd(defaults.items.filter(item => !existing.has(item.id)))
-      await this.meta.update('inventory', { deletedDefaults: [] })
+      await this.items.bulkAdd(defaults.items.filter(item => !item.id.startsWith('default-21-') && !existing.has(item.id)))
+      const meta = await this.meta.get('inventory')
+      await this.meta.update('inventory', { deletedDefaults: (meta?.deletedDefaults ?? []).filter(id => id.startsWith('default-21-')) })
     })
   }
 }

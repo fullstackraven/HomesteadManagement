@@ -10,7 +10,7 @@ import packageInfo from '../package.json'
 export function Settings({ offlineReady }: { offlineReady: boolean }) {
   const { data, preferences, run, copy, exportCsv, exportBackup } = useInventory()
   const { prefs } = data
-  const [preview, setPreview] = useState<{ data: Data; name: string } | null>(null)
+  const [preview, setPreview] = useState<{ data: Data; name: string; repairs: number } | null>(null)
   const [storage, setStorage] = useState('')
   const [recovery, setRecovery] = useState(false)
   const [reset, setReset] = useState(false)
@@ -61,10 +61,16 @@ export function Settings({ offlineReady }: { offlineReady: boolean }) {
           e.target.value = ''
           if (!file) return
           setPreview(null)
-          void run(async () => setPreview({ name: file.name, data: parseBackup(await file.text()) }))
+          void run(async () => {
+            let repairs = 0
+            const data = parseBackup(await file.text(), count => { repairs = count })
+            setPreview({ name: file.name, data, repairs })
+          })
         }} /></label></div>
       {preview && <div className="inset"><h3>Import preview</h3><p>{preview.name}</p>
         <p>{preview.data.items.length} equipment records, {preview.data.categories.length} categories, {preview.data.subcategories.length} subcategories, {preview.data.services.length} service records, {preview.data.events.length} calendar events, {preview.data.purchases.length} purchases, {preview.data.sales.length} sales, {preview.data.livestockRecords.length} livestock records, {preview.data.items.filter(item => item.archived).length} archived items and {preview.data.deletedDefaults.length} deleted defaults.</p>
+        {!!preview.repairs && <p role="status">{preview.repairs} invalid subcategory {preview.repairs === 1 ? 'reference was' : 'references were'} cleared. Inventory items are kept.</p>}
+        {!preview.data.sportsCatalogApplied && <p>The new default catalog category will be reconciled during import.</p>}
         <p>Replacing inventory saves a local recovery snapshot before importing the backup. This snapshot replaces any previous recovery snapshot.</p>
         <div className="actions"><button className="danger" disabled={busy} onClick={() => void replace(preview.data, 'Backup restored.')}>Replace current inventory</button><button className="secondary" onClick={() => setPreview(null)}>Cancel import</button></div></div>}
       {recovery && <div className="actions"><button className="secondary" onClick={() => void run(async () => {
@@ -78,7 +84,7 @@ export function Settings({ offlineReady }: { offlineReady: boolean }) {
         <option value="0">Off</option><option value="7">After 7 days</option><option value="30">After 30 days</option><option value="90">After 90 days</option>
       </select></Field>
       <div className="actions"><button className="secondary" onClick={() => {
-        if (confirm('Restore missing default equipment? Your existing records and edits will be kept. Previously deleted defaults will be added as unreviewed.')) void run(() => db.restoreCatalog(), 'Missing default equipment restored.')
+        if (confirm('Restore missing original default equipment? Existing records and edits will be kept. Previously deleted original defaults will be added as unreviewed.')) void run(() => db.restoreCatalog(), 'Missing default equipment restored.')
       }}>Restore default catalog</button><button className="danger" onClick={() => setReset(true)}>Reset application data</button></div>
       {reset && <div className="inset"><p>Reset replaces your inventory, calendar, history and preferences with a fresh catalog. Type RESET to continue.</p>
         <Field label="Reset confirmation"><input value={resetText} onChange={e => setResetText(e.target.value)} /></Field>
