@@ -1,4 +1,4 @@
-import { SubcategorySelect } from './LivestockSubcategories'
+import { SubcategorySelect } from './InventorySubcategories'
 import { LivestockDetails, LivestockFields } from './LivestockDetails'
 import { livestockDefaults, livestockParent } from './livestock'
 import { ItemTypeField } from './ItemTypeField'
@@ -30,7 +30,7 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
     data.categories.find(category => livestockParent(category))) :
     data.categories.find(category => category.id === draft.categoryId)
   const groups = data.subcategories.filter(group => group.parentId === parent?.id)
-  const showSubcategory = animal && (useDefaultCategory || !!parent && livestockParent(parent))
+  const showSubcategory = useDefaultCategory || !!parent
   const dirty = newSubcategory !== undefined || JSON.stringify(item) !== JSON.stringify(draft) || !!service
   const set = <K extends keyof Item>(key: K, value: Item[K]) => setDraft(previous => ({ ...previous, [key]: value }))
   const leave = () => { if (!dirty || confirm('Discard unsaved equipment changes?')) close() }
@@ -71,10 +71,10 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
         {text('name', equipment ? 'Equipment name' : 'Item name')}
         <ItemTypeField value={draft.type} change={type => {
           setNewSubcategory(undefined)
-          setDraft(previous => ({ ...previous, type, subcategoryId: type === 'Livestock' ? previous.subcategoryId : null, livestock: type === 'Livestock'
+          setDraft(previous => ({ ...previous, type, livestock: type === 'Livestock'
             ? previous.livestock ?? { ...livestockDefaults, tracking: (previous.quantity ?? 0) > 1 ? 'Group' : 'Individual' } : previous.livestock,
             quantity: type === 'Livestock' && !existing ? previous.quantity ?? 0 : previous.quantity }))
-          if (!existing) setDefaultLivestockCategory(type === 'Livestock')
+          if (!existing && !draft.subcategoryId) setDefaultLivestockCategory(type === 'Livestock')
         }} />
         <Field label="Category"><select value={animal && defaultLivestockCategory && !existing ? 'livestock-default' : draft.categoryId} onChange={event => {
           const categoryId = event.target.value

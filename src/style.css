@@ -333,10 +333,10 @@ button.reorder-grip:active { cursor: grabbing }
 .inventory-coverage-note + .livestock-summary { border-top: 0; margin-top: 0 }
 
 .livestock-group { margin-inline-start: 10px; padding-block: 6px; border-block-start: 1px solid var(--line); min-width: 0 }
-.livestock-group-heading > button { flex: 1; min-width: 0; padding-inline: 0; text-align: start; gap: 9px }
-.livestock-group-heading > button span { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.livestock-group-heading > .text-button { flex: 1; min-width: 0; padding-inline: 0; text-align: start; gap: 9px }
+.livestock-group-heading > .text-button span { flex: 1; min-width: 0; overflow-wrap: anywhere }
 .livestock-group-heading small { display: block }
-.livestock-group-heading > button[aria-expanded=true] svg:last-child { transform: rotate(180deg) }
+.livestock-group-heading > .text-button[aria-expanded=true] svg:last-child { transform: rotate(180deg) }
 .livestock-group .equipment-list { padding-inline-start: 12px }
 .livestock-inactive { border-block-start: 1px solid var(--line); padding-block-start: 5px }
 .subcategory-editor { min-width: 0 }

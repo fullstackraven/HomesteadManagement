@@ -1,3 +1,4 @@
+import { legacyCatalogFixture } from './legacyCatalog.fixture'
 import { inventoryMetrics } from '../src/inventoryMetrics'
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
@@ -6,7 +7,7 @@ import { expect, it } from 'vitest'
 import { backup, csv, parseBackup } from '../src/backup'
 import { calendarAttention, calendarEntries } from '../src/calendar'
 import { livestockDefaults, livestockTotals, type BreedingRecord, type HealthRecord, type MovementRecord } from '../src/livestock'
-import { initialData, localDate, newItem, type ManualEvent } from '../src/model'
+import { localDate, newItem, type ManualEvent } from '../src/model'
 import { finance } from '../src/sales'
 import { InventoryDatabase } from '../src/storage'
 
@@ -25,7 +26,7 @@ it('migrates a version 5 database and its recovery snapshot without rewriting le
   const old = new Dexie(name)
   old.version(5).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId',
     events: 'id,itemId', purchases: 'id,itemId', meta: 'id', recovery: 'id' })
-  const data = initialData()
+  const data = legacyCatalogFixture()
   const item = data.items[0]
   const event: ManualEvent = { id: 'series', type: 'Inspection', date, itemId: item.id, title: 'Inspection',
     equipmentName: item.name, notes: '', anchorDay: 19, cutoff: null, exceptions: [],
@@ -164,10 +165,12 @@ it('preserves livestock identity and histories while editing, reordering and rem
     expect(first.name).toBe('Custom flock')
     await expect(db.saveSubcategory(item.categoryId, 'custom FLOCK')).rejects.toThrow(/already exists/)
     await expect(db.saveSubcategory(item.categoryId, '   ')).rejects.toThrow(/name/)
-    await expect(db.saveSubcategory(initial.categories[0].id, 'Invalid department')).rejects.toThrow(/Livestock category/)
+    const unrelated = await db.saveSubcategory(initial.categories[0].id, 'Other items')
+    await expect(db.assignSubcategory(item.id, unrelated.id)).rejects.toThrow(/from this category/)
+    await db.removeSubcategory(unrelated.id, null)
     const second = await db.saveSubcategory(item.categoryId, 'Empty group')
     await db.moveSubcategory(second.id, -1)
-    expect((await db.read()).subcategories.map(group => group.id)).toEqual([second.id, first.id])
+    expect((await db.read()).subcategories.filter(group => group.parentId === item.categoryId).map(group => group.id)).toEqual([second.id, first.id])
     await db.saveSubcategory(item.categoryId, 'Renamed flock', first.id)
     expect((await db.items.get(item.id))?.subcategoryId).toBe(first.id)
     await db.recordPurchase({ item, create: false }, { date, quantity: 4, price: 10, retailer: '', notes: '' }, false)
@@ -186,13 +189,16 @@ it('preserves livestock identity and histories while editing, reordering and rem
     expect(parseBackup(JSON.stringify(backup(saved)))).toEqual(saved)
     expect(csv(saved.items.filter(value => value.id === item.id), saved)).toContain('"Livestock","Renamed flock"')
     await expect(db.assignSubcategory(item.id, '')).rejects.toThrow(/subcategory/)
-    expect(() => parseBackup(JSON.stringify(backup({ ...saved, subcategories: [] })))).toThrow(/broken assignments/)
+    let repairs = 0
+    const repaired = parseBackup(JSON.stringify(backup({ ...saved, subcategories: saved.subcategories.filter(group => group.id !== first.id) })), count => { repairs = count })
+    expect(repairs).toBe(1)
+    expect(repaired.items.find(value => value.id === item.id)?.subcategoryId).toBeNull()
     await db.assignSubcategory(item.id, null)
     expect((await db.items.get(item.id))?.subcategoryId).toBeNull()
     await db.assignSubcategory(item.id, first.id)
     await db.removeCategory(item.categoryId, initial.categories[0].id)
     expect((await db.items.get(item.id))?.subcategoryId).toBeNull()
-    expect((await db.read()).subcategories).toEqual([])
+    expect((await db.read()).subcategories.some(group => group.parentId === item.categoryId)).toBe(false)
     expect((await db.read()).prefs.expandedSubcategories).toEqual([])
   } finally { await db.delete() }
 })
@@ -202,7 +208,7 @@ it('opens version 8 data and backups without creating livestock groups or assign
   const old = new Dexie(name)
   old.version(8).stores({ items: 'id,categoryId', categories: 'id', services: 'id,itemId', events: 'id,itemId',
     purchases: 'id,itemId', meta: 'id', recovery: 'id', sales: 'id,itemId,date', livestockRecords: 'id,itemId' })
-  const { subcategories: _groups, ...data } = initialData()
+  const { subcategories: _groups, ...data } = legacyCatalogFixture()
   const { expandedSubcategories: _expanded, showInactiveLivestock: _inactive, ...prefs } = data.prefs
   data.items.push({ ...newItem(data.categories[0].id, 'z-legacy-animal'), name: 'Legacy animal', type: 'Livestock',
     livestock: { ...livestockDefaults, species: 'Goat' }, quantity: 1, status: 'Owned' })
@@ -214,9 +220,10 @@ it('opens version 8 data and backups without creating livestock groups or assign
   old.close()
   const db = new InventoryDatabase(name)
   try {
+    await db.initialize()
     const migrated = await db.read()
-    expect(migrated.items).toEqual(data.items)
-    expect(migrated.subcategories).toEqual([])
+    expect(migrated.items.filter(item => !item.id.startsWith('default-21-'))).toEqual(data.items)
+    expect(migrated.subcategories).toHaveLength(7)
     expect(migrated.prefs).toMatchObject({ expandedSubcategories: [], showInactiveLivestock: false })
     const parsed = parseBackup(JSON.stringify({ ...legacy, schemaVersion: 8, exportedAt: timestamp }))
     expect(parsed.subcategories).toEqual([])

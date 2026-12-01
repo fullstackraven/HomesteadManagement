@@ -18,7 +18,7 @@ test('Edit suspends filters, restores expansion, cancels drafts and persists key
   await page.getByLabel('Search inventory').fill('claw hammer')
   await page.getByRole('combobox', { name: 'Priority filter' }).selectOption('Essential')
   await edit(page).click()
-  await expect(order(page)).toHaveCount(20)
+  await expect(order(page)).toHaveCount(21)
   await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeFocused()
   await expect(page.getByLabel('Search inventory')).toHaveCount(0)
   await expect(page.locator('.equipment-row, .swipe-header')).toHaveCount(0)
@@ -31,7 +31,7 @@ test('Edit suspends filters, restores expansion, cancels drafts and persists key
   // The drag library attaches its document keyboard listener in a zero-delay timer.
   await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 0)))
   await page.keyboard.press('ArrowDown')
-  await expect(page.getByText(first + ', position 2 of 20.', { exact: true })).toBeAttached()
+  await expect(page.getByText(first + ', position 2 of 21.', { exact: true })).toBeAttached()
   await page.keyboard.press('Space')
   await expect(order(page).first()).toContainText(second)
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -48,7 +48,7 @@ test('Edit suspends filters, restores expansion, cancels drafts and persists key
   // The drag library attaches its document keyboard listener in a zero-delay timer.
   await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 0)))
   await page.keyboard.press('ArrowDown')
-  await expect(page.getByText(first + ', position 2 of 20.', { exact: true })).toBeAttached()
+  await expect(page.getByText(first + ', position 2 of 21.', { exact: true })).toBeAttached()
   await page.keyboard.press('Space')
   await page.getByRole('button', { name: 'Done', exact: true }).click()
   await expect(normal(page).first()).toHaveAttribute('id', 'category-2')

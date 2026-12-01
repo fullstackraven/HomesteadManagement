@@ -1,4 +1,4 @@
-import { LivestockSubcategories, MoveLivestockForm } from './LivestockSubcategories'
+import { InventorySubcategories, MoveInventoryForm } from './InventorySubcategories'
 import { inventoryMetrics, ownedInventoryEntry } from './inventoryMetrics'
 import { livestockDefaults, livestockParent } from './livestock'
 import { Fragment, useEffect, useRef, useState } from 'react'
@@ -101,8 +101,8 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
     const grouped = livestockParent(category)
     const matches = visible.filter(item => item.categoryId === category.id &&
       (item.id === revealItem || matchesFilters(item, category.name, grouped)))
-    const showEmpty = grouped && ((!queryTerm && (!filtered || animalsOnly)) ||
-      (!!queryTerm && children.some(group => group.name.toLowerCase().includes(queryTerm))))
+    const showEmpty = (grouped && !queryTerm && (!filtered || animalsOnly)) ||
+      (!!queryTerm && children.some(group => group.name.toLowerCase().includes(queryTerm)))
     const hidden = grouped && !prefs.showInactiveLivestock && !!queryTerm &&
       all.some(item => item.type === 'Livestock' && item.livestock?.lifeStatus !== 'Active' && matchesFilters(item, category.name, grouped, true))
     return matches.length || showEmpty || hidden || (!filtered && (!all.length || category.archived))
@@ -180,14 +180,14 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
       }
       const renderRows = (rows: Item[]) => rows.length > 0 && <ul className="equipment-list">{rows.map(item => <Fragment key={item.id}>
         <Row item={item} onOpen={() => openItem(item)} onToggle={() => void toggleOwnership(item)}
-          actions={(item.status === 'Owned' || item.type === 'Livestock') && <ContextMenu label={'Item actions for ' + item.name}
+          actions={(children.length > 0 || item.status === 'Owned' || item.type === 'Livestock') && <ContextMenu label={'Item actions for ' + item.name}
             open={itemMenu === item.id} change={value => { setItemMenu(value ? item.id : ''); setListMenu(''); setSwipe(''); setMenu(false) }}>
             <button role="menuitem" onClick={() => openItem(item)}>Open details</button>
             <button role="menuitem" onClick={() => openTransactions({ mode: 'sale', itemId: item.id })}>Record a sale</button>
-            {grouped && children.length > 0 && item.type === 'Livestock' &&
+            {children.length > 0 &&
               <button role="menuitem" onClick={() => setMovingItem(item.id)}>Move to subcategory</button>}
           </ContextMenu>} />
-        {movingItem === item.id && <li><MoveLivestockForm item={item} groups={children} close={() => setMovingItem('')} /></li>}
+        {movingItem === item.id && <li><MoveInventoryForm item={item} groups={children} close={() => setMovingItem('')} /></li>}
       </Fragment>)}</ul>
       return <section className="category" id={category.id} key={category.id} data-swiped={swipe === category.id}>
         <SwipeHeader open={swipe === category.id} setOpen={value => {
@@ -211,7 +211,7 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
         {action === 'remove' && <CategoryRemoval category={category} cancel={() => setListAction(undefined)} />}
         {open && <>
           {hidden && <p className="muted">Inactive livestock match this search.</p>}
-          {grouped ? <LivestockSubcategories category={category} groups={children} all={all} matches={matches}
+          {(grouped || children.length > 0 || !category.archived) ? <InventorySubcategories category={category} livestock={grouped} groups={children} all={all} matches={matches}
             query={queryTerm} filtering={!!queryTerm || ownership !== 'All' || priority !== 'All' || !!status}
             renderRows={renderRows}
             expanded={key => queryTerm ? !collapsedSearchGroups.includes(key) : expandedGroups.includes(key) || key.endsWith(':uncategorized') && !expandedGroups.includes('closed:' + key)}
