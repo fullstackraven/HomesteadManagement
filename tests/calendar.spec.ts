@@ -72,7 +72,7 @@ test('Calendar month navigation, local dates, filtered agenda, recurrence and of
   await page.getByRole('combobox', { name: 'Repeat', exact: true }).selectOption('Never')
   await page.getByLabel('Event date').fill('2026-12-06')
   await page.getByRole('button', { name: 'Save event' }).click()
-  await expect(agenda(page).getByRole('heading', { name: 'Saturday, November 28, 2026' })).toBeVisible()
+  await expect(agenda(page).getByRole('heading', { name: 'Saturday, November 28', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Next month' }).click()
   await calendarDay(page, 'Sunday, December 6, 2026').click()
   await agenda(page).getByRole('button', { name: 'Actions for Clean livestock waterers' }).click()
