@@ -45,7 +45,6 @@ export function InventorySubcategories({ category, livestock, groups, all, match
     subcategoryId: group?.id,
   })
   const unassigned = matches.filter(item => !item.subcategoryId)
-  const tag = category.id + ':uncategorized'
   function nameForm(group?: Subcategory) {
     return <form className="inset" onSubmit={async event => {
       event.preventDefault()
@@ -84,46 +83,39 @@ export function InventorySubcategories({ category, livestock, groups, all, match
     </div>
   }
   return <>
-    {groups.length === 0
-      ? renderRows(matches)
-      : <>
-        {groups.map((group, index) => {
-          const assigned = all.filter(item => item.subcategoryId === group.id)
-          const rows = matches.filter(item => item.subcategoryId === group.id)
-          if (filtering && !rows.length && !(query && group.name.toLowerCase().includes(query))) return null
-          return <section className="livestock-group" key={group.id}>
-            {groupHeading(group.id, group.name, assigned, !category.archived && <ContextMenu
-              label={'Subcategory actions for ' + group.name} open={menu === group.id} change={open => setMenu(open ? group.id : '')}>
-              <button role="menuitem" onClick={() => addItem(group)}>{livestock ? 'Add livestock' : 'Add item'}</button>
-              <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'rename' })}>Rename subcategory</button>
-              <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'order' })}>Reorder subcategories</button>
-              <button role="menuitem" onClick={() => { setDestination(''); setAction({ id: group.id, kind: 'delete' }) }}>Delete subcategory</button>
-            </ContextMenu>)}
-            {action?.id === group.id && action.kind === 'rename' && nameForm(group)}
-            {action?.id === group.id && action.kind === 'order' && <div className="actions">
-              <button className="secondary" disabled={index === 0} onClick={() => void run(() => db.moveSubcategory(group.id, -1))}>Move up</button>
-              <button className="secondary" disabled={index === groups.length - 1} onClick={() => void run(() => db.moveSubcategory(group.id, 1))}>Move down</button>
-              <button className="secondary" onClick={() => setAction(undefined)}>Done</button>
-            </div>}
-            {action?.id === group.id && action.kind === 'delete' && <form className="inset" onSubmit={async event => {
-              event.preventDefault()
-              if (await run(() => db.removeSubcategory(group.id, destination || null, !!assigned.length), 'Subcategory deleted.')) setAction(undefined)
-            }}>
-              {assigned.length > 0 ? <Field label={livestock ? 'Move livestock to' : 'Move items to'}><select value={destination} onChange={event => setDestination(event.target.value)}>
-                <option value="">Uncategorized</option>
-                {groups.filter(value => value.id !== group.id).map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
-              </select></Field> : <p>Delete {group.name}?</p>}
-              <div className="actions"><button className="danger">Confirm deletion</button>
-                <button type="button" className="secondary" onClick={() => setAction(undefined)}>Cancel</button></div>
-            </form>}
-            {expanded(group.id) && (rows.length ? renderRows(rows) : <Empty>{assigned.length ? 'No items match the current view.' : 'No items assigned.'}</Empty>)}
-          </section>
-        })}
-        {unassigned.length > 0 && <section className="livestock-group">
-          {groupHeading(tag, 'Uncategorized', all.filter(item => !item.subcategoryId))}
-          {expanded(tag) && renderRows(unassigned)}
-        </section>}
-      </>}
+    {groups.map((group, index) => {
+      const assigned = all.filter(item => item.subcategoryId === group.id)
+      const rows = matches.filter(item => item.subcategoryId === group.id)
+      if (filtering && !rows.length && !(query && group.name.toLowerCase().includes(query))) return null
+      return <section className="livestock-group" key={group.id}>
+        {groupHeading(group.id, group.name, assigned, !category.archived && <ContextMenu
+          label={'Subcategory actions for ' + group.name} open={menu === group.id} change={open => setMenu(open ? group.id : '')}>
+          <button role="menuitem" onClick={() => addItem(group)}>{livestock ? 'Add livestock' : 'Add item'}</button>
+          <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'rename' })}>Rename subcategory</button>
+          <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'order' })}>Reorder subcategories</button>
+          <button role="menuitem" onClick={() => { setDestination(''); setAction({ id: group.id, kind: 'delete' }) }}>Delete subcategory</button>
+        </ContextMenu>)}
+        {action?.id === group.id && action.kind === 'rename' && nameForm(group)}
+        {action?.id === group.id && action.kind === 'order' && <div className="actions">
+          <button className="secondary" disabled={index === 0} onClick={() => void run(() => db.moveSubcategory(group.id, -1))}>Move up</button>
+          <button className="secondary" disabled={index === groups.length - 1} onClick={() => void run(() => db.moveSubcategory(group.id, 1))}>Move down</button>
+          <button className="secondary" onClick={() => setAction(undefined)}>Done</button>
+        </div>}
+        {action?.id === group.id && action.kind === 'delete' && <form className="inset" onSubmit={async event => {
+          event.preventDefault()
+          if (await run(() => db.removeSubcategory(group.id, destination || null, !!assigned.length), 'Subcategory deleted.')) setAction(undefined)
+        }}>
+          {assigned.length > 0 ? <Field label={livestock ? 'Move livestock to' : 'Move items to'}><select value={destination} onChange={event => setDestination(event.target.value)}>
+            <option value="">Move to parent list</option>
+            {groups.filter(value => value.id !== group.id).map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
+          </select></Field> : <p>Delete {group.name}?</p>}
+          <div className="actions"><button className="danger">Confirm deletion</button>
+            <button type="button" className="secondary" onClick={() => setAction(undefined)}>Cancel</button></div>
+        </form>}
+        {expanded(group.id) && (rows.length ? renderRows(rows) : <Empty>{assigned.length ? 'No items match the current view.' : 'No items assigned.'}</Empty>)}
+      </section>
+    })}
+    {renderRows(unassigned)}
     {action?.kind === 'create' && nameForm()}
     {!category.archived && <div className="actions">
       <button className="text-button" onClick={() => setAction({ id: '', kind: 'create' })}><Plus size={16} aria-hidden="true" /> Add subcategory</button>

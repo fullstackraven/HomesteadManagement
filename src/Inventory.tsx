@@ -66,7 +66,7 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
   }
   const queryTerm = query.trim().toLowerCase()
   const subcategoryNames = new Map(subcategories.map(group => [group.id, group.name]))
-  const groupExists = (key: string) => subcategoryNames.has(key) || categories.some(category => key === 'closed:' + category.id + ':uncategorized')
+  const groupExists = (key: string) => subcategoryNames.has(key)
   function expandGroups(keys: string[]) {
     const clean = keys.filter(groupExists)
     setExpandedGroups(clean)
@@ -214,13 +214,10 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
           {(grouped || children.length > 0 || !category.archived) ? <InventorySubcategories category={category} livestock={grouped} groups={children} all={all} matches={matches}
             query={queryTerm} filtering={!!queryTerm || ownership !== 'All' || priority !== 'All' || !!status}
             renderRows={renderRows}
-            expanded={key => queryTerm ? !collapsedSearchGroups.includes(key) : expandedGroups.includes(key) || key.endsWith(':uncategorized') && !expandedGroups.includes('closed:' + key)}
+            expanded={key => queryTerm ? !collapsedSearchGroups.includes(key) : expandedGroups.includes(key)}
             toggle={key => {
               if (queryTerm) setCollapsedSearchGroups(previous => previous.includes(key) ? previous.filter(id => id !== key) : [...previous, key])
-              else if (key.endsWith(':uncategorized')) {
-                const closed = 'closed:' + key
-                expandGroups(expandedGroups.includes(closed) ? expandedGroups.filter(id => id !== closed) : [...expandedGroups, closed])
-              } else expandGroups(expandedGroups.includes(key) ? expandedGroups.filter(id => id !== key) : [...expandedGroups, key])
+              else expandGroups(expandedGroups.includes(key) ? expandedGroups.filter(id => id !== key) : [...expandedGroups, key])
             }}
             expandNew={key => {
               const keys = [...new Set([...expandedGroups.filter(groupExists), key])]
