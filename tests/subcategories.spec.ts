@@ -17,7 +17,7 @@ test('organizes livestock on mobile, restores expansion after search, and keeps 
   await expect(byButton('Test flock')).toBeVisible()
   await expect(byButton('Former sheep')).toHaveCount(0)
   const createGroup = async (name: string) => {
-    await byButton('Add subcategory').click()
+    await page.locator('#livestock').getByRole('button', { name: 'Add subcategory', exact: true }).click()
     await page.getByLabel('Subcategory name').fill(name)
     await byButton('Create subcategory').click()
   }
