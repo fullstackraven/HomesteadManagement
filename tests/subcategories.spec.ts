@@ -23,6 +23,12 @@ test('organizes livestock on mobile, restores expansion after search, and keeps 
   }
   await createGroup('Grow-out group')
   await expect(byButton(/Grow-out group 0 active animals/)).toBeVisible()
+  await expect(byButton(/Uncategorized/)).toHaveCount(0)
+  await expect(byButton('Test flock')).toBeVisible()
+  await byButton(/Grow-out group 0 active animals/).click()
+  await expect(byButton('Test flock')).toBeVisible()
+  await byButton(/Grow-out group 0 active animals/).click()
+  await expect(page.getByText('349 / 539')).toBeVisible()
   await createGroup(' grow-OUT GROUP ')
   await expect(page.getByRole('alert')).toContainText('already exists')
   await byButton('Cancel').click()
@@ -83,4 +89,58 @@ test('organizes livestock on mobile, restores expansion after search, and keeps 
   await page.locator('.livestock-group').first().scrollIntoViewIfNeeded()
   await page.screenshot({ path: info.outputPath('livestock-subcategories-mobile.png') })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
+
+  await groupMenu('Winter pens').click()
+  await command('Delete subcategory').click()
+  const destination = page.getByRole('combobox', { name: 'Move livestock to' })
+  await expect(destination.locator('option:checked')).toHaveText('Move to parent list')
+  await byButton('Confirm deletion').click()
+  await expect(byButton('Test flock')).toBeVisible()
+  await expect(byButton('Test animal')).toBeVisible()
+  await expect(page.getByText('350 / 540')).toBeVisible()
+
+  await createGroup('Uncategorized')
+  await expect(byButton(/Uncategorized 0 active animals/)).toHaveCount(1)
+  await expect(byButton('Test flock')).toBeVisible()
+  await page.reload()
+  await expect(byButton(/Uncategorized 0 active animals/)).toHaveCount(1)
+  await expect(byButton('Test flock')).toBeVisible()
+})
+
+test('keeps ordinary inventory items in the parent list until explicitly assigned', async ({ page }) => {
+  await page.goto('/HomesteadManagement/')
+  const category = page.locator('.category').filter({
+    has: page.getByRole('button', { name: /^Home & Emergency Preparedness/ }),
+  })
+  const item = category.getByRole('button', { name: 'ABC fire extinguishers', exact: true })
+  const directItem = category.locator(':scope > .equipment-list').getByRole('button', {
+    name: 'ABC fire extinguishers', exact: true,
+  })
+  await expect(directItem).toBeVisible()
+  await category.getByRole('button', { name: 'Add subcategory', exact: true }).click()
+  await category.getByLabel('Subcategory name').fill('Safety equipment')
+  await category.getByRole('button', { name: 'Create subcategory', exact: true }).click()
+  const group = category.getByRole('button', { name: /Safety equipment.*0 of/ })
+  await expect(group).toBeVisible()
+  await expect(directItem).toBeVisible()
+  await expect(category.getByRole('button', { name: /Uncategorized/ })).toHaveCount(0)
+
+  await item.click()
+  const subcategory = page.getByRole('combobox', { name: 'Subcategory', exact: true })
+  await subcategory.selectOption({ label: 'Safety equipment' })
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect(directItem).toHaveCount(0)
+  const assigned = category.getByRole('button', { name: /Safety equipment.*of 1 owned/ })
+  if (await assigned.getAttribute('aria-expanded') === 'false') await assigned.click()
+  await expect(category.locator('.livestock-group').getByRole('button', {
+    name: 'ABC fire extinguishers', exact: true,
+  })).toBeVisible()
+
+  await item.click()
+  await subcategory.selectOption('')
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect(directItem).toBeVisible()
+  await page.getByRole('textbox', { name: 'Search inventory' }).fill('fire extinguishers')
+  await expect(directItem).toBeVisible()
+  await expect(page.getByText('0 / 674')).toBeVisible()
 })
