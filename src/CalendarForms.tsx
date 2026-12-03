@@ -53,6 +53,7 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
   const rule = series?.recurrence
   const [itemId, setItemId] = useState(event?.itemId ?? animal?.id ?? null)
   const [type, setType] = useState(event?.type ?? (animal ? 'Livestock care' : 'Other'))
+  const [documentedService, setDocumentedService] = useState(!!event?.documentedService)
   const [documented, setDocumented] = useState(!!event?.documentedTreatment)
   const [start, setStart] = useState(event?.date ?? date)
   const [repeat, setRepeat] = useState(() => !rule ? 'Never' : Object.keys(rules).find(key =>
@@ -88,6 +89,7 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
     const next: ManualEvent = {
       id: series?.id ?? crypto.randomUUID(), title: String(fields.get('title')).trim(), type, date: start,
       notes: String(fields.get('notes')), itemId, equipmentName: item?.name ?? (event?.itemId === null ? (event.equipmentName ?? '') : ''),
+      ...(documentedService && type === 'Maintenance' && { documentedService: true as const }),
       ...(documented && type === 'Livestock care' && { documentedTreatment: true as const }),
       recurrence, anchorDay, cutoff: null, exceptions: [], ...((series?.seasonal ?? initial?.seasonal) && { seasonal: series?.seasonal ?? initial?.seasonal }),
     }
@@ -101,6 +103,7 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
       <Field label="Event type"><select value={type} onChange={e => setType(e.target.value as ManualEvent['type'])}>{eventTypes.filter(value => value !== 'Sale' || type === 'Sale').map(value => <option key={value}>{value}</option>)}</select></Field>
       <Field label="Event date"><input required type="date" value={start} onChange={e => setStart(e.target.value)} /></Field>
     </div>
+    {type === 'Maintenance' && <label className="switch"><input type="checkbox" checked={documentedService} onChange={e => setDocumentedService(e.target.checked)} /> Require a service record</label>}
     {type === 'Livestock care' && <label className="switch"><input type="checkbox" checked={documented} onChange={e => setDocumented(e.target.checked)} /> Require a documented treatment</label>}
     <EquipmentPicker label={documented && type === 'Livestock care' ? 'Find animal or group' : 'Find equipment (optional)'} selected={item} select={next => setItemId(next?.id ?? null)} />
     {item && <button className="text-button" type="button" onClick={() => setItemId(null)}>Remove equipment link</button>}
@@ -226,12 +229,14 @@ export function ScheduleForm({ date, item: initial, close }: { date: string; ite
   </form>
 }
 
-export function CompleteServiceForm({ item: currentItem, close }: { item: Item; close: (date?: string) => void }) {
+export function CompleteServiceForm({ item: currentItem, close, linked, standalone }: {
+  item: Item; close: (date?: string) => void; linked?: { series: ManualEvent; occurrence: Occurrence }; standalone?: boolean
+}) {
   const { run } = useInventory()
   const [item] = useState(currentItem)
   const [busy, setBusy] = useState(false)
   const draft = useFormDraft(undefined, busy)
-  return <form ref={draft.form} className="panel" onSubmit={async e => {
+  return <form ref={draft.form} className={standalone ? undefined : 'panel'} onSubmit={async e => {
     e.preventDefault()
     if (busy) return
     const fields = new FormData(e.currentTarget)
@@ -240,15 +245,19 @@ export function CompleteServiceForm({ item: currentItem, close }: { item: Item; 
     const hours = fields.get('hours')
     setBusy(true)
     try {
-      if (await run(() => db.completeService(item.id, item.nextService, {
+      const service = {
         id: crypto.randomUUID(), itemId: item.id, date, cost: cost ? Number(cost) : null,
         hours: hours ? Number(hours) : null, notes: String(fields.get('notes')),
-      }, item), 'Service recorded.')) { draft.commit(); close(date) }
+      }
+      if (await run(() => linked
+        ? db.completeEvent(linked.series.id, linked.occurrence.index, date, service.notes, false,
+          linked.occurrence.scheduledDate, undefined, linked.series, undefined, { item, service })
+        : db.completeService(item.id, item.nextService, service, item), 'Service recorded.')) { draft.commit(); close(date) }
     } finally { setBusy(false) }
   }}>
-    <h2>Complete maintenance</h2>
+    {!standalone && <h2>Complete maintenance</h2>}
     <p>{item.name}</p>
-    <Field label="Service date"><input name="date" type="date" required min={item.lastService || undefined} max={localDate()} defaultValue={localDate()} /></Field>
+    <Field label="Service date"><input name="date" type="date" required min={linked ? undefined : item.lastService || undefined} max={localDate()} defaultValue={localDate()} /></Field>
     <div className="form-grid">
       <Field label="Service cost (USD)"><input name="cost" type="number" min="0" max="1000000000" step="0.01" /></Field>
       <Field label="Operating hours"><input name="hours" type="number" min="0" max="1000000000" step="0.1" /></Field>

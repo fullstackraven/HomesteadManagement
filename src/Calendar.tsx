@@ -2,10 +2,12 @@ import { CalendarEventRow } from './CalendarEventRow'
 import { saleCents } from './sales'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowLeftRight, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, Droplets, Hammer, HeartPulse, Plus, RefreshCw, ShoppingCart, Wrench } from 'lucide-react'
-import { calendarEntries, dateLabel, monthCells, monthDate, type CalendarEntry } from './calendar'
+import { calendarAttention, calendarEntries, dateLabel, monthCells, monthDate, type CalendarEntry, type AgendaMode } from './calendar'
 import { CompleteServiceForm, DeleteEventForm, EventCompletionForm, EventForm, ScheduleForm } from './CalendarForms'
 import { useInventory } from './context'
 import { addDays, eventTypes, localDate, money, type EventType } from './model'
+import { validDate } from './backup'
+import { CalendarAgenda, agendaRange } from './CalendarAgenda'
 import { db } from './storage'
 import { actualCents, moneyCents } from './purchaseLedger'
 import { allowDiscard } from './unsaved'
@@ -17,9 +19,9 @@ const icons = { Purchase: ShoppingCart, Sale: ArrowLeftRight, 'Livestock care': 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const typeClass = (type: EventType) => 'event-' + type.toLowerCase().replaceAll(' ', '-')
 
-type Panel = { mode: 'new' } | { mode: 'edit' | 'treatment'; id: string; snapshot: CalendarEntry } | { mode: 'details' | 'complete' | 'complete-event' | 'delete-event'; id: string } | { mode: 'schedule'; id?: string }
+type Panel = { mode: 'new' } | { mode: 'edit' | 'treatment' | 'service'; id: string; snapshot: CalendarEntry } | { mode: 'details' | 'complete' | 'complete-event' | 'delete-event'; id: string } | { mode: 'schedule'; id?: string }
 
-export function Calendar({ active, date, select, eventId }: { active: boolean; date: string; select: (date: string) => void; eventId?: string }) {
+export function Calendar({ agendaMode, navigateAgenda, active, date, select, eventId }: { agendaMode?: AgendaMode; navigateAgenda: (mode?: AgendaMode) => void; active: boolean; date: string; select: (date: string) => void; eventId?: string }) {
   const { data, openItem, run, errorNotice } = useInventory()
   const [filter, setFilter] = useState<EventType | ''>('')
   const [panel, setPanel] = useState<Panel | undefined>(eventId ? { mode: 'details', id: eventId } : undefined)
@@ -30,7 +32,7 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
   const [recent, setRecent] = useState<CalendarEntry>()
   const recentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(recentTimer.current), [])
-  const editing = panel?.mode === 'edit' || panel?.mode === 'treatment'
+  const editing = panel?.mode === 'edit' || panel?.mode === 'treatment' || panel?.mode === 'service'
   const modal = !!panel && !editing
   useEffect(() => { if (!active) setPanel(undefined) }, [active])
   const calendarScroll = useRef<number | undefined>(undefined)
@@ -64,11 +66,39 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
     return () => document.removeEventListener('pointerdown', outside)
   }, [swipe])
   const today = localDate()
+  const [agendaDates, setAgendaDates] = useState(() => agendaRange(today, 30))
+  const [agendaError, setAgendaError] = useState('')
+  const [limit, setLimit] = useState(40)
+  const priorAgenda = useRef(agendaMode)
+  useEffect(() => {
+    if (agendaMode) {
+      setAgendaError('')
+      setLimit(40)
+      setAgendaDates(agendaMode === 'upcoming' ? agendaRange(today, 30) : { from: addDays(today, -90), to: addDays(today, -1) })
+      window.scrollTo(0, 0)
+    }
+    if (priorAgenda.current !== agendaMode) setPanel(undefined)
+    priorAgenda.current = agendaMode
+  }, [agendaMode])
+  const attention = useMemo(() => calendarAttention(data, today), [data, today])
+  const agendaRows = useMemo(() => agendaMode ? calendarEntries(data, agendaDates, { agenda: agendaMode }) : [],
+    [data, agendaDates, agendaMode])
+  function changeAgendaRange(next: typeof agendaDates) {
+    if (!validDate(next.from) || !validDate(next.to) || next.from > next.to || Date.parse(next.to) - Date.parse(next.from) > 89 * 86_400_000 ||
+        (agendaMode === 'overdue' && next.to >= today) || (agendaMode === 'upcoming' && next.from < today)) {
+      setAgendaError('Choose a date range of up to 90 days within this agenda.')
+      return
+    }
+    setLimit(40)
+    setAgendaError('')
+    setAgendaDates(next)
+  }
   const range = { from: monthDate(date, 0, 1), to: monthDate(date, 0, 31) }
   const entries = useMemo(() => calendarEntries(data, { from: range.from, to: range.to }), [data, range.from, range.to])
   const upcomingEntries = useMemo(() => calendarEntries(data, { from: addDays(today, 1), to: '9999-12-31' },
     { upcoming: true, type: filter }), [data, today, filter])
   const entry = panel && 'id' in panel ? 'snapshot' in panel ? panel.snapshot :
+    agendaRows.find(value => value.id === panel.id) ?? attention.overduePreview.find(value => value.id === panel.id) ??
     entries.find(value => value.id === panel.id) ?? upcomingEntries.find(value => value.id === panel.id) : undefined
   const visible = filter ? entries.filter(value => value.type === filter) : entries
   const agenda = visible.filter(value => value.date === date)
@@ -84,9 +114,10 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
   }
   const monthTypes = eventTypes.filter(type => visible.some(value => value.type === type && value.date.slice(0, 7) === date.slice(0, 7)))
   const choose = (value: string) => { select(value); setPanel(undefined) }
-  const close = (value?: string) => { if (value) select(value); setPanel(undefined) }
+  const close = (value?: string) => { if (value && !agendaMode) select(value); setPanel(undefined) }
   async function toggleTask(value: CalendarEntry, showDate: boolean) {
     if (value.source !== 'manual' || busy.current.has(value.id)) return
+    if (!value.done && value.occurrence.event.documentedService) { editEvent(value, 'service'); return }
     if (!value.done && value.occurrence.event.documentedTreatment) { editEvent(value, 'treatment'); return }
     busy.current.add(value.id)
     setPending([...busy.current])
@@ -106,7 +137,7 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
       setPending([...busy.current])
     }
   }
-  function editEvent(value: CalendarEntry, mode: 'edit' | 'treatment' = 'edit') {
+  function editEvent(value: CalendarEntry, mode: 'edit' | 'treatment' | 'service' = 'edit') {
     calendarScroll.current = window.scrollY
     editorTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setSwipe('')
@@ -126,7 +157,7 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
     const Icon = icons[value.type]
     const key = (showDate ? 'upcoming:' : 'agenda:') + value.id
     const manual = value.source === 'manual' ? value : undefined
-    const actionable = manual?.occurrence.status === 'scheduled' || value.done && !!manual
+    const actionable = manual?.occurrence.status === 'scheduled' || value.done && !!manual && !manual.occurrence.event.documentedService
     const show = (mode: 'details' | 'complete' | 'delete-event' | 'schedule') => {
       setSwipe('')
       setPanel({ mode, id: value.id })
@@ -134,7 +165,9 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
     const skip = manual?.series.recurrence && !value.done && manual.occurrence.status !== 'skipped'
       ? () => void skipEvent(manual) : undefined
     const remove = manual && !value.done ? () => void deleteEvent(manual) : undefined
-    return <CalendarEventRow key={key} entry={value} showDate={showDate} status={status(value)}
+    const originalDate = status(value) === 'Overdue' && manual && manual.occurrence.scheduledDate !== value.date
+      ? ' · Originally ' + dateLabel(manual.occurrence.scheduledDate, { month: 'short', day: 'numeric', year: 'numeric' }) : ''
+    return <CalendarEventRow key={key} entry={value} showDate={showDate} status={status(value) + originalDate}
       icon={<span className={'event-icon ' + typeClass(value.type)}><Icon size={16} aria-hidden="true" /></span>}
       busy={pending.includes(value.id)} edit={() => {
         if (manual && !value.done && manual.occurrence.status !== 'skipped') editEvent(value)
@@ -153,14 +186,18 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
   const documentedRecord = entry?.source === 'manual' && entry.done && entry.occurrence.event.documentedTreatment
     ? data.livestockRecords.find(record => record.kind === 'health' && record.occurrenceKey === entry.series.id + ':' + entry.occurrence.index)
     : undefined
-  const service = entry?.source === 'service' ? entry.service : undefined
+  const service = entry?.source === 'service' ? entry.service :
+    entry?.source === 'manual' && entry.occurrence.serviceId ? data.services.find(record => record.id === entry.occurrence.serviceId) : undefined
   return <>
     {editing && <section className="calendar-edit-page" aria-labelledby="calendar-edit-title">
       <button className="text-button" onClick={() => { if (allowDiscard()) close() }}><ArrowLeft size={17} aria-hidden="true" /> Back to Calendar</button>
-      <h1 id="calendar-edit-title" ref={editorHeading} tabIndex={-1}>{panel.mode === 'treatment' ? 'Record treatment' : 'Edit event'}</h1>
+      <h1 id="calendar-edit-title" ref={editorHeading} tabIndex={-1}>{panel.mode === 'treatment' ? 'Record treatment' : panel.mode === 'service' ? 'Record service' : 'Edit event'}</h1>
       {panel.mode === 'treatment' && !entry && <p>This occurrence is no longer available.</p>}
       {panel.mode === 'treatment' && entry?.source === 'manual' && <EventCompletionForm series={entry.series} occurrence={entry.occurrence} close={() => close()} />}
-      {panel.mode !== 'treatment' && (entry?.source === 'manual' ? <>
+      {panel.mode === 'service' && equipment && entry?.source === 'manual' &&
+        <CompleteServiceForm item={equipment} linked={entry} standalone close={() => close()} />}
+      {panel.mode === 'service' && !equipment && <p>The linked equipment is no longer available.</p>}
+      {panel.mode === 'edit' && (entry?.source === 'manual' ? <>
         <EventForm date={entry.date} series={entry.series} occurrence={entry.occurrence} close={() => close()} standalone />
         <details className="subsection">
           <summary>Event actions</summary>
@@ -168,6 +205,7 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
             {entry.occurrence.status === 'scheduled' && <button className="secondary" onClick={() => {
               if (!allowDiscard()) return
               if (entry.occurrence.event.documentedTreatment) editEvent(entry, 'treatment')
+              else if (entry.occurrence.event.documentedService) editEvent(entry, 'service')
               else setPanel({ mode: 'complete-event', id: entry.id })
             }}>Record completion details</button>}
             <button className="secondary" onClick={() => { if (allowDiscard()) setPanel({ mode: 'details', id: entry.id }) }}>View event details</button>
@@ -217,16 +255,18 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
           {entry.occurrence.completedDate && <p>Completed {dateLabel(entry.occurrence.completedDate)}</p>}
           {entry.occurrence.scheduledDate !== entry.date && <p>Originally scheduled {dateLabel(entry.occurrence.scheduledDate)}</p>}
           {entry.occurrence.event.notes && <p className="event-notes">{entry.occurrence.event.notes}</p>}
-          {entry.occurrence.completionNotes && <p className="event-notes">{entry.occurrence.completionNotes}</p>}
+          {entry.occurrence.completionNotes && !service && <p className="event-notes">{entry.occurrence.completionNotes}</p>}
           {entry.done && documentedRecord && equipment ? <button className="secondary" onClick={() => openItem(equipment, undefined, documentedRecord.id)}>Open treatment record</button> :
-            entry.done ? <button className="secondary" onClick={() => {
+            entry.done && entry.occurrence.event.documentedService ? <p>Service recorded in equipment history.</p> : entry.done ? <button className="secondary" onClick={() => {
               if (!allowDiscard()) return
               if (entry.occurrence.event.documentedTreatment) editEvent(entry, 'treatment')
+              else if (entry.occurrence.event.documentedService) editEvent(entry, 'service')
               else setPanel({ mode: 'complete-event', id: entry.id })
             }}>Correct completion</button> : <div className="actions">
             {entry.occurrence.status === 'scheduled' && <button className="primary" onClick={() => {
               if (!allowDiscard()) return
               if (entry.occurrence.event.documentedTreatment) editEvent(entry, 'treatment')
+              else if (entry.occurrence.event.documentedService) editEvent(entry, 'service')
               else setPanel({ mode: 'complete-event', id: entry.id })
             }}>Mark complete</button>}
             {entry.occurrence.status !== 'skipped' && <button className="secondary" onClick={() => editEvent(entry)}>Edit event</button>}
@@ -250,6 +290,12 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
       </div>}
     </dialog>}
     <div hidden={editing} inert={modal}>
+      {agendaMode && <div>
+        {agendaError && <p role="alert">{agendaError}</p>}
+        <CalendarAgenda mode={agendaMode} today={today} earliest={attention.overduePreview[0]?.date} range={agendaDates} change={changeAgendaRange}
+          entries={agendaRows} limit={limit} more={() => setLimit(limit + 40)} close={() => navigateAgenda()} render={value => row(value)} />
+      </div>}
+      <div hidden={!!agendaMode}>
       <div className="actions calendar-actions"><button className="primary calendar-new" onClick={() => setPanel({ mode: 'new' })}><Plus size={17} /> New Event</button></div>
       <div className="calendar-month line">
         <h2>{dateLabel(date, { month: 'long', year: 'numeric' })}</h2>
@@ -280,12 +326,19 @@ export function Calendar({ active, date, select, eventId }: { active: boolean; d
           </select></div>
         {agenda.length ? <ul className="plain-list">{agenda.map(value => row(value))}</ul> : <Empty>No events on this date.</Empty>}
       </section>
+      {!!attention.overdue && <details className="panel">
+        <summary>Overdue · {attention.overdue}</summary>
+        <ul className="plain-list">{attention.overduePreview.map(value => row(value, true))}</ul>
+        <button className="secondary" onClick={() => navigateAgenda('overdue')}>View overdue agenda</button>
+      </details>}
       <section className="panel"><h2>Upcoming</h2>
         {upcoming.length ? <ul className="plain-list">{upcoming.slice(0, 5).map(value => row(value, true))}</ul> : <Empty>No upcoming events.</Empty>}
         {upcoming.length > 5 && <details><summary>Show {upcoming.length - 5} more upcoming events</summary>
           <ul className="plain-list">{upcoming.slice(5).map(value => row(value, true))}</ul></details>}
+        <button className="secondary" onClick={() => navigateAgenda('upcoming')}>View all upcoming</button>
       </section>
       <button className="secondary calendar-schedule" onClick={() => setPanel({ mode: 'schedule' })}><Wrench size={16} /> Schedule maintenance</button>
+      </div>
     </div>
   </>
 }

@@ -316,3 +316,64 @@ it('reconciles a legacy Planner skip with its scheduled Calendar event in a sing
     expect(annualStatus(reopened.planner, reopened.events, id, year).status).toBe('Scheduled')
   } finally { await db.delete() }
 })
+
+it('requires an atomic service record for documented maintenance and keeps ordinary reminders independent', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const data = await db.read()
+    const item = { ...newItem(data.categories[0].id), name: 'Test tiller', interval: 7 }
+    await db.createItem(item)
+    const expected = (await db.items.get(item.id))!
+    const reminder: ManualEvent = { id: 'routine-service', title: 'Review tiller', date, type: 'Maintenance', itemId: item.id,
+      equipmentName: item.name, notes: '', anchorDay: 19, recurrence: null, cutoff: null, exceptions: [] }
+    await db.saveEvent(reminder)
+    const legacy = await db.read()
+    expect(parseBackup(JSON.stringify({ ...backup(legacy), schemaVersion: 11 })).events).toEqual([reminder])
+    await db.completeEvent(reminder.id, 0, date, '', false, date, undefined, reminder)
+    expect(await db.services.count()).toBe(0)
+    const event: ManualEvent = { ...reminder, id: 'documented-service', documentedService: true }
+    await db.saveEvent(event)
+    const record = { id: 'new-service', itemId: item.id, date, hours: 2, cost: 25, notes: 'Changed oil' }
+    const complete = (cost: number, equipment = expected) => db.completeEvent(event.id, 0, date, '', false, date,
+      undefined, event, undefined, { item: equipment, service: { ...record, cost } })
+    await expect(db.completeEvent(event.id, 0, date, '', false, date, undefined, event)).rejects.toThrow(/Record service/)
+    await expect(complete(-1)).rejects.toThrow(/valid service/)
+    expect((await db.events.get(event.id))?.exceptions).toEqual([])
+    await db.editItem({ ...expected, notes: 'Edited elsewhere' }, expected)
+    await expect(complete(25)).rejects.toThrow(/changed elsewhere/)
+    const current = (await db.items.get(item.id))!
+    await complete(25, current)
+    await expect(complete(25, current)).rejects.toThrow(/series changed/)
+    const saved = await db.read()
+    expect(saved.services).toEqual([record])
+    expect(saved.items.find(value => value.id === item.id)).toMatchObject({ lastService: date, nextService: '2026-11-26' })
+    expect(saved.purchases).toEqual([])
+    expect(saved.sales).toEqual([])
+    expect(parseBackup(JSON.stringify(backup(saved))).events.find(value => value.id === event.id)?.exceptions[0]).toMatchObject({ serviceId: record.id })
+    expect(() => parseBackup(JSON.stringify(backup({ ...saved, services: [] })))).toThrow(/invalid service reference/)
+    await expect(db.reopenEvent(event.id, 0, date)).rejects.toThrow(/preserved/)
+  } finally { await db.delete() }
+})
+
+it('bounds the full agenda while including every scheduled occurrence and excluding overdue projections', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const event: ManualEvent = { id: 'daily', title: 'Synthetic task', date: '2026-11-11', type: 'Other',
+      itemId: null, equipmentName: '', notes: '', anchorDay: 11, cutoff: null, exceptions: [],
+      recurrence: { unit: 'days', step: 1, basis: 'scheduled', count: null, until: '' } }
+    await db.saveEvent(event)
+    await db.saveEvent({ ...event, id: 'projected', recurrence: { ...event.recurrence!, basis: 'completion' } })
+    await db.removeEvent(event.id, 2, 'one', true, event)
+    const data = await db.read()
+    const range = { from: '2026-11-11', to: '2026-11-17' }
+    const upcoming = calendarEntries(data, range, { agenda: 'upcoming' })
+    const overdue = calendarEntries(data, range, { agenda: 'overdue' })
+    expect(upcoming).toHaveLength(13)
+    expect(new Set(upcoming.map(entry => entry.id)).size).toBe(13)
+    expect(overdue).toHaveLength(7)
+    expect(overdue.every(entry => !entry.projected && !entry.done)).toBe(true)
+    expect(calendarAttention(data, '2026-11-18').overdue).toBe(overdue.length)
+  } finally { await db.delete() }
+})

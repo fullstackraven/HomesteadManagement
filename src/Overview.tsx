@@ -4,7 +4,7 @@ import { inventoryMetrics } from './inventoryMetrics'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CalendarDays, Check, ChevronRight, ClipboardList, ListChecks, ArrowLeftRight, type LucideIcon } from 'lucide-react'
 import { useInventory } from './context'
-import { calendarAttention, dateLabel } from './calendar'
+import { calendarAttention, dateLabel, type AgendaMode } from './calendar'
 import { localDate } from './model'
 import { moneyCents } from './purchaseLedger'
 import { finance } from './sales'
@@ -16,7 +16,7 @@ type Props = {
   seasonal: () => void
   inventory: (focus?: InventoryFocus) => void
   purchase: (mode?: TransactionFocus['mode']) => void
-  calendar: (date?: string, eventId?: string) => void
+  calendar: (date?: string, eventId?: string, agenda?: AgendaMode) => void
 }
 
 function Section({ title, icon: Icon, view, children }: {
@@ -103,9 +103,9 @@ export function Overview({ inventory, purchase, calendar, seasonal }: Props) {
     </Section>
     <Section title="Calendar" icon={CalendarDays} view={() => calendar()}>
       <div className="overview-metrics calendar-metrics">
-        <Metric label="Overdue" value={calendarStats.overdue} warning={calendarStats.overdue > 0} />
+        <Metric label="Overdue" value={calendarStats.overdue} warning={calendarStats.overdue > 0} action={() => calendar(undefined, undefined, 'overdue')} />
         <Metric label="Today" value={calendarStats.today} action={() => calendar(today)} />
-        <Metric label="Next 30 days" value={calendarStats.next} />
+        <Metric label="Next 30 days" value={calendarStats.next} action={() => calendar(undefined, undefined, 'upcoming')} />
       </div>
       {calendarStats.preview.length ? <ul className="overview-events">{calendarStats.preview.map(event => <li key={event.id}>
         <button onClick={() => calendar(event.date, event.id)}>
