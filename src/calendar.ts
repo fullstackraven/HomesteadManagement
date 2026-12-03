@@ -96,7 +96,7 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
   for (const series of data.events) {
     const matches = (event: EventFields) => (!type || event.type === type) &&
       maintenanceAllowed(event, blocked)
-    const dates = occurrences(series, range, upcoming ? cap : Infinity, pending, pending ? matches : undefined)
+    const dates = occurrences(series, range, upcoming ? 2 : Infinity, pending, pending ? matches : undefined)
     for (const occurrence of dates) {
       const { event, status } = occurrence
       if (agenda === 'overdue' && status !== 'scheduled') continue
@@ -141,7 +141,7 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
         anchorDay: Number(item.nextService.slice(8)), cutoff: null, exceptions: [],
         recurrence: item.interval ? { unit: 'days', step: item.interval, basis: 'completion', count: null, until: '' } : null,
       }
-      for (const occurrence of occurrences(projection, range, upcoming ? cap : Infinity)) {
+      for (const occurrence of occurrences(projection, range, upcoming ? 2 : Infinity)) {
         if (agenda === 'overdue' && occurrence.index > 0) continue
         entries.push(scheduledEntry(item, occurrence.event.date, occurrence.index))
       }

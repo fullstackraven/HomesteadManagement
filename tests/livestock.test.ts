@@ -328,6 +328,8 @@ it('requires an atomic service record for documented maintenance and keeps ordin
     const reminder: ManualEvent = { id: 'routine-service', title: 'Review tiller', date, type: 'Maintenance', itemId: item.id,
       equipmentName: item.name, notes: '', anchorDay: 19, recurrence: null, cutoff: null, exceptions: [] }
     await db.saveEvent(reminder)
+    const legacy = await db.read()
+    expect(parseBackup(JSON.stringify({ ...backup(legacy), schemaVersion: 11 })).events).toEqual([reminder])
     await db.completeEvent(reminder.id, 0, date, '', false, date, undefined, reminder)
     expect(await db.services.count()).toBe(0)
     const event: ManualEvent = { ...reminder, id: 'documented-service', documentedService: true }

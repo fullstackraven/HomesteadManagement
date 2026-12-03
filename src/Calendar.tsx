@@ -75,9 +75,11 @@ export function Calendar({ agendaMode, navigateAgenda, active, date, select, eve
     setAgendaDates(mode === 'upcoming' ? agendaRange(today, 30) : { from: addDays(today, -90), to: addDays(today, -1) })
     window.scrollTo(0, 0)
   }
+  const priorAgenda = useRef(agendaMode)
   useEffect(() => {
     if (agendaMode) openAgenda(agendaMode)
-    if (agendaMode) setPanel(undefined)
+    if (priorAgenda.current !== agendaMode) setPanel(undefined)
+    priorAgenda.current = agendaMode
   }, [agendaMode])
   const attention = useMemo(() => calendarAttention(data, today), [data, today])
   const agendaRows = useMemo(() => agendaMode ? calendarEntries(data, agendaDates, { agenda: agendaMode }) : [],
@@ -113,7 +115,7 @@ export function Calendar({ agendaMode, navigateAgenda, active, date, select, eve
   }
   const monthTypes = eventTypes.filter(type => visible.some(value => value.type === type && value.date.slice(0, 7) === date.slice(0, 7)))
   const choose = (value: string) => { select(value); setPanel(undefined) }
-  const close = (value?: string) => { if (value) select(value); setPanel(undefined) }
+  const close = (value?: string) => { if (value && !agendaMode) select(value); setPanel(undefined) }
   async function toggleTask(value: CalendarEntry, showDate: boolean) {
     if (value.source !== 'manual' || busy.current.has(value.id)) return
     if (!value.done && value.occurrence.event.documentedService) { editEvent(value, 'service'); return }
