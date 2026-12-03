@@ -24,22 +24,26 @@ export function CalendarAgenda({ mode, today, earliest, range, change, entries, 
     <h2 id="agenda-title">{mode === 'overdue' ? 'Overdue agenda' : 'Upcoming agenda'}</h2>
     {mode === 'upcoming' ? <div className="actions">
       {[7, 30, 90].map(days => <button key={days} className="secondary" onClick={() => change(agendaRange(today, days))}>Next {days} days</button>)}
-    </div> : <div className="actions">
-      {earliest && <button className="secondary" onClick={() => change({ from: earliest, to: [addDays(earliest, 89), yesterday].sort()[0] })}>Oldest overdue</button>}
-      <button className="secondary" disabled={!earliest || range.from <= earliest} onClick={() => change({ from: addDays(range.from, -90), to: addDays(range.from, -1) })}>Previous 90 days</button>
+    </div> : earliest && (earliest < range.from || range.to < yesterday) && <div className="actions">
+      <button className="secondary" onClick={() => change({ from: earliest, to: [addDays(earliest, 89), yesterday].sort()[0] })}>Oldest overdue</button>
+      <button className="secondary" disabled={range.from <= earliest} onClick={() => change({ from: addDays(range.from, -90), to: addDays(range.from, -1) })}>Previous 90 days</button>
       <button className="secondary" disabled={range.to >= yesterday} onClick={() => change({ from: addDays(range.to, 1), to: [addDays(range.to, 90), yesterday].sort()[0] })}>Next 90 days</button>
     </div>}
-    <form onSubmit={event => {
-      event.preventDefault()
-      const fields = new FormData(event.currentTarget)
-      change({ from: String(fields.get('from')), to: String(fields.get('to')) })
-    }} key={range.from + range.to}>
-      <div className="form-grid">
-        <label className="field">Start date<input name="from" type="date" required defaultValue={range.from} /></label>
-        <label className="field">End date<input name="to" type="date" required defaultValue={range.to} /></label>
-      </div>
-      <button className="secondary">Apply date range</button>
-    </form>
+    <p className="muted">{dateLabel(range.from, { dateStyle: 'medium' })} – {dateLabel(range.to, { dateStyle: 'medium' })}</p>
+    <details className="subsection" key={range.from + range.to}>
+      <summary>Custom date range</summary>
+      <form onSubmit={event => {
+        event.preventDefault()
+        const fields = new FormData(event.currentTarget)
+        change({ from: String(fields.get('from')), to: String(fields.get('to')) })
+      }}>
+        <div className="form-grid">
+          <label className="field">Start date<input name="from" type="date" required defaultValue={range.from} /></label>
+          <label className="field">End date<input name="to" type="date" required defaultValue={range.to} /></label>
+        </div>
+        <button className="secondary">Apply date range</button>
+      </form>
+    </details>
     {!groups.size && <p className="muted">No tasks in this date range.</p>}
     {[...groups].map(([date, group]) => <section key={date} className="panel">
       <h3>{dateLabel(date)}</h3>

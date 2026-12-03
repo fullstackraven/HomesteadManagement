@@ -438,6 +438,7 @@ test('opens bounded recurring and overdue agendas from Calendar and Overview', a
   await expect(occurrences).toHaveCount(40)
   await page.getByRole('button', { name: 'Show more tasks' }).click()
   await expect(occurrences).toHaveCount(80)
+  await page.getByText('Custom date range', { exact: true }).click()
   await page.getByLabel('End date').fill('2027-12-01')
   await page.getByRole('button', { name: 'Apply date range' }).click()
   await expect(page.getByRole('alert')).toContainText('up to 90 days')

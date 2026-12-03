@@ -69,15 +69,14 @@ export function Calendar({ agendaMode, navigateAgenda, active, date, select, eve
   const [agendaDates, setAgendaDates] = useState(() => agendaRange(today, 30))
   const [agendaError, setAgendaError] = useState('')
   const [limit, setLimit] = useState(40)
-  function openAgenda(mode: AgendaMode) {
-    setAgendaError('')
-    setLimit(40)
-    setAgendaDates(mode === 'upcoming' ? agendaRange(today, 30) : { from: addDays(today, -90), to: addDays(today, -1) })
-    window.scrollTo(0, 0)
-  }
   const priorAgenda = useRef(agendaMode)
   useEffect(() => {
-    if (agendaMode) openAgenda(agendaMode)
+    if (agendaMode) {
+      setAgendaError('')
+      setLimit(40)
+      setAgendaDates(agendaMode === 'upcoming' ? agendaRange(today, 30) : { from: addDays(today, -90), to: addDays(today, -1) })
+      window.scrollTo(0, 0)
+    }
     if (priorAgenda.current !== agendaMode) setPanel(undefined)
     priorAgenda.current = agendaMode
   }, [agendaMode])
@@ -85,7 +84,7 @@ export function Calendar({ agendaMode, navigateAgenda, active, date, select, eve
   const agendaRows = useMemo(() => agendaMode ? calendarEntries(data, agendaDates, { agenda: agendaMode }) : [],
     [data, agendaDates, agendaMode])
   function changeAgendaRange(next: typeof agendaDates) {
-    if (!validDate(next.from) || !validDate(next.to) || next.from > next.to || next.to > addDays(next.from, 89) ||
+    if (!validDate(next.from) || !validDate(next.to) || next.from > next.to || Date.parse(next.to) - Date.parse(next.from) > 89 * 86_400_000 ||
         (agendaMode === 'overdue' && next.to >= today) || (agendaMode === 'upcoming' && next.from < today)) {
       setAgendaError('Choose a date range of up to 90 days within this agenda.')
       return
