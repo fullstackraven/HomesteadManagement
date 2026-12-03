@@ -2,7 +2,7 @@ import { SubcategorySelect } from './InventorySubcategories'
 import { LivestockDetails, LivestockFields } from './LivestockDetails'
 import { livestockDefaults, livestockParent } from './livestock'
 import { ItemTypeField } from './ItemTypeField'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { validItem } from './backup'
 import { useInventory } from './context'
@@ -21,7 +21,8 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
   const [busy, setBusy] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
   const [mergeTarget, setMergeTarget] = useState('')
-  const existing = data.items.some(value => value.id === item.id)
+  const [existing] = useState(() => data.items.some(value => value.id === item.id))
+  const [baseline, setBaseline] = useState(item)
   const equipment = draft.type === 'Equipment & assets'
   const animal = draft.type === 'Livestock'
   const supplies = draft.type === 'Consumables & supplies'
@@ -31,7 +32,13 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
     data.categories.find(category => category.id === draft.categoryId)
   const groups = data.subcategories.filter(group => group.parentId === parent?.id)
   const showSubcategory = useDefaultCategory || !!parent
-  const dirty = newSubcategory !== undefined || JSON.stringify(item) !== JSON.stringify(draft) || !!service
+  const dirty = newSubcategory !== undefined || JSON.stringify(baseline) !== JSON.stringify(draft) || !!service
+  useEffect(() => {
+    if (!dirty && item !== baseline) {
+      setBaseline(item)
+      setDraft(item)
+    }
+  }, [item, baseline, dirty])
   const set = <K extends keyof Item>(key: K, value: Item[K]) => setDraft(previous => ({ ...previous, [key]: value }))
   const leave = () => { if (!dirty || confirm('Discard unsaved equipment changes?')) close() }
   const text = (key: TextKey, label: string, type = 'text') => <Field label={label}>
@@ -57,7 +64,9 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
         }
         if (!validItem(next)) throw new Error('Check the equipment name, dates and numeric fields.')
         if (draft.purchaseDate > localDate() || draft.lastService > localDate()) throw new Error('Purchase and last service dates must be today or earlier.')
-        await db.saveItem(next, service ?? undefined, item, useDefaultCategory, showSubcategory ? newSubcategory : undefined)
+        const group = showSubcategory ? newSubcategory : undefined
+        if (existing) await db.editItem(next, baseline, service ?? undefined, useDefaultCategory, group)
+        else await db.createItem(next, service ?? undefined, useDefaultCategory, group)
       }, service ? 'Service recorded.' : 'Equipment saved.')
       if (saved) close()
     } finally { setBusy(false) }
@@ -142,7 +151,7 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
       <div className="actions"><button className="primary" disabled={busy}>Save changes</button><button type="button" className="secondary" onClick={leave}>Cancel</button></div>
     </form>
     {existing && <section className="panel actions">
-      <button className="secondary" onClick={() => { if ((!dirty || confirm('Discard unsaved changes and continue?'))) void run(() => db.patchItem(item.id, { archived: !item.archived }), item.archived ? 'Equipment restored.' : 'Equipment archived.').then(ok => { if (ok) close() }) }}>{item.archived ? 'Restore archived item' : 'Archive item'}</button>
+      <button className="secondary" onClick={() => { if ((!dirty || confirm('Discard unsaved changes and continue?'))) void run(() => db.changeItem(baseline, 'toggle-archived'), item.archived ? 'Equipment restored.' : 'Equipment archived.').then(ok => { if (ok) close() }) }}>{item.archived ? 'Restore archived item' : 'Archive item'}</button>
       <button className="secondary" onClick={() => { if (!dirty || confirm('Discard unsaved changes and duplicate the saved record?')) replace({
         ...item, ...(item.type === 'Livestock' ? { quantity: 0, status: 'Unreviewed' as const,
           livestock: item.livestock && { ...item.livestock, lifeStatus: 'Active' as const, tag: '' } } : {}),
@@ -150,7 +159,7 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
         created: new Date().toISOString(), modified: new Date().toISOString(),
       }) }}>Duplicate item</button>
       {!item.archived && item.type !== 'Livestock' && item.status !== 'Not Applicable' && <button className="secondary" onClick={() => setMergeOpen(!mergeOpen)}>Merge equipment</button>}
-      <button className="danger" onClick={() => { if (confirm('Delete this equipment? Calendar history stays available and manual events keep their dates without an equipment link.')) void run(() => db.removeItem(item), 'Equipment deleted.').then(ok => { if (ok) close() }) }}>Delete item</button>
+      <button className="danger" onClick={() => { if (confirm('Delete this equipment? Calendar history stays available and manual events keep their dates without an equipment link.')) void run(() => db.removeItem(baseline), 'Equipment deleted.').then(ok => { if (ok) close() }) }}>Delete item</button>
     </section>}
     {mergeOpen && <section className="inset">
       <h2>Merge into another record</h2>

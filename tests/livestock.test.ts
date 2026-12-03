@@ -71,8 +71,8 @@ it('applies livestock adjustments once, preserves financial and care history, an
     })
     const group = draft('Laying hens', 12, 'Chicken', 'Group')
     const ewe = draft('Katahdin ewe', 0, 'Sheep', 'Individual')
-    await db.saveItem(group, undefined, undefined, true)
-    await db.saveItem(ewe, undefined, undefined, true)
+    await db.createItem(group, undefined, true)
+    await db.createItem(ewe, undefined, true)
     const base = { itemId: group.id, animalName: group.name, date, notes: '', modified: timestamp }
     const hatch: MovementRecord = { ...base, id: 'hatch', kind: 'movement', movement: 'Hatching', quantity: 4, adjusted: true }
     await db.saveLivestockRecord(hatch)
@@ -117,7 +117,7 @@ it('applies livestock adjustments once, preserves financial and care history, an
     expect(livestockTotals((await db.read()).items)).toEqual({ records: 1, animals: 12, species: 1 })
     await db.removeSale(completeSale, true)
     expect((await db.items.get(ewe.id))?.livestock?.lifeStatus).toBe('Active')
-    await db.removeItem(ewe)
+    await db.removeItem((await db.items.get(ewe.id))!)
     await db.planPurchase({ item: original.items[0], create: false }, 1, 3000, 'Essential')
     const state = await db.read()
     expect(state.purchases).toHaveLength(1)
@@ -140,7 +140,7 @@ it('records offspring into inventory only once and supports record-only births',
     const category = (await db.read()).categories[0]
     const item = { ...newItem(category.id), name: 'Ewe', quantity: 1, status: 'Owned' as const, type: 'Livestock' as const,
       livestock: { ...livestockDefaults, species: 'Sheep' } }
-    await db.saveItem(item)
+    await db.createItem(item)
     const record: BreedingRecord = { id: 'delivery', itemId: item.id, animalName: item.name, kind: 'breeding',
       date, modified: timestamp, notes: '', partner: '', partnerId: null, pregnancy: 'Delivered',
       expected: '', delivered: localDate(), born: 2, surviving: 2 }
@@ -159,7 +159,7 @@ it('preserves livestock identity and histories while editing, reordering and rem
     const initial = await db.read()
     const draft = { ...newItem(initial.categories[0].id), name: 'Test group', type: 'Livestock' as const,
       quantity: 4, status: 'Owned' as const, livestock: { ...livestockDefaults, species: 'Chicken', tracking: 'Group' as const } }
-    await db.saveItem(draft, undefined, undefined, true, '  Custom flock  ')
+    await db.createItem(draft, undefined, true, '  Custom flock  ')
     const item = (await db.items.get(draft.id))!
     const first = (await db.subcategories.get(item.subcategoryId!))!
     expect(first.name).toBe('Custom flock')

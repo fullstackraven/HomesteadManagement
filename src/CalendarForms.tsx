@@ -34,7 +34,8 @@ const scopes: Record<EventScope, string> = {
 
 type EventFormProps = { standalone?: boolean; date: string; animal?: Item; initial?: Partial<ManualEvent>; series?: ManualEvent; occurrence?: Occurrence; close: (savedDate?: string) => void }
 
-export function EventForm(props: EventFormProps) {
+export function EventForm(current: EventFormProps) {
+  const [props] = useState(current)
   const [scope, setScope] = useState<EventScope>(props.series?.recurrence ? 'one' : 'series')
   return <div className={props.standalone ? undefined : 'panel'}>
     {!props.standalone && <h2>{props.series ? 'Edit event' : 'New event'}</h2>}
@@ -88,7 +89,7 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
     }
     setBusy(true)
     try {
-      if (await run(() => series && occurrence ? db.editEvent(series.id, occurrence.index, scope, next) : db.saveEvent(next), 'Event saved.')) close(start)
+      if (await run(() => series && occurrence ? db.editEvent(series.id, occurrence.index, scope, next, series) : db.saveEvent(next), 'Event saved.')) close(start)
     } finally { setBusy(false) }
   }}>
     <Field label="Event name"><input required name="title" defaultValue={event?.title} /></Field>
@@ -124,8 +125,9 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
   </form>
 }
 
-export function EventCompletionForm({ series, occurrence, close }: { series: ManualEvent; occurrence: Occurrence; close: () => void }) {
+export function EventCompletionForm({ series: currentSeries, occurrence: currentOccurrence, close }: { series: ManualEvent; occurrence: Occurrence; close: () => void }) {
   const { run, data } = useInventory()
+  const [{ series, occurrence }] = useState({ series: currentSeries, occurrence: currentOccurrence })
   const [busy, setBusy] = useState(false)
   const care = occurrence.event.type === 'Livestock care' && data.items.some(item => item.id === occurrence.event.itemId && item.type === 'Livestock')
   return <form className="panel" onSubmit={async e => {
@@ -138,7 +140,7 @@ export function EventCompletionForm({ series, occurrence, close }: { series: Man
         occurrence.status === 'completed', occurrence.scheduledDate, care && fields.has('logCare') ? {
           name: String(fields.get('name') ?? '').trim(), treatment: fields.get('treatment') as HealthRecord['treatment'],
           dose: String(fields.get('dose') ?? '').trim(), doseUnit: String(fields.get('doseUnit') ?? '').trim(),
-        } : undefined), 'Completion saved.')) close()
+        } : undefined, series), 'Completion saved.')) close()
     } finally { setBusy(false) }
   }}>
     <h2>{occurrence.status === 'completed' ? 'Correct completion' : 'Complete event'}</h2>
@@ -158,10 +160,11 @@ export function EventCompletionForm({ series, occurrence, close }: { series: Man
 export function DeleteEventForm({ series, occurrence, close }: { series: ManualEvent; occurrence: Occurrence; close: () => void }) {
   const { run } = useInventory()
   const [busy, setBusy] = useState(false)
+  const [expected] = useState(series)
   async function remove(scope: EventScope) {
     if (busy || (scope === 'series' && !confirm('Delete the entire series schedule? Completed history will be kept.'))) return
     setBusy(true)
-    try { if (await run(() => db.removeEvent(series.id, occurrence.index, scope), 'Event schedule updated.')) close() }
+    try { if (await run(() => db.removeEvent(series.id, occurrence.index, scope, false, expected), 'Event schedule updated.')) close() }
     finally { setBusy(false) }
   }
   return <div className="panel">
@@ -185,7 +188,7 @@ export function ScheduleForm({ date, item: initial, close }: { date: string; ite
     if (busy || !item) return
     const next = String(new FormData(e.currentTarget).get('date'))
     setBusy(true)
-    try { if (await run(() => db.scheduleService(item.id, next), 'Maintenance scheduled.')) close(next) }
+    try { if (await run(() => db.scheduleService(item.id, next, item), 'Maintenance scheduled.')) close(next) }
     finally { setBusy(false) }
   }}>
     <h2>{initial ? 'Reschedule maintenance' : 'Schedule equipment maintenance'}</h2>
@@ -196,8 +199,9 @@ export function ScheduleForm({ date, item: initial, close }: { date: string; ite
   </form>
 }
 
-export function CompleteServiceForm({ item, close }: { item: Item; close: (date?: string) => void }) {
+export function CompleteServiceForm({ item: currentItem, close }: { item: Item; close: (date?: string) => void }) {
   const { run } = useInventory()
+  const [item] = useState(currentItem)
   const [busy, setBusy] = useState(false)
   return <form className="panel" onSubmit={async e => {
     e.preventDefault()
@@ -211,7 +215,7 @@ export function CompleteServiceForm({ item, close }: { item: Item; close: (date?
       if (await run(() => db.completeService(item.id, item.nextService, {
         id: crypto.randomUUID(), itemId: item.id, date, cost: cost ? Number(cost) : null,
         hours: hours ? Number(hours) : null, notes: String(fields.get('notes')),
-      }), 'Service recorded.')) close(date)
+      }, item), 'Service recorded.')) close(date)
     } finally { setBusy(false) }
   }}>
     <h2>Complete maintenance</h2>

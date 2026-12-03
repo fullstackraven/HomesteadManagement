@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { liveQuery } from 'dexie'
 import { useOffline } from './offline'
@@ -10,7 +10,7 @@ import { Overview } from './Overview'
 import { Calendar } from './Calendar'
 import type { TransactionFocus } from './Transactions'
 import { Settings } from './Settings'
-import { csv, download, downloadBackup, listText } from './backup'
+import { csv, download, validatedBackup, listText } from './backup'
 import { localDate, pages, type Data, type Item, type Page, type Preferences } from './model'
 import { db } from './storage'
 import './style.css'
@@ -27,6 +27,7 @@ function App() {
   const [calendarDate, selectCalendarDate] = useState(localDate)
   const [calendarEvent, setCalendarEvent] = useState<string>()
   const [stored, setData] = useState<Data>()
+  const pendingOwnership = useRef(new Set<string>())
   const [ownershipUpdates, setOwnershipUpdates] = useState<Record<string, Item['status']>>({})
   const data = stored && { ...stored, items: Object.keys(ownershipUpdates).length ? stored.items.map(item =>
     ownershipUpdates[item.id] === undefined ? item : { ...item, status: ownershipUpdates[item.id] }) : stored.items }
@@ -125,17 +126,24 @@ function App() {
     requestAnimationFrame(() => window.scrollTo(0, scrollBeforeDetails))
   }
   async function toggleOwnership(current: Item) {
+    if (pendingOwnership.current.has(current.id)) return
+    pendingOwnership.current.add(current.id)
     const status = current.status === 'Owned' ? 'Needed' : 'Owned'
     setOwnershipUpdates(previous => ({ ...previous, [current.id]: status }))
-    const ok = await run(() => db.patchItem(current.id, { status }))
-    if (ok) setData(previous => previous && { ...previous, items: previous.items.map(value =>
-      value.id === current.id ? { ...value, status } : value) })
-    setOwnershipUpdates(previous => {
-      if (previous[current.id] !== status) return previous
-      const next = { ...previous }
-      delete next[current.id]
-      return next
-    })
+    try {
+      await run(async () => {
+        const updated = await db.changeItem(current, 'toggle-owned')
+        setData(previous => previous && { ...previous, items: previous.items.map(value =>
+          value === current ? updated : value) })
+      })
+    } finally {
+      pendingOwnership.current.delete(current.id)
+      setOwnershipUpdates(previous => {
+        const next = { ...previous }
+        delete next[current.id]
+        return next
+      })
+    }
   }
   if (loadingError) return <main><h1>Unable to open inventory</h1><p role="alert">{loadingError}</p><button className="primary" onClick={() => location.reload()}>Try again</button></main>
   if (!data || !page) return <main><p role="status">Opening inventory…</p></main>
@@ -143,12 +151,14 @@ function App() {
   const reminderDate = data.prefs.lastBackup ? Date.parse(data.prefs.lastBackup) : 0
   const remind = data.prefs.reminder > 0 && Date.now() - reminderDate >= data.prefs.reminder * 86400000
   const exportBackup = () => void run(async () => {
+    const committed = await db.read()
     const lastBackup = new Date().toISOString()
-    downloadBackup({ ...data, prefs: { ...data.prefs, lastBackup } })
+    const source = validatedBackup({ ...committed, prefs: { ...committed.prefs, lastBackup } })
+    download(source, `HomesteadManagement-Backup-${localDate()}.json`, 'application/json')
     await db.preferences({ lastBackup })
   }, 'Backup download started.')
   return <AppContext.Provider value={{
-    data, run, openItem, toggleOwnership, errorNotice: notice.error ? notice.text : undefined,
+    data, run, openItem, toggleOwnership, ownershipPending: id => ownershipUpdates[id] !== undefined, errorNotice: notice.error ? notice.text : undefined,
     openTransactions: (focus: TransactionFocus) => {
       setItem(undefined)
       navigate('Transactions')
@@ -173,7 +183,7 @@ function App() {
         {updateReady && !item && <div className="banner"><span>An app update is ready.</span><button className="secondary" onClick={() => void run(applyUpdate)}>Update now</button></div>}
         {remind && !item && <div className="banner"><span>It’s time to back up your inventory.</span><button className="secondary" onClick={exportBackup}>Back up now</button></div>}
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
-        {shownItem ? <Details key={shownItem.id + (shownItem.type === 'Livestock' ? [shownItem.modified, shownItem.quantity, shownItem.livestock?.lifeStatus].join(':') : '')}
+        {shownItem ? <Details key={shownItem.id}
           item={shownItem} recordFocus={recordFocus} close={closeDetails} replace={setItem} /> :
           page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} /> :
           page === 'Overview' ? <Overview seasonal={() => navigate('Calendar', {}, true)} inventory={focus => navigate('Inventory', focus)} purchase={mode => {

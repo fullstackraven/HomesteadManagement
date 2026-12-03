@@ -8,6 +8,7 @@ export function CategoryNameForm({ category, label, submit, expand = false, onSa
   category?: Category; label: string; submit: string; expand?: boolean; onSave: (category: Category) => void; cancel?: () => void
 }) {
   const { run } = useInventory()
+  const [expectedName] = useState(category?.name)
   const [name, setName] = useState(category?.name ?? '')
   const [busy, setBusy] = useState(false)
   return <form className="actions compact" onSubmit={async event => {
@@ -16,7 +17,7 @@ export function CategoryNameForm({ category, label, submit, expand = false, onSa
     setBusy(true)
     try {
       let saved: Category | undefined
-      if (await run(async () => { saved = await db.saveCategory(name, category?.id, expand) }, category ? 'List renamed.' : 'List created.') && saved) {
+      if (await run(async () => { saved = await db.saveCategory(name, category?.id, expand, expectedName) }, category ? 'List renamed.' : 'List created.') && saved) {
         onSave(saved)
       }
     } finally { setBusy(false) }

@@ -1,6 +1,6 @@
 import { SeasonalPreferencesForm } from './seasonal/Preferences'
 import { useEffect, useState } from 'react'
-import { downloadBackup, parseBackup } from './backup'
+import { deletionConflicts, downloadBackup, parseBackup, prepareDeletionRecovery } from './backup'
 import { useInventory } from './context'
 import { initialData, priorities, shopping, sorts, type Data, type Preferences } from './model'
 import { db } from './storage'
@@ -10,7 +10,9 @@ import packageInfo from '../package.json'
 export function Settings({ offlineReady }: { offlineReady: boolean }) {
   const { data, preferences, run, copy, exportCsv, exportBackup } = useInventory()
   const { prefs } = data
-  const [preview, setPreview] = useState<{ data: Data; name: string; repairs: number } | null>(null)
+  const [preview, setPreview] = useState<{ data: Data; name: string; repairs: number; conflicts?: { id: string; name: string }[] } | null>(null)
+  const [conflicts, setConflicts] = useState<{ id: string; name: string }[] | null>(null)
+  const [integritySnapshot, setIntegritySnapshot] = useState(false)
   const [storage, setStorage] = useState('')
   const [recovery, setRecovery] = useState(false)
   const [reset, setReset] = useState(false)
@@ -18,6 +20,7 @@ export function Settings({ offlineReady }: { offlineReady: boolean }) {
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     void db.recovery.get('latest').then(value => setRecovery(!!value)).catch(() => undefined)
+    void db.recovery.get('integrity').then(value => setIntegritySnapshot(!!value)).catch(() => undefined)
     void updateStorage()
   }, [])
   async function updateStorage() {
@@ -54,7 +57,7 @@ export function Settings({ offlineReady }: { offlineReady: boolean }) {
       {toggle('rememberExpanded', 'Remember expanded categories')}
     </div></section>
     <section className="panel"><h2>Data management</h2>
-      <p className="muted">Last backup {prefs.lastBackup ? new Date(prefs.lastBackup).toLocaleString() : 'has not been exported yet'}.</p>
+      <p className="muted">Last backup download started {prefs.lastBackup ? new Date(prefs.lastBackup).toLocaleString() : '— never'}. Check that the file was saved externally.</p>
       <div className="actions"><button className="primary" onClick={exportBackup}>Export JSON backup</button>
         <label className="file-button secondary">Import JSON backup<input aria-label="Import JSON backup" type="file" accept=".json,application/json" onChange={e => {
           const file = e.target.files?.[0]
@@ -63,16 +66,52 @@ export function Settings({ offlineReady }: { offlineReady: boolean }) {
           setPreview(null)
           void run(async () => {
             let repairs = 0
-            const data = parseBackup(await file.text(), count => { repairs = count })
-            setPreview({ name: file.name, data, repairs })
+            const source = await file.text()
+            try {
+              const data = parseBackup(source, count => { repairs = count })
+              setPreview({ name: file.name, data, repairs })
+            } catch (error) {
+              const recovered = prepareDeletionRecovery(source)
+              if (!recovered) throw error
+              setPreview({ name: file.name, data: recovered.data, repairs, conflicts: recovered.conflicts })
+            }
           })
         }} /></label></div>
       {preview && <div className="inset"><h3>Import preview</h3><p>{preview.name}</p>
         <p>{preview.data.items.length} equipment records, {preview.data.categories.length} categories, {preview.data.subcategories.length} subcategories, {preview.data.services.length} service records, {preview.data.events.length} calendar events, {preview.data.purchases.length} purchases, {preview.data.sales.length} sales, {preview.data.livestockRecords.length} livestock records, {preview.data.items.filter(item => item.archived).length} archived items and {preview.data.deletedDefaults.length} deleted defaults.</p>
         {!!preview.repairs && <p role="status">{preview.repairs} invalid subcategory {preview.repairs === 1 ? 'reference was' : 'references were'} cleared. Inventory items are kept.</p>}
+        {preview.conflicts && <>
+          <p>These records are present in the file and also marked deleted. Recovering keeps the listed records and their history and clears only the conflicting deletion markers. Keep the original file.</p>
+          <ul>{preview.conflicts.map(item => <li key={item.id}>{item.name} ({item.id})</li>)}</ul>
+        </>}
         {!preview.data.sportsCatalogApplied && <p>The new default catalog category will be reconciled during import.</p>}
         <p>Replacing inventory saves a local recovery snapshot before importing the backup. This snapshot replaces any previous recovery snapshot.</p>
-        <div className="actions"><button className="danger" disabled={busy} onClick={() => void replace(preview.data, 'Backup restored.')}>Replace current inventory</button><button className="secondary" onClick={() => setPreview(null)}>Cancel import</button></div></div>}
+        <div className="actions"><button className="danger" disabled={busy} onClick={() => void replace(preview.data, 'Backup restored.')}>{preview.conflicts ? 'Recover backup and replace current inventory' : 'Replace current inventory'}</button><button className="secondary" onClick={() => setPreview(null)}>Cancel import</button></div></div>}
+      <details className="subsection"><summary>Backup diagnostics and repair</summary>
+        <p>Diagnostic files preserve the source as-is and may require repair before import.</p>
+        <div className="actions">
+          <button className="secondary" onClick={() => void run(async () => downloadBackup(await db.read(), 'Diagnostic'), 'Diagnostic download started.')}>Export current diagnostic JSON</button>
+          <button className="secondary" onClick={() => void run(async () => setConflicts(deletionConflicts(await db.read())))}>Check for conflicting deletion markers</button>
+          {integritySnapshot && <button className="secondary" onClick={() => void run(async () => {
+            const snapshot = await db.recovery.get('integrity')
+            if (snapshot) downloadBackup(snapshot.data, 'Before-repair-diagnostic')
+          }, 'Diagnostic download started.')}>Download pre-repair source</button>}
+        </div>
+        {conflicts && (conflicts.length ? <>
+          <p>These live records also have deletion markers. Repair keeps the records and history and clears only the conflicting markers. A local copy of the pre-repair source replaces the previous pre-repair copy.</p>
+          <ul>{conflicts.map(item => <li key={item.id}>{item.name} ({item.id})</li>)}</ul>
+          <button className="danger" disabled={busy} onClick={async () => {
+            if (!confirm('Keep these live records and clear their conflicting deletion markers?')) return
+            setBusy(true)
+            try {
+              if (await run(() => db.repairDeletionConflicts(conflicts.map(item => item.id)), 'Conflicting deletion markers repaired.')) {
+                setConflicts(null)
+                setIntegritySnapshot(true)
+              }
+            } finally { setBusy(false) }
+          }}>Keep live records and repair markers</button>
+        </> : <p role="status">No conflicting deletion markers found.</p>)}
+      </details>
       {recovery && <div className="actions"><button className="secondary" onClick={() => void run(async () => {
         const snapshot = await db.recovery.get('latest')
         if (snapshot) downloadBackup(snapshot.data, 'Recovery')

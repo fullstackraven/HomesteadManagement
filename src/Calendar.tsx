@@ -88,8 +88,8 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
     try {
       const { series, occurrence } = value
       const saved = value.done
-        ? await run(() => db.reopenEvent(series.id, occurrence.index, occurrence.scheduledDate), 'Task reopened.')
-        : await run(() => db.completeEvent(series.id, occurrence.index, localDate(), '', false, occurrence.scheduledDate), 'Task completed.')
+        ? await run(() => db.reopenEvent(series.id, occurrence.index, occurrence.scheduledDate, series), 'Task reopened.')
+        : await run(() => db.completeEvent(series.id, occurrence.index, localDate(), '', false, occurrence.scheduledDate, undefined, series), 'Task completed.')
       if (!saved) return
       clearTimeout(recentTimer.current)
       setRecent(!value.done && showDate ? { ...value, done: true } : undefined)
@@ -107,13 +107,13 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
   }
   function skipEvent(value: Extract<CalendarEntry, { source: 'manual' }>) {
     setSwipe('')
-    return run(() => db.removeEvent(value.series.id, value.occurrence.index, 'one', true), 'Occurrence skipped.')
+    return run(() => db.removeEvent(value.series.id, value.occurrence.index, 'one', true, value.series), 'Occurrence skipped.')
   }
   async function deleteEvent(value: Extract<CalendarEntry, { source: 'manual' }>) {
     setSwipe('')
     if (value.series.recurrence) setPanel({ mode: 'delete-event', id: value.id })
     else if (confirm('Delete this event?') &&
-      await run(() => db.removeEvent(value.series.id, value.occurrence.index, 'one'), 'Event deleted.')) close()
+      await run(() => db.removeEvent(value.series.id, value.occurrence.index, 'one', false, value.series), 'Event deleted.')) close()
   }
   function row(value: CalendarEntry, showDate = false) {
     const Icon = icons[value.type]
@@ -206,7 +206,7 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
             {entry.occurrence.status === 'scheduled' && <button className="primary" onClick={() => setPanel({ mode: 'complete-event', id: entry.id })}>Mark complete</button>}
             {entry.occurrence.status !== 'skipped' && <button className="secondary" onClick={() => editEvent(entry)}>Edit event</button>}
             {entry.occurrence.status === 'skipped' ? <button className="secondary" onClick={async () => {
-              if (await run(() => db.reopenEvent(entry.series.id, entry.occurrence.index, entry.occurrence.scheduledDate), 'Occurrence restored.')) close()
+              if (await run(() => db.reopenEvent(entry.series.id, entry.occurrence.index, entry.occurrence.scheduledDate, entry.series), 'Occurrence restored.')) close()
             }}>Undo skip</button> : entry.series.recurrence && <button className="secondary" onClick={async () => {
               if (await skipEvent(entry)) close()
             }}>Skip occurrence</button>}
@@ -218,7 +218,7 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
           <button className="primary" onClick={() => setPanel({ mode: 'complete', id: entry.id })}>Mark complete</button>
           <button className="secondary" onClick={() => setPanel({ mode: 'schedule', id: entry.id })}>Reschedule</button>
           <button className="danger" onClick={async () => {
-            if (confirm('Cancel this scheduled maintenance?') && await run(() => db.scheduleService(entry.item.id, ''), 'Schedule canceled.')) close()
+            if (confirm('Cancel this scheduled maintenance?') && await run(() => db.scheduleService(entry.item.id, '', entry.item), 'Schedule canceled.')) close()
           }}>Cancel schedule</button>
         </div>}
         {equipment && entry.source !== 'livestock' && <button className="secondary" onClick={() => { close(); openItem(equipment) }}>{equipment.type === 'Livestock' ? 'Open livestock' : 'Open equipment'}</button>}

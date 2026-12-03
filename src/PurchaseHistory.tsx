@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useInventory } from './context'
 import { dateLabel } from './dates'
-import { money, type PurchaseTransaction } from './model'
+import { money, type Item, type PurchaseTransaction } from './model'
 import { actualCents, moneyCents, newestPurchase, spending } from './purchaseLedger'
 import { PurchaseRecordForm, StockReconciliation } from './PurchaseForms'
 import { db } from './storage'
@@ -55,6 +55,7 @@ export function PurchaseTransactionDetails({ record, close }: { record: Purchase
   const [mode, setMode] = useState<'details' | 'edit' | 'delete'>('details')
   const [reconcile, setReconcile] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [deleteBaseline, setDeleteBaseline] = useState<{ record: PurchaseTransaction; item?: Item }>()
   const item = data.items.find(item => item.id === record.itemId)
   if (mode === 'edit') return <PurchaseRecordForm item={item} transaction={record} close={saved => {
     if (saved) close(saved)
@@ -66,7 +67,7 @@ export function PurchaseTransactionDetails({ record, close }: { record: Purchase
     const fields = new FormData(event.currentTarget)
     setBusy(true)
     try {
-      if (await run(() => db.deletePurchase(record.id, reconcile ? Number(fields.get('stock')) : undefined), 'Purchase deleted.')) close()
+      if (await run(() => db.deletePurchase(record.id, reconcile ? Number(fields.get('stock')) : undefined, deleteBaseline?.record, deleteBaseline?.item), 'Purchase deleted.')) close()
     } finally { setBusy(false) }
   }}>
     <h2>Delete purchase record</h2>
@@ -88,7 +89,7 @@ export function PurchaseTransactionDetails({ record, close }: { record: Purchase
     </dl>
     {record.notes && <p className="event-notes">{record.notes}</p>}
     <div className="actions"><button className="secondary" onClick={() => setMode('edit')}>Edit purchase</button>
-      <button className="danger" onClick={() => setMode('delete')}>Delete purchase record</button>
+      <button className="danger" onClick={() => { setDeleteBaseline({ record, item }); setMode('delete') }}>Delete purchase record</button>
       {item && <button className="secondary" onClick={() => openItem(item, { mode: 'history', itemId: item.id })}>Open equipment</button>}</div>
   </section>
 }

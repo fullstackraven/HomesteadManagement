@@ -19,10 +19,11 @@ export function SubcategorySelect({ groups, value, change, create = false }: {
 
 export function MoveInventoryForm({ item, groups, close }: { item: Item; groups: Subcategory[]; close: () => void }) {
   const { run } = useInventory()
+  const [baseline] = useState(item)
   const [destination, setDestination] = useState(item.subcategoryId ?? '')
   return <form className="inset" onSubmit={async event => {
     event.preventDefault()
-    if (await run(() => db.assignSubcategory(item.id, destination || null), 'Item moved.')) close()
+    if (await run(() => db.assignSubcategory(item.id, destination || null, baseline), 'Item moved.')) close()
   }}>
     <SubcategorySelect groups={groups} value={destination} change={setDestination} />
     <div className="actions"><button className="primary">Move</button>
@@ -37,7 +38,7 @@ export function InventorySubcategories({ category, livestock, groups, all, match
 }) {
   const { data, preferences, run, openItem } = useInventory()
   const [menu, setMenu] = useState('')
-  const [action, setAction] = useState<{ id: string; kind: 'create' | 'rename' | 'delete' | 'order' }>()
+  const [action, setAction] = useState<{ id: string; kind: 'create' | 'rename' | 'delete' | 'order'; expectedName?: string }>()
   const [destination, setDestination] = useState('')
   const [busy, setBusy] = useState(false)
   const addItem = (group?: Subcategory) => openItem({
@@ -52,7 +53,7 @@ export function InventorySubcategories({ category, livestock, groups, all, match
       const name = String(new FormData(event.currentTarget).get('name') ?? '')
       setBusy(true)
       let saved: Subcategory | undefined
-      if (await run(async () => { saved = await db.saveSubcategory(category.id, name, group?.id) },
+      if (await run(async () => { saved = await db.saveSubcategory(category.id, name, group?.id, action?.expectedName) },
         group ? 'Subcategory renamed.' : 'Subcategory created.') && saved) {
         if (!group) expandNew(saved.id)
         setAction(undefined)
@@ -91,7 +92,7 @@ export function InventorySubcategories({ category, livestock, groups, all, match
         {groupHeading(group.id, group.name, assigned, !category.archived && <ContextMenu
           label={'Subcategory actions for ' + group.name} open={menu === group.id} change={open => setMenu(open ? group.id : '')}>
           <button role="menuitem" onClick={() => addItem(group)}>{livestock ? 'Add livestock' : 'Add item'}</button>
-          <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'rename' })}>Rename subcategory</button>
+          <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'rename', expectedName: group.name })}>Rename subcategory</button>
           <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'order' })}>Reorder subcategories</button>
           <button role="menuitem" onClick={() => { setDestination(''); setAction({ id: group.id, kind: 'delete' }) }}>Delete subcategory</button>
         </ContextMenu>)}

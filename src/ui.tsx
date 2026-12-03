@@ -37,7 +37,7 @@ export function CategoryHead({ name, items, open, onClick, actions, livestockRoo
     {!livestockOnly && <Progress percent={percent} label={name + ' coverage'} />}
   </div>
 }
-export function Row({ item, onOpen, onToggle, actions }: { item: Item; onOpen: () => void; onToggle: () => void; actions?: ReactNode }) {
+export function Row({ item, onOpen, onToggle, actions, pending }: { item: Item; pending: boolean; onOpen: () => void; onToggle: () => void; actions?: ReactNode }) {
   if (item.type === 'Livestock') return <li id={'equipment-' + item.id} className="equipment-row livestock-row">
     <button className="equipment-name" aria-label={item.name} aria-describedby={'animal-summary-' + item.id} onClick={onOpen}>{item.name}
       <small id={'animal-summary-' + item.id}>{[item.livestock?.species, item.livestock?.tracking === 'Group' ? (item.quantity ?? 'Unknown') + ' animals' : item.livestock?.sex,
@@ -48,7 +48,7 @@ export function Row({ item, onOpen, onToggle, actions }: { item: Item; onOpen: (
   const owned = item.status === 'Owned'
   return <li id={'equipment-' + item.id} className={'equipment-row' + (owned ? ' owned' : '')}>
     <label className="check-hit">
-      <input type="checkbox" aria-label={'Own ' + item.name} checked={owned} disabled={item.archived || item.status === 'Not Applicable'} onChange={onToggle} />
+      <input type="checkbox" aria-label={'Own ' + item.name} checked={owned} disabled={pending || item.archived || item.status === 'Not Applicable'} onChange={onToggle} />
       <span className="check-box"><Check size={15} /></span>
     </label>
     <button className="equipment-name" onClick={onOpen}>{item.name}{item.archived && <small>Archived</small>}{item.status === 'Not Applicable' && <small>Not applicable</small>}</button>

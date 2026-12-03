@@ -10,6 +10,7 @@ export type Context = {
   exportCsv: (items?: Item[]) => void
   copy: (items?: Item[], format?: 'purchases') => void
   exportBackup: () => void
+  ownershipPending: (id: string) => boolean
   toggleOwnership: (item: Item) => Promise<void>
   openTransactions: (focus: TransactionFocus) => void
   openItem: (item: Item, returnTo?: TransactionFocus, recordFocus?: string) => void

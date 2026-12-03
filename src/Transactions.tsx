@@ -5,7 +5,7 @@ import { ArrowLeftRight, ChevronRight, Pin, Plus, Receipt, ShoppingCart } from '
 import { ContextMenu } from './ContextMenu'
 import { useInventory } from './context'
 import { download, plannedCsv, purchaseCsv, salesCsv } from './backup'
-import { localDate, priorities, unitsNeeded, type PurchaseTransaction } from './model'
+import { localDate, priorities, unitsNeeded, type Item, type PurchaseTransaction } from './model'
 import { moneyCents, plannedCents, matchesPurchasePeriod, spending } from './purchaseLedger'
 import { PurchasePlanForm, PurchaseRecordForm } from './PurchaseForms'
 import { historySorts, PurchaseHistoryList, PurchaseTransactionDetails, type HistorySort } from './PurchaseHistory'
@@ -99,7 +99,7 @@ export function Transactions({ focus }: { focus?: TransactionFocus }) {
     if (linked !== saved.itemId) setLinked('')
     if (!matchesPurchasePeriod(saved.date, period, today)) setPeriod(saved.date.slice(0, 4) === year ? 'year' : saved.date.slice(0, 4))
   }
-  const apply = (id: string, patch: Parameters<typeof db.patchItem>[1]) => void run(() => db.patchItem(id, patch))
+  const apply = (item: Item, action: Parameters<typeof db.changeItem>[1]) => void run(() => db.changeItem(item, action))
   const periodLabel = period === 'all' ? 'All time' : period === 'month' ? 'This month' : 'In ' + (period === 'year' ? year : period)
   return <>
     <div className="title-line"><h1>Transactions</h1>
@@ -185,10 +185,10 @@ export function Transactions({ focus }: { focus?: TransactionFocus }) {
               <ContextMenu label={'Actions for ' + item.name} open={menu === item.id} change={open => setMenu(open ? item.id : '')}>
                 <button role="menuitem" onClick={() => { setPanel({ mode: 'record', id: item.id }); setAdding(false); window.scrollTo(0, 0) }}>Record purchase</button>
                 <button role="menuitem" onClick={() => { setPanel({ mode: 'estimate', id: item.id }); setAdding(false); window.scrollTo(0, 0) }}>Edit estimate</button>
-                <button role="menuitem" onClick={() => apply(item.id, { pinned: !item.pinned })}>{item.pinned ? 'Unpin' : 'Pin'}</button>
-                <button role="menuitem" onClick={() => apply(item.id, { plannedPurchase: false })}>Remove from planned purchases</button>
+                <button role="menuitem" onClick={() => apply(item, 'toggle-pin')}>{item.pinned ? 'Unpin' : 'Pin'}</button>
+                <button role="menuitem" onClick={() => apply(item, 'remove-plan')}>Remove from planned purchases</button>
                 <button role="menuitem" onClick={() => { if (confirm('Mark this equipment Not Applicable in inventory and remove its purchase plan?'))
-                  apply(item.id, { status: 'Not Applicable', plannedPurchase: false }) }}>Not applicable</button>
+                  apply(item, 'exclude') }}>Not applicable</button>
               </ContextMenu>
             </div>
           </li>)}</ul>

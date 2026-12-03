@@ -198,6 +198,47 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
   return { ...(sportsCatalogApplied !== undefined && { sportsCatalogApplied }), planner: { ...planner, custom: planner.custom.map(task => task.itemId && !itemIds.has(task.itemId) ? { ...task, itemId: null } : task) }, items: synchronizePurchaseSummaries(repairedItems, purchases), categories, subcategories: validGroups, services, events, purchases, sales, livestockRecords, deletedDefaults, prefs } as Data
 }
 
+export function deletionConflicts(data: Pick<Data, 'items' | 'deletedDefaults'>) {
+  const deleted = new Set(data.deletedDefaults)
+  return data.items.filter(item => item.catalog && /^default-\d+-\d+-\d+$/.test(item.id) && deleted.has(item.id))
+}
+
+export function prepareDeletionRecovery(source: string) {
+  const raw: unknown = JSON.parse(source)
+  if (!object(raw) || !Array.isArray(raw.items) || !Array.isArray(raw.deletedDefaults)) return
+  const ids = new Set(raw.deletedDefaults)
+  const conflicts = raw.items.filter((item): item is { id: string; name: string; catalog: true } =>
+    object(item) && item.catalog === true && typeof item.id === 'string' && /^default-\d+-\d+-\d+$/.test(item.id) &&
+      text(item.name) && ids.has(item.id))
+  if (!conflicts.length) return
+  const conflictingIds = new Set<unknown>(conflicts.map(item => item.id))
+  if (raw.deletedDefaults.filter(id => conflictingIds.has(id)).some((id, index, all) => all.indexOf(id) !== index)) return
+  let repairs = 0
+  const data = parseBackup(JSON.stringify({ ...raw, deletedDefaults: raw.deletedDefaults.filter(id => !conflictingIds.has(id)) }),
+    count => { repairs = count })
+  return { conflicts: conflicts.map(({ id, name }) => ({ id, name })), data, repairs }
+}
+
+export function validatedBackup(data: Data) {
+  const source = JSON.stringify(backup(data), null, 2)
+  try {
+    const restored = parseBackup(source, repairs => {
+      if (repairs) throw new Error('Invalid subcategory references.')
+    })
+    const original = new Map(data.items.map(item => [item.id, item]))
+    if (restored.items.some(item => {
+      const saved = original.get(item.id)
+      return item.purchaseDate !== saved?.purchaseDate || item.purchasePrice !== saved?.purchasePrice
+    }) || restored.planner.custom.some((task, index) => task.itemId !== data.planner.custom[index]?.itemId)) {
+      throw new Error('Restoring this backup would change a stored association or purchase summary.')
+    }
+  }
+  catch {
+    throw new Error('This inventory could not be exported as a restorable backup. Open Settings for diagnostic export and recovery options.')
+  }
+  return source
+}
+
 export function download(content: string, filename: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }))
   const anchor = document.createElement('a')
