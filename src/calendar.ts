@@ -1,6 +1,6 @@
 import { activeLivestock, livestockTitle, type LivestockRecord } from './livestock'
 import type { Sale } from './sales'
-import { addDays, type Data, type EventType, type EventFields, type Item, type ManualEvent, type PurchaseTransaction, type Service } from './model'
+import { addDays, collectionBalances, individualCollection, type Data, type EventType, type EventFields, type Item, type ManualEvent, type PurchaseTransaction, type Service } from './model'
 
 import { actionableOccurrences, occurrences, type DateRange, type Occurrence } from './recurrence'
 export { dateLabel, monthCells, monthDate } from './dates'
@@ -35,6 +35,7 @@ const scheduledEntry = (item: Item, date: string, index: number): CalendarEntry 
 })
 
 function livestockEntries(data: Data, range: DateRange, scheduledOnly = false): CalendarEntry[] {
+  const balances = collectionBalances(data.items)
   const animals = new Map(data.items.map(item => [item.id, item]))
   const found: CalendarEntry[] = []
   for (const record of data.livestockRecords) {
@@ -49,7 +50,7 @@ function livestockEntries(data: Data, range: DateRange, scheduledOnly = false): 
     if (!scheduledOnly) add('', record.date, livestockTitle(record), true)
     if (record.kind === 'breeding') {
       if (record.delivered) add('-birth', record.delivered, 'Delivery recorded', true)
-      else if (animal && activeLivestock(animal) && !['Not pregnant', 'Delivered'].includes(record.pregnancy)) {
+      else if (animal && (activeLivestock(animal) || (individualCollection(animal) && !animal.archived && !!balances.get(animal.id))) && !['Not pregnant', 'Delivered'].includes(record.pregnancy)) {
         add('-due', record.expected, 'Expected delivery', false, true)
       }
     }

@@ -445,3 +445,92 @@ it('counts a known quantity independently from ownership and preserves separate 
     expect((await db.items.get(item.id))?.quantity).toBe(5)
   } finally { await db.delete() }
 })
+
+it('converts a livestock group atomically and preserves its original records and population', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  const restored = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const category = (await db.read()).categories[0]
+    const group: import('../src/model').Item = { ...newItem(category.id), name: 'Converted group', type: 'Livestock',
+      quantity: 12, status: 'Owned', livestock: { ...livestockDefaults, tracking: 'Group', species: 'Pig', breed: 'Kunekune' },
+      purchaseDate: date, purchasePrice: 75 }
+    await db.createItem(group)
+    await db.saveLivestockRecord({ id: 'history', itemId: group.id, animalName: group.name, kind: 'weight',
+      date, weight: 200, unit: 'lb', notes: 'Group observation', modified: timestamp })
+    const before = await db.read()
+    const expected = before.items.find(item => item.id === group.id)!
+    const members = Array.from({ length: 12 }, (_, index) => ({ id: randomUUID(), name: 'Piglet ' + (index + 1) }))
+    await expect(db.convertLivestockGroup(expected, members.slice(1))).rejects.toThrow(/preserve the recorded population/)
+    await expect(db.convertLivestockGroup(expected, [{ ...members[0], id: before.items[0].id }, ...members.slice(1)])).rejects.toThrow()
+    expect((await db.items.get(group.id))?.quantity).toBe(12)
+    expect(await db.items.count()).toBe(before.items.length)
+    await db.convertLivestockGroup(expected, members)
+    await expect(db.convertLivestockGroup(expected, members)).rejects.toThrow(/changed elsewhere/)
+    const after = await db.read()
+    const container = after.items.find(item => item.id === group.id)!
+    const individuals = after.items.filter(item => item.collectionId === group.id)
+    expect(container).toMatchObject({ trackingMode: 'Individual', quantity: null })
+    expect(inventoryMetrics(after.items).livestock.animals).toBe(12)
+    expect(new Set(individuals.map(item => item.id)).size).toBe(12)
+    expect(individuals.every(item => !item.origin && item.livestock?.tracking === 'Individual' && !item.livestock.birth)).toBe(true)
+    expect(after.livestockRecords).toEqual(before.livestockRecords)
+    expect(after.purchases).toEqual(before.purchases)
+    await restored.initialize()
+    await restored.replace(parseBackup(JSON.stringify(backup(after))))
+    expect((await restored.read()).items.filter(item => item.collectionId === group.id)).toEqual(individuals)
+  } finally { await restored.delete(); await db.delete() }
+})
+
+it('adds independent batches and transfers management without changing permanent origin or stock', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const category = (await db.read()).categories[0]
+    async function createGroup(name: string) {
+      const group: import('../src/model').Item = { ...newItem(category.id), name, type: 'Livestock',
+        quantity: 0, livestock: { ...livestockDefaults, tracking: 'Group', species: 'Pig', breed: 'Kunekune' } }
+      await db.createItem(group)
+      await db.convertLivestockGroup((await db.read()).items.find(item => item.id === group.id)!, [])
+      return (await db.read()).items.find(item => item.id === group.id)!
+    }
+    const origin = await createGroup('Birth litter')
+    const management = await createGroup('Grow-out')
+    const destination = await createGroup('Breeding')
+    const members = Array.from({ length: 12 }, (_, index) => ({ id: randomUUID(), name: 'Synthetic piglet ' + (index + 1) }))
+    const batch = { group: management, members, origin: { groupId: origin.id, kind: 'Birth litter' as const }, birth: date }
+    await db.addInventoryUnits(batch)
+    await expect(db.addInventoryUnits(batch)).rejects.toThrow()
+    const current = (await db.read()).items.filter(item => item.collectionId === management.id)
+    await db.editItem({ ...current[0], notes: 'Changed elsewhere' }, current[0])
+    await expect(db.transferGroupMembers(current.slice(0, 2), destination)).rejects.toThrow(/changed elsewhere/)
+    const refreshed = (await db.read()).items.filter(item => item.collectionId === management.id)
+    await db.transferGroupMembers(refreshed.slice(0, 2), destination)
+    const result = await db.read()
+    expect(inventoryMetrics(result.items).livestock.animals).toBe(12)
+    expect(result.items.filter(item => item.collectionId === destination.id)).toHaveLength(2)
+    expect(result.items.filter(item => item.origin?.groupId === origin.id)).toHaveLength(12)
+    expect(result.items.find(item => item.id === current[0].id)?.groupTransfers).toMatchObject([{ from: management.id, to: destination.id }])
+    expect(result.sales).toEqual([])
+    expect(result.purchases).toEqual([])
+    expect(parseBackup(JSON.stringify(backup(result))).items).toEqual(result.items)
+    await expect(db.removeItem(origin)).rejects.toThrow(/Archive individually tracked/)
+  } finally { await db.delete() }
+})
+
+it('adds independently identified equipment to an empty group without creating a dated purchase', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const category = (await db.read()).categories[0]
+    const group = { ...newItem(category.id), name: 'Generators', location: 'Shed' }
+    await db.createItem(group)
+    await db.enableEmptyEquipmentGroup((await db.read()).items.find(item => item.id === group.id)!)
+    const collection = (await db.read()).items.find(item => item.id === group.id)!
+    await db.addInventoryUnits({ group: collection, acquired: date, members: [{ id: randomUUID(), name: 'Generator 01' }] })
+    const state = await db.read()
+    expect(state.items.find(item => item.collectionId === group.id)).toMatchObject({ acquiredOn: date, purchaseDate: '', location: 'Shed' })
+    expect(state.purchases).toEqual([])
+    expect(inventoryMetrics(state.items).physicalUnits.get('Units')).toBe(1)
+  } finally { await db.delete() }
+})

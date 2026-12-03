@@ -40,7 +40,7 @@ export function CategoryHead({ name, items, open, onClick, actions, livestockRoo
 export function Row({ item, onOpen, onToggle, actions, pending, owned = item.status === 'Owned', units, quantityLocked }: { item: Item; quantityLocked?: boolean; pending: boolean; owned?: boolean; units?: number; onOpen: () => void; onToggle: () => void; actions?: ReactNode }) {
   if (item.type === 'Livestock') return <li id={'equipment-' + item.id} className="equipment-row livestock-row">
     <button className="equipment-name" aria-label={item.name} aria-describedby={'animal-summary-' + item.id} onClick={onOpen}>{item.name}
-      <small id={'animal-summary-' + item.id}>{[item.livestock?.species, item.livestock?.tracking === 'Group' ? (item.quantity ?? 'Unknown') + ' animals' : item.livestock?.sex,
+      <small id={'animal-summary-' + item.id}>{[item.livestock?.species, item.livestock?.tracking === 'Group' ? (units ?? item.quantity ?? 'Unknown') + ' animals' : item.livestock?.sex,
         item.archived ? 'Archived' : item.livestock?.lifeStatus].filter(Boolean).join(' · ')}</small>
     </button>
     {actions ?? <button className="icon row-detail" aria-label={'Details for ' + item.name} onClick={onOpen}><ChevronRight size={17} /></button>}

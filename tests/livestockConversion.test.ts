@@ -33,3 +33,14 @@ it('rejects unknown, excessive, inactive and non-group stock', () => {
     { ...group, livestock: { ...livestockDefaults, species: 'Pig' } },
   ]) expect(() => previewLivestockConversion(item)).toThrow(/active livestock group/)
 })
+
+it('rejects incomplete and cyclic ancestry without requiring parentage', async () => {
+  const { validAncestry } = await import('../src/livestock')
+  const parent: Item = { ...group, id: 'dam', quantity: 1, livestock: { ...livestockDefaults, species: 'Pig' } }
+  const child: Item = { ...group, id: 'child', quantity: 1, livestock: { ...livestockDefaults, species: 'Pig', damId: parent.id } }
+  const records = new Map([[parent.id, parent], [child.id, child]])
+  expect(validAncestry(records, records.values())).toBe(true)
+  expect(validAncestry(new Map([[child.id, child]]), [child])).toBe(false)
+  records.set(parent.id, { ...parent, livestock: { ...livestockDefaults, species: 'Pig', damId: child.id } })
+  expect(validAncestry(records, records.values())).toBe(false)
+})

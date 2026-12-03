@@ -13,12 +13,12 @@ import { Field } from './ui'
 
 const options = (values: readonly string[]) => values.map(value => <option key={value}>{value}</option>)
 
-export function LivestockFields({ value, change, current }: {
-  value: LivestockProfile; change: (value: LivestockProfile) => void; current?: boolean
+export function LivestockFields({ value, change, current, fixedTracking }: {
+  value: LivestockProfile; change: (value: LivestockProfile) => void; current?: boolean; fixedTracking?: boolean
 }) {
   const set = <K extends keyof LivestockProfile>(key: K, field: LivestockProfile[K]) => change({ ...value, [key]: field })
   return <>
-    <Field label="Tracking method"><select value={value.tracking} onChange={event => set('tracking', event.target.value as LivestockProfile['tracking'])}>
+    <Field label="Tracking method"><select value={value.tracking} disabled={fixedTracking} onChange={event => set('tracking', event.target.value as LivestockProfile['tracking'])}>
       {options(['Individual', 'Group'])}</select></Field>
     <Field label="Species"><input list="livestock-species" value={value.species} required onChange={event => set('species', event.target.value)} /></Field>
     <datalist id="livestock-species">{options(species)}</datalist>
