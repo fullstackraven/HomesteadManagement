@@ -35,6 +35,8 @@ Drafts are held in memory. Native unload prompts depend on browser policy and us
 
 ## Verification
 
+The final production build passed 54 unit tests and all 50 Chromium Playwright tests, including the update from the actual Phase 2 production artifacts. The updated suite verifies browser Back refusal, dirty update refusal, cross-tab draft retention, offline treatment completion after restart, the linked Planner skip, backups, and Phase 1 concurrency. Strict TypeScript, unused-code checks, the production build and Git whitespace checks passed. Existing assertions were retained. Tests that explicitly cancel a dirty editor now acknowledge the confirmation.
+
 - Clean lockfile install with Node 24.22.3 and npm 11.19.1.
 - Full dependency audit returned four Moderate build-chain package findings, zero High and Critical. The production-only audit returned zero.
 - The first baseline browser run had two page-loading failures while a production build was replacing the preview assets. The baseline was also built separately to supply the actual previous worker and assets for the update regression.
@@ -51,7 +53,13 @@ The WebKit browser download completed, but the host lacks its GTK, Graphene, Har
 
 ### Interface evidence
 
+- [Routine livestock care completed in one tap](phase-3/routine-livestock-completion-dark.png)
+
 - [Standalone group treatment form](phase-3/group-treatment-mobile.png)
 - [Calendar occurrence skipped from the Planner](phase-3/linked-calendar-skip-mobile.png)
 - [Calendar draft after canceling navigation](phase-3/calendar-unsaved-draft.png)
 - [Calendar editor in light mode](phase-3/calendar-editor-light.png) and [dark mode](phase-3/calendar-editor-dark.png)
+
+### Remaining review
+
+The shared guard tracks pending saves for registered forms. It does not coordinate unrelated background writes or persist drafts through an operating-system termination. Some inline editor replacement paths, browser Forward and external unload remain outside the automated test matrix. Separately edited Planner preferences and personal notes retain their existing database overwrite semantics across tabs. The treatment form uses the existing treatment activity category and notes for purpose, and records the animal or group identity without adding a historical group-size snapshot. These limits do not change the scope of Calendar recurrence, group-member management, or the underlying data model.
