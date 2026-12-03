@@ -325,16 +325,19 @@ export class InventoryDatabase extends Dexie {
     if (event.documentedTreatment && (!event.itemId || (await this.items.get(event.itemId))?.type !== 'Livestock')) {
       throw new Error('Choose the animal or group receiving this treatment.')
     }
+    if (!event.itemId && event.documentedService) throw new Error('Choose equipment for documented service.')
     if (!event.itemId) return
     const item = await this.items.get(event.itemId)
-    if (!item || (event.type === 'Maintenance' && (item.archived || item.status === 'Not Applicable'))) {
+    if (!item || (event.documentedService && item.type !== 'Equipment & assets') || (event.type === 'Maintenance' && (item.archived || item.status === 'Not Applicable'))) {
       throw new Error('Choose active equipment for this event.')
     }
   }
 
   async saveEvent(event: ManualEvent) {
     await this.transaction('rw', [this.events, this.items, this.meta], async () => {
-      if (!validEvent(event)) throw new Error('Enter valid Calendar event details.')
+      if (!validEvent(event) || event.exceptions.some(exception => exception.kind === 'complete' && exception.event.documentedService)) {
+        throw new Error('Enter valid Calendar event details and record documented service through completion.')
+      }
       await this.validateEventLink(event)
       if (event.seasonal) {
         const planner = (await this.meta.get('inventory'))?.planner ?? defaultPlanner()
@@ -385,8 +388,9 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async completeEvent(id: string, index: number, completedDate: string, completionNotes = '', correct = false, expectedDate?: string, care?: Pick<HealthRecord, 'name' | 'treatment' | 'dose' | 'doseUnit'> & Partial<Pick<HealthRecord, 'method' | 'provider' | 'meatUntil' | 'milkUntil'>>, expected?: ManualEvent, associate?: HealthRecord) {
-    await this.transaction('rw', [this.events, this.livestockRecords, this.items], async () => {
+  async completeEvent(id: string, index: number, completedDate: string, completionNotes = '', correct = false, expectedDate?: string, care?: Pick<HealthRecord, 'name' | 'treatment' | 'dose' | 'doseUnit'> & Partial<Pick<HealthRecord, 'method' | 'provider' | 'meatUntil' | 'milkUntil'>>, expected?: ManualEvent, associate?: HealthRecord, documented?: { item: Item; service: Service }) {
+    const tables = [this.events, this.livestockRecords, this.items]
+    await this.transaction('rw', documented ? [...tables, this.services, this.categories, this.purchases, this.subcategories, this.meta] : tables, async () => {
       if (!validDate(completedDate) || completedDate > localDate()) throw new Error('Enter a completion date no later than today.')
       const series = await this.events.get(id)
       this.checkEventSnapshot(series, expected)
@@ -421,8 +425,16 @@ export class InventoryDatabase extends Dexie {
         }
         if (care?.treatment === 'Health observation') throw new Error('Choose a documented treatment activity.')
       }
+      if (current.event.documentedService) {
+        if (!documented || !item || item.type !== 'Equipment & assets' || item.archived || item.status === 'Not Applicable' ||
+            documented.item.id !== item.id || documented.service.date !== completedDate || correct) {
+          throw new Error('Record service for this equipment before completing the occurrence.')
+        }
+        const latest = await this.requireItem(documented.item)
+        await this.editItem(latest, latest, documented.service)
+      } else if (documented) throw new Error('This occurrence does not require a service record.')
       const completion: OccurrenceException = { kind: 'complete', index, scheduledDate: current.scheduledDate,
-        event: current.event, completedDate, completionNotes }
+        event: current.event, completedDate, completionNotes, ...(documented && { serviceId: documented.service.id }) }
       await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index), completion] })
       const baseId = 'care-completion:' + key
       const previousRecord = await this.livestockRecords.get(baseId)
@@ -457,6 +469,9 @@ export class InventoryDatabase extends Dexie {
       const current = series && occurrenceAt(series, index)
       if (!series || !current || (current.status !== 'completed' && current.status !== 'skipped') || current.scheduledDate !== expectedDate) {
         throw new Error('This completion has changed. Reopen the event to try again.')
+      }
+      if (current.status === 'completed' && current.event.documentedService) {
+        throw new Error('Completed documented service is preserved in equipment history.')
       }
       const treatment = current.status === 'completed' ? await this.livestockRecords.filter(record =>
         record.kind === 'health' && record.occurrenceKey === id + ':' + index).first() : undefined

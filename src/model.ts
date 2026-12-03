@@ -37,6 +37,7 @@ export type Recurrence = RecurrenceInterval & { basis: 'scheduled' | 'completion
 export type EventFields = {
   title: string; type: EventType; date: string; notes: string; itemId: string | null; equipmentName: string
   documentedTreatment?: true
+  documentedService?: true
 }
 export type LegacyEvent = EventFields & {
   id: string; completedDate: string; recurrence: RecurrenceInterval | null; anchorDay: number
@@ -45,7 +46,7 @@ export type OccurrenceException =
   { index: number; scheduledDate: string; kind: 'delete' } |
   { index: number; scheduledDate: string; kind: 'skip'; event?: EventFields } |
   { index: number; scheduledDate: string; kind: 'override'; event: EventFields } |
-  { index: number; scheduledDate: string; kind: 'complete'; event: EventFields; completedDate: string; completionNotes: string }
+  { index: number; scheduledDate: string; kind: 'complete'; event: EventFields; completedDate: string; completionNotes: string; serviceId?: string }
 export type ManualEvent = EventFields & {
   seasonal?: { id: string; year: number }
   id: string; recurrence: Recurrence | null; anchorDay: number; cutoff: number | null; exceptions: OccurrenceException[]

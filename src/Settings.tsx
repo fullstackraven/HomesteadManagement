@@ -7,7 +7,7 @@ import { db } from './storage'
 import { Field } from './ui'
 import packageInfo from '../package.json'
 
-export function Settings({ offlineReady }: { offlineReady: boolean }) {
+export function Settings({ offlineReady, updateReady }: { offlineReady: boolean; updateReady: boolean }) {
   const { data, preferences, run, copy, exportCsv, exportBackup } = useInventory()
   const { prefs } = data
   const [preview, setPreview] = useState<{ data: Data; name: string; repairs: number; conflicts?: { id: string; name: string }[] } | null>(null)
@@ -130,7 +130,9 @@ export function Settings({ offlineReady }: { offlineReady: boolean }) {
         <div className="actions"><button className="danger" disabled={busy || resetText !== 'RESET'} onClick={() => void replace(initialData(), 'Application data reset.')}>Reset inventory</button><button className="secondary" onClick={() => { setReset(false); setResetText('') }}>Cancel reset</button></div></div>}
     </section>
     <section className="panel"><h2>Application information</h2>
-      <p>Homestead Management {packageInfo.version}</p><p className="muted">{offlineReady ? 'Available offline' : 'Offline cache is not ready'}</p>{storage && <p className="muted">{storage}</p>}
+      <p>Homestead Management {packageInfo.version}</p>
+      {import.meta.env.VITE_BUILD_DATE && <p className="muted">Build {import.meta.env.VITE_BUILD_COMMIT || 'unknown revision'} · {import.meta.env.VITE_BUILD_DATE}</p>}
+      {updateReady && <p className="muted">An app update is ready.</p>}<p className="muted">{offlineReady ? 'Available offline' : 'Offline cache is not ready'}</p>{storage && <p className="muted">{storage}</p>}
       {typeof navigator.storage?.persist === 'function' && <button className="secondary" onClick={() => void run(async () => {
         const granted = await navigator.storage.persist()
         await updateStorage()

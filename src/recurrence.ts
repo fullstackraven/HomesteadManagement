@@ -5,14 +5,15 @@ export type DateRange = { from: string; to: string }
 export type Occurrence = {
   index: number; scheduledDate: string; event: EventFields
   status: 'scheduled' | 'projected' | 'completed' | 'skipped'
-  completedDate?: string; completionNotes?: string
+  completedDate?: string; completionNotes?: string; serviceId?: string
 }
 const datePattern = /^\d{4}-\d{2}-\d{2}$/
 const monthNumber = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7))
 
 export function eventFields(event: EventFields): EventFields {
   const { title, type, date, notes, itemId, equipmentName } = event
-  return { title, type, date, notes, itemId, equipmentName, ...(event.documentedTreatment && { documentedTreatment: true as const }) }
+  return { title, type, date, notes, itemId, equipmentName, ...(event.documentedTreatment && { documentedTreatment: true as const }),
+    ...(event.documentedService && { documentedService: true as const }) }
 }
 
 export function migrateEvent(event: LegacyEvent): ManualEvent {
@@ -61,7 +62,7 @@ function schedule(series: ManualEvent) {
   function occurrence(index: number): Occurrence | undefined {
     const exception = exceptions.get(index)
     if (exception?.kind === 'complete') return { index, scheduledDate: exception.scheduledDate, event: exception.event,
-      status: 'completed', completedDate: exception.completedDate, completionNotes: exception.completionNotes }
+      status: 'completed', completedDate: exception.completedDate, completionNotes: exception.completionNotes, serviceId: exception.serviceId }
     if (exception?.kind === 'skip' && index < limit) {
       return { index, scheduledDate: exception.scheduledDate, event: exception.event ?? { ...eventFields(series), date: exception.scheduledDate }, status: 'skipped' }
     }

@@ -8,7 +8,7 @@ import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 11
+const schemaVersion = 12
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -46,6 +46,7 @@ const boundedInteger = (value: unknown, min: number, max: number) => integer(val
 function validEventFields(value: unknown): value is EventFields {
   return object(value) && text(value.title) && members(eventTypes, value.type) && validDate(value.date) &&
     (value.documentedTreatment === undefined || (value.documentedTreatment === true && value.type === 'Livestock care')) &&
+    (value.documentedService === undefined || (value.documentedService === true && value.type === 'Maintenance')) &&
     (value.itemId === null || text(value.itemId)) && string(value.equipmentName) && string(value.notes)
 }
 const validInterval = (rule: unknown) => object(rule) && (rule.unit === 'days' || rule.unit === 'months') && boundedInteger(rule.step, 1, 365)
@@ -58,7 +59,8 @@ function validException(value: unknown): value is OccurrenceException {
   return object(value) && boundedInteger(value.index, 0, 10_000_000) && validDate(value.scheduledDate) &&
     (value.kind === 'delete' || (value.kind === 'skip' && (value.event === undefined || validEventFields(value.event))) ||
       (validEventFields(value.event) && (value.kind === 'override' ||
-        (value.kind === 'complete' && validDate(value.completedDate) && string(value.completionNotes)))))
+        (value.kind === 'complete' && validDate(value.completedDate) && string(value.completionNotes) &&
+          (value.event.documentedService ? text(value.serviceId) : value.serviceId === undefined)))))
 }
 export function validEvent(value: unknown): value is ManualEvent {
   if (!object(value) || !text(value.id) || !boundedInteger(value.anchorDay, 1, 31) ||
@@ -118,7 +120,7 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
 
 export function parseBackup(source: string, report?: (repairs: number) => void): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt, sportsCatalogApplied } = data
   if (sportsCatalogApplied !== undefined && typeof sportsCatalogApplied !== 'boolean') throw new Error('Invalid catalog reconciliation state.')
   const prefs = object(data.prefs) ? {
@@ -170,6 +172,13 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
   }
   if (documentedKeys.size) throw new Error('A completed Calendar treatment is missing its livestock health record.')
   const purchases = data.schemaVersion < 5 ? legacyLedger(items, categories, rawPurchases as LegacyPurchase[]) : rawPurchases as PurchaseTransaction[]
+  const linkedServices = events.flatMap(event => event.exceptions.flatMap(exception =>
+    exception.kind === 'complete' && exception.serviceId ? [exception] : []))
+  const serviceById = new Map(services.filter(object).map(service => [service.id, service]))
+  if (!unique(linkedServices.map(exception => exception.serviceId)) || !linkedServices.every(exception => {
+    const service = serviceById.get(exception.serviceId)
+    return service && service.date === exception.completedDate && service.itemId === exception.event.itemId
+  })) throw new Error('A documented maintenance completion has an invalid service reference.')
   const categoryIds = new Set(categories.map(category => category.id))
   const validGroups = subcategories.filter(group => categoryIds.has(group.parentId))
   repairs += subcategories.length - validGroups.length

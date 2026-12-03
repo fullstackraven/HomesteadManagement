@@ -57,6 +57,8 @@ function livestockEntries(data: Data, range: DateRange, scheduledOnly = false): 
   return found
 }
 
+export type AgendaMode = 'upcoming' | 'overdue'
+
 export function calendarAttention(data: Data, today: string) {
   const ranges = [
     { from: '0000-01-01', to: addDays(today, -1) },
@@ -78,25 +80,29 @@ export function calendarAttention(data: Data, today: string) {
     return { count, preview: entries.sort(entryOrder).slice(0, 3) }
   })
   return { overdue: buckets[0].count, today: buckets[1].count, next: buckets[2].count,
-    preview: buckets.flatMap(bucket => bucket.preview).slice(0, 3) }
+    overduePreview: buckets[0].preview, preview: buckets.flatMap(bucket => bucket.preview).slice(0, 3) }
 }
 
-export function calendarEntries(data: Data, range: DateRange, options: { upcoming?: boolean; type?: EventType | ''; cap?: number } = {}): CalendarEntry[] {
+export function calendarEntries(data: Data, range: DateRange, options: { upcoming?: boolean; agenda?: AgendaMode; type?: EventType | ''; cap?: number } = {}): CalendarEntry[] {
   const names = new Map(data.items.map(item => [item.id, item.name]))
   const blocked = new Set(data.items.filter(item => item.archived || item.status === 'Not Applicable').map(item => item.id))
-  const { upcoming, type, cap = 20 } = options
+  const { upcoming, agenda, type, cap = 20 } = options
+  const pending = !!(upcoming || agenda)
   const inRange = (date: string) => date >= range.from && date <= range.to
   const entries: CalendarEntry[] = []
   const documented = new Map<string, string>()
+  const linkedServices = new Map<string, string>()
   const recordedCare = new Set(data.livestockRecords.flatMap(record => record.kind === 'health' && record.occurrenceKey ? [record.occurrenceKey] : []))
   for (const series of data.events) {
     const matches = (event: EventFields) => (!type || event.type === type) &&
       maintenanceAllowed(event, blocked)
-    const dates = occurrences(series, range, upcoming ? 2 : Infinity, upcoming, upcoming ? matches : undefined)
+    const dates = occurrences(series, range, upcoming ? cap : Infinity, pending, pending ? matches : undefined)
     for (const occurrence of dates) {
       const { event, status } = occurrence
+      if (agenda === 'overdue' && status !== 'scheduled') continue
       if (status === 'completed') {
         const key = series.id + ':' + occurrence.index
+        if (occurrence.serviceId) linkedServices.set(occurrence.serviceId, event.date)
         if (event.documentedTreatment) documented.set(key, event.date)
         else if (recordedCare.has(key)) continue
       }
@@ -104,29 +110,29 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
       entries.push(manualEntry(series, occurrence, names))
     }
   }
-  for (const entry of livestockEntries(data, range, upcoming)) {
+  for (const entry of livestockEntries(data, range, pending)) {
     if (entry.source === 'livestock' && entry.record.kind === 'health' && entry.record.occurrenceKey &&
         documented.get(entry.record.occurrenceKey) === entry.date) continue
     entries.push(entry)
   }
   const serviceDates = new Set<string>()
-  if (!upcoming) for (const purchase of data.purchases) {
+  if (!pending) for (const purchase of data.purchases) {
     if (inRange(purchase.date)) entries.push({ id: 'purchase-' + purchase.id, itemId: purchase.itemId,
       equipmentName: purchase.equipmentName, date: purchase.date, title: 'Equipment purchased',
       type: 'Purchase', done: true, source: 'purchase', purchase })
   }
-  if (!upcoming) for (const sale of data.sales) {
+  if (!pending) for (const sale of data.sales) {
     if (inRange(sale.date)) entries.push({ id: 'sale-' + sale.id, itemId: sale.itemId,
       equipmentName: sale.itemName, date: sale.date, title: 'Inventory sold', type: 'Sale', done: true, source: 'sale', sale })
   }
   for (const service of data.services) {
     serviceDates.add(service.itemId + ':' + service.date)
-    if (!upcoming && inRange(service.date)) entries.push({ id: 'service-' + service.id, date: service.date, title: 'Maintenance completed', type: 'Maintenance',
+    if (!pending && inRange(service.date) && linkedServices.get(service.id) !== service.date) entries.push({ id: 'service-' + service.id, date: service.date, title: 'Maintenance completed', type: 'Maintenance',
       itemId: service.itemId, equipmentName: names.get(service.itemId ?? '') ?? service.equipmentName ?? '', done: true, source: 'service', service })
   }
   for (const item of data.items) {
     const equipment = { itemId: item.id, equipmentName: item.name }
-    if (!upcoming && inRange(item.lastService) && item.lastService && !serviceDates.has(item.id + ':' + item.lastService)) {
+    if (!pending && inRange(item.lastService) && item.lastService && !serviceDates.has(item.id + ':' + item.lastService)) {
       entries.push({ ...equipment, id: 'last-service-' + item.id, date: item.lastService, title: 'Maintenance completed', type: 'Maintenance', done: true, source: 'service' })
     }
     if (maintenanceDue(item)) {
@@ -135,7 +141,8 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
         anchorDay: Number(item.nextService.slice(8)), cutoff: null, exceptions: [],
         recurrence: item.interval ? { unit: 'days', step: item.interval, basis: 'completion', count: null, until: '' } : null,
       }
-      for (const occurrence of occurrences(projection, range, upcoming ? 2 : Infinity)) {
+      for (const occurrence of occurrences(projection, range, upcoming ? cap : Infinity)) {
+        if (agenda === 'overdue' && occurrence.index > 0) continue
         entries.push(scheduledEntry(item, occurrence.event.date, occurrence.index))
       }
     }
