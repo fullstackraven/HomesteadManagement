@@ -2,6 +2,7 @@ import { allowDiscard, useFormDraft } from './unsaved'
 import { SubcategorySelect } from './InventorySubcategories'
 import { LivestockDetails, LivestockFields } from './LivestockDetails'
 import { livestockDefaults, livestockParent } from './livestock'
+import { GroupWorkspace, MemberManagement } from './GroupWorkspace'
 import { InventoryTracking } from './InventoryTracking'
 import { ItemTypeField } from './ItemTypeField'
 import { useEffect, useState } from 'react'
@@ -15,12 +16,13 @@ import { Empty, Field } from './ui'
 type TextKey = 'name' | 'location' | 'brand' | 'model' | 'serial' | 'purchaseDate' | 'condition' | 'lastService' | 'nextService' | 'notes' | 'serviceNotes' | 'warrantyUntil'
 type NumberKey = 'quantity' | 'desired' | 'purchasePrice' | 'replacementCost' | 'estimatedCost' | 'interval' | 'reorderAt'
 export function Details({ item, close, replace, recordFocus }: { item: Item; close: () => void; replace: (item: Item) => void; recordFocus?: string }) {
-  const { data, run, openTransactions } = useInventory()
+  const { data, run, openItem, openTransactions } = useInventory()
   const [draft, setDraft] = useState(item)
   const [defaultLivestockCategory, setDefaultLivestockCategory] = useState(item.type === 'Livestock' && !data.categories.some(category => category.id === item.categoryId && livestockParent(category)))
   const [newSubcategory, setNewSubcategory] = useState<string>()
   const [service, setService] = useState<Service | null>(null)
   const [busy, setBusy] = useState(false)
+  const [groupOpen, showGroup] = useState(false)
   const [trackingEditing, setTrackingEditing] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
   const [mergeTarget, setMergeTarget] = useState('')
@@ -75,15 +77,33 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
       if (saved) { protection.commit(); close() }
     } finally { setBusy(false) }
   }
+  if (groupOpen) return <GroupWorkspace item={item} back={() => showGroup(false)} />
+  const management = data.items.find(record => record.id === item.collectionId)
+  const origin = data.items.find(record => record.id === item.origin?.groupId)
+  const related = item.collectionId || item.origin || item.groupTransfers
   return <>
     <button className="text-button" onClick={leave}><ArrowLeft size={18} /> Back</button>
     <h1>{existing ? item.name : animal ? 'Add livestock' : 'Add equipment'}</h1>
+    {existing && (individualCollection(item) || item.livestock?.tracking === 'Group' ||
+      (item.type !== 'Livestock' && !related && item.status !== 'Owned' && (item.quantity === null || item.quantity === 0))) &&
+      <button className="secondary" disabled={trackingEditing} onClick={() => { if (allowDiscard()) showGroup(true) }}>Manage group</button>}
+    {related && <section className="panel">
+      <h2>Group relationships</h2>
+      {management && <p>Management group <button className="text-button" onClick={() => openItem(management)}>{management.name}</button></p>}
+      {origin && <p>{item.origin?.kind} <button className="text-button" onClick={() => openItem(origin)}>{origin.name}</button></p>}
+      {item.acquiredOn && <p>Acquired {item.acquiredOn}</p>}
+      {!!item.groupTransfers?.length && <details><summary>Management history</summary><ul className="plain-list">{item.groupTransfers.map((move, index) => <li key={index}>
+        {move.at.slice(0, 10)} · {data.items.find(row => row.id === move.from)?.name ?? 'No group'} → {data.items.find(row => row.id === move.to)?.name ?? 'No group'}
+      </li>)}</ul></details>}
+    </section>}
+    {existing && (item.type === 'Livestock' || related) &&
+      <MemberManagement item={item} blocked={dirty || busy || trackingEditing} onEditing={setTrackingEditing} />}
     {existing && item.type === 'Livestock' && item.livestock && <LivestockDetails item={item} focus={recordFocus} />}
     {existing && item.type !== 'Livestock' && <InventoryTracking item={item} blocked={dirty || busy} onEditing={setTrackingEditing} />}
     <form ref={protection.form} inert={trackingEditing} onSubmit={event => { event.preventDefault(); if (!busy) void save() }}>
       <section className="panel"><h2>{draft.type}</h2><div className="form-grid">
         {text('name', equipment ? 'Equipment name' : 'Item name')}
-        {!draft.trackingMode && !draft.collectionId && <ItemTypeField value={draft.type} change={type => {
+        {!draft.trackingMode && !related && <ItemTypeField value={draft.type} change={type => {
           setNewSubcategory(undefined)
           setDraft(previous => ({ ...previous, type, livestock: type === 'Livestock'
             ? previous.livestock ?? { ...livestockDefaults, tracking: (previous.quantity ?? 0) > 1 ? 'Group' : 'Individual' } : previous.livestock,
@@ -112,14 +132,26 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
             .map(value => <option key={value}>{value}</option>)}</select></Field>}
         <Field label="Priority"><select value={draft.priority} onChange={event => set('priority', event.target.value as Item['priority'])}>{priorities.map(value => <option key={value}>{value}</option>)}</select></Field>
         {animal && draft.livestock ? <>
-          <LivestockFields value={draft.livestock} current={existing && item.type === 'Livestock'} change={value => {
+          <LivestockFields value={draft.livestock} fixedTracking={!!related || individualCollection(draft)} current={existing && item.type === 'Livestock'} change={value => {
             set('livestock', value)
           }} />
-          {draft.livestock.lifeStatus === 'Active' && number('quantity', 'Current animal quantity')}
-        </> : !draft.trackingMode && !draft.collectionId && number('quantity', 'Quantity owned')}
+          {draft.livestock.tracking === 'Individual' && (['damId', 'sireId'] as const).map(key =>
+            <Field label={key === 'damId' ? 'Dam (optional)' : 'Sire (optional)'} key={key}>
+              <select value={draft.livestock?.[key] ?? ''} onChange={event => {
+                if (draft.livestock) set('livestock', { ...draft.livestock, [key]: event.target.value || undefined })
+              }}>
+                <option value="">Unknown</option>
+                {data.items.filter(record => record.id !== item.id && record.type === 'Livestock' && record.livestock?.tracking === 'Individual' &&
+                  (record.id === draft.livestock?.[key] || record.livestock.species.toLowerCase() === draft.livestock?.species.toLowerCase()))
+                  .map(record => <option key={record.id} value={record.id}>{record.name}</option>)}
+              </select>
+            </Field>)}
+          {draft.livestock.lifeStatus === 'Active' && !individualCollection(draft) && !related && number('quantity', 'Current animal quantity')}
+        </> : !draft.trackingMode && !related && number('quantity', 'Quantity owned')}
         {number('desired', 'Desired quantity')}
         {text('location', animal ? 'Pasture, pen or housing' : 'Storage location')}
-        {equipment && <>{text('condition', 'Condition')}{text('brand', 'Brand')}{text('model', 'Model')}
+        {equipment && <>{related && <Field label="Acquisition date"><input type="date" max={localDate()} value={draft.acquiredOn ?? ''}
+          onChange={event => set('acquiredOn', event.target.value || undefined)} /></Field>}{text('condition', 'Condition')}{text('brand', 'Brand')}{text('model', 'Model')}
           {text('serial', 'Serial number')}{text('warrantyUntil', 'Warranty expiration', 'date')}</>}
         {supplies && <><Field label="Unit of measurement"><select value={draft.unit} onChange={event => set('unit', event.target.value)}>
           {[...new Set([...supplyUnits, draft.unit])].map(unit => <option key={unit}>{unit}</option>)}</select></Field>
@@ -159,14 +191,14 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
     </form>
     {existing && <section className="panel actions" inert={trackingEditing}>
       <button className="secondary" onClick={() => { if (allowDiscard()) void run(() => db.changeItem(baseline, 'toggle-archived'), item.archived ? 'Equipment restored.' : 'Equipment archived.').then(ok => { if (ok) close() }) }}>{item.archived ? 'Restore archived item' : 'Archive item'}</button>
-      {!item.trackingMode && !item.collectionId && <button className="secondary" onClick={() => { if (allowDiscard()) replace({
+      {!item.trackingMode && !related && <button className="secondary" onClick={() => { if (allowDiscard()) replace({
         ...item, ...(item.type === 'Livestock' ? { quantity: 0, status: 'Unreviewed' as const,
-          livestock: item.livestock && { ...item.livestock, lifeStatus: 'Active' as const, tag: '' } } : {}),
+          livestock: item.livestock && { ...item.livestock, lifeStatus: 'Active' as const, tag: '', damId: undefined, sireId: undefined } } : {}),
         id: crypto.randomUUID(), name: item.name + ' (copy)', catalog: false, archived: false, plannedPurchase: false, purchaseDate: '', purchasePrice: null, lastService: '', nextService: '',
         created: new Date().toISOString(), modified: new Date().toISOString(),
       }) }}>Duplicate item</button>}
       {!item.archived && !item.trackingMode && !item.collectionId && item.type !== 'Livestock' && item.status !== 'Not Applicable' && <button className="secondary" onClick={() => setMergeOpen(!mergeOpen)}>Merge equipment</button>}
-      {!individualCollection(item) && !item.collectionId && <button className="danger" onClick={() => { if (allowDiscard() && confirm('Delete this equipment? Calendar history stays available and manual events keep their dates without an equipment link.')) void run(() => db.removeItem(baseline), 'Equipment deleted.').then(ok => { if (ok) close() }) }}>Delete item</button>}
+      {!individualCollection(item) && !related && <button className="danger" onClick={() => { if (allowDiscard() && confirm('Delete this equipment? Calendar history stays available and manual events keep their dates without an equipment link.')) void run(() => db.removeItem(baseline), 'Equipment deleted.').then(ok => { if (ok) close() }) }}>Delete item</button>}
     </section>}
     {mergeOpen && <section className="inset">
       <h2>Merge into another record</h2>

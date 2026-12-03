@@ -2,14 +2,16 @@ import { sportsAdditions, sportsCategoryId } from './sportsCatalog'
 import { seasonalYear } from './seasonal/timing'
 import { defaultPlanner, type PlannerData } from './seasonal/model'
 import { annualStatus, validPlanner } from './seasonal/state'
-import { activeLivestock, departureStatus, livestockDefaults, livestockParent, movementDelta, type BirthDestination, type HealthRecord, type LivestockRecord, type LifeStatus } from './livestock'
+import { activeLivestock, departureStatus, livestockDefaults, validAncestry, livestockParent, movementDelta, type BirthDestination, type HealthRecord, type LivestockRecord, type LifeStatus } from './livestock'
+import { previewLivestockConversion } from './livestockConversion'
+import { type UnitBatch } from './inventoryGroups'
 import type { Sale, SaleFields } from './sales'
 import Dexie, { type Table } from 'dexie'
 import { backup, deletionConflicts, prepareDeletionRecovery, validatedBackup, validDate, validEvent, validItem, validPurchase, validSale, validLivestockRecord } from './backup'
 import { applyService } from './calendar'
 import { eventFields, migrateEvent, occurrenceAt, occurrences, reviseSeries } from './recurrence'
 import { currentPurchase, legacyLedger, MAX_PURCHASE_VALUE, synchronizePurchaseSummaries } from './purchaseLedger'
-import { itemTypeDefaults, newItem, initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Subcategory, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, collectionBalances, currentQuantity, individualCollection, stockReasons, type StockReason, type TrackingMode, defaultPrefs } from './model'
+import { itemTypeDefaults, newItem, initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Subcategory, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, collectionBalances, currentQuantity, groupMember, individualCollection, stockReasons, type StockReason, type TrackingMode, defaultPrefs } from './model'
 
 export type PurchaseFields = Pick<PurchaseTransaction, 'date' | 'quantity' | 'price' | 'retailer' | 'notes'>
 type PurchaseTarget = { item: Item; create: boolean }
@@ -214,7 +216,7 @@ export class InventoryDatabase extends Dexie {
 
   private async updateItemFields(id: string, patch: Partial<Pick<Item,
     'status' | 'archived' | 'pinned' | 'plannedPurchase' | 'nextService' | 'quantity' | 'livestock' |
-    'desired' | 'estimatedCost' | 'priority' | 'subcategoryId' | 'trackingMode' | 'stockAdjustments'>>) {
+    'desired' | 'estimatedCost' | 'priority' | 'subcategoryId' | 'trackingMode' | 'stockAdjustments' | 'collectionId' | 'groupTransfers'>>) {
     if (!await this.items.update(id, { ...patch, modified: new Date().toISOString() })) throw new Error('This equipment record was removed.')
   }
 
@@ -225,7 +227,7 @@ export class InventoryDatabase extends Dexie {
         throw new Error('Choose active, applicable non-livestock inventory to change ownership here.')
       }
       const patch = action === 'toggle-owned' ? { status: item.status === 'Owned' ? 'Needed' as const : 'Owned' as const,
-        ...(item.collectionId && { quantity: item.status === 'Owned' ? 0 : 1 }) }
+        ...(groupMember(item) && { quantity: item.status === 'Owned' ? 0 : 1 }) }
         : action === 'toggle-archived' ? { archived: !item.archived }
         : action === 'toggle-pin' ? { pinned: !item.pinned }
         : action === 'exclude' ? { status: 'Not Applicable' as const, plannedPurchase: false }
@@ -241,7 +243,7 @@ export class InventoryDatabase extends Dexie {
   async adjustQuantity(expected: Item, quantity: number, reason: StockReason) {
     await this.transaction('rw', [this.items, this.meta], async () => {
       const item = await this.requireItem(expected)
-      if (item.type === 'Livestock' || item.collectionId || individualCollection(item) || item.trackingMode === 'Ownership' ||
+      if (item.type === 'Livestock' || groupMember(item) || individualCollection(item) || item.trackingMode === 'Ownership' ||
           item.archived || item.status === 'Not Applicable' || !stockReasons.includes(reason) ||
           (reason !== 'Count correction' && (item.quantity === null || quantity >= item.quantity))) {
         throw new Error('Choose active quantity-tracked inventory and an applicable adjustment.')
@@ -256,7 +258,7 @@ export class InventoryDatabase extends Dexie {
   async changeTracking(expected: Item, mode: TrackingMode, quantity: number | null) {
     await this.transaction('rw', [this.items, this.meta], async () => {
       const item = await this.requireItem(expected)
-      if (item.type === 'Livestock' || item.collectionId || individualCollection(item) || item.archived || item.status === 'Not Applicable') {
+      if (item.type === 'Livestock' || groupMember(item) || individualCollection(item) || item.archived || item.status === 'Not Applicable') {
         throw new Error('Tracking conversion requires an active equipment or supply entry without individual history.')
       }
       const now = new Date().toISOString()
@@ -282,6 +284,100 @@ export class InventoryDatabase extends Dexie {
       if (!validItem(next)) throw new Error('Enter valid tracking details.')
       await this.items.bulkAdd(units)
       await this.updateItemFields(item.id, { trackingMode: mode, quantity: next.quantity, status: next.status })
+    })
+  }
+
+  async convertLivestockGroup(expected: Item, members: UnitBatch['members']) {
+    await this.transaction('rw', [this.items, this.meta, this.categories, this.subcategories], async () => {
+      const group = await this.requireItem(expected)
+      if (group.trackingMode || group.livestock?.tracking !== 'Group' || group.livestock.lifeStatus !== 'Active' ||
+          group.archived || group.status === 'Not Applicable') throw new Error('Choose an active quantity group.')
+      if (group.quantity !== 0) previewLivestockConversion(group)
+      if (group.quantity !== members.length) throw new Error('The conversion must preserve the recorded population.')
+      await this.writeUnitBatch({ group: { ...group, trackingMode: 'Individual', quantity: null }, members })
+      await this.updateItemFields(group.id, { trackingMode: 'Individual', quantity: null })
+    })
+  }
+
+  async addInventoryUnits(batch: UnitBatch) {
+    await this.transaction('rw', [this.items, this.meta, this.categories, this.subcategories], async () => {
+      const group = await this.requireItem(batch.group)
+      if (!batch.members.length) throw new Error('Enter at least one individual.')
+      await this.writeUnitBatch({ ...batch, group })
+    })
+  }
+
+  async enableEmptyEquipmentGroup(expected: Item) {
+    await this.transaction('rw', [this.items, this.meta], async () => {
+      const item = await this.requireItem(expected)
+      if (item.type === 'Livestock' || item.archived || item.status === 'Not Applicable' ||
+          item.status === 'Owned' || item.collectionId || item.origin || item.groupTransfers ||
+          (item.quantity !== null && item.quantity !== 0) || individualCollection(item)) {
+        throw new Error('Choose an empty equipment entry.')
+      }
+      await this.updateItemFields(item.id, { trackingMode: 'Individual', quantity: null })
+    })
+  }
+
+  private async writeUnitBatch({ group, members, origin, birth, acquired, location, notes, categoryId = group.categoryId, subcategoryId = group.subcategoryId, breed }: UnitBatch) {
+    if (!individualCollection(group) || group.archived || group.status === 'Not Applicable' ||
+        members.length > 100 || [birth, acquired].some(date => date && (!validDate(date) || date > localDate()))) {
+      throw new Error('Choose an active group, up to 100 units and valid historical dates.')
+    }
+    const category = await this.categories.get(categoryId)
+    if (!category || category.archived) throw new Error('Choose an active category for the new units.')
+    await this.validateSubcategory({ ...group, categoryId, subcategoryId })
+    if (origin) {
+      const source = await this.items.get(origin.groupId)
+      if (!source || source.archived || !individualCollection(source) || !this.sameGroupType(group, source) ||
+          (group.type !== 'Livestock' && origin.kind !== 'Acquisition batch')) {
+        throw new Error('Choose a compatible origin group.')
+      }
+    }
+    const names = new Set((await this.items.filter(item => item.collectionId === group.id).toArray())
+      .map(item => item.name.trim().toLowerCase()))
+    const now = new Date().toISOString()
+    const units = members.map(({ id, name }): Item => {
+      const normalized = name.trim().toLowerCase()
+      if (!normalized || names.has(normalized)) throw new Error('Enter a different name for each new member in this group.')
+      names.add(normalized)
+      return { ...newItem(categoryId, id, now), name: name.trim(), type: group.type, quantity: 1, status: 'Owned',
+        subcategoryId, collectionId: group.id, ...(origin && { origin }),
+        unit: group.unit, priority: group.priority, location: location ?? group.location, notes: notes ?? '',
+        brand: group.brand, model: group.model,
+        ...(group.livestock ? { livestock: { ...livestockDefaults, species: group.livestock.species, breed: breed?.trim() ?? group.livestock.breed,
+          birth: birth ?? '', acquired: acquired ?? '' } } : acquired && { acquiredOn: acquired }),
+      }
+    })
+    const deleted = new Set((await this.meta.get('inventory'))?.deletedDefaults)
+    if (units.some(unit => deleted.has(unit.id))) throw new Error('A member ID belongs to a deleted catalog record.')
+    if (!units.every(validItem)) throw new Error('Check the group and member details.')
+    await this.items.bulkAdd(units)
+  }
+
+  private sameGroupType(a: Item, b: Item) {
+    return a.type === b.type && (a.type !== 'Livestock' ||
+      a.livestock?.species.trim().toLowerCase() === b.livestock?.species.trim().toLowerCase())
+  }
+
+  async transferGroupMembers(expected: Item[], destination: Item | null) {
+    await this.transaction('rw', [this.items, this.meta], async () => {
+      if (!expected.length || new Set(expected.map(item => item.id)).size !== expected.length) throw new Error('Choose members to move.')
+      const next = destination ? await this.requireItem(destination) : null
+      if (next && (!individualCollection(next) || next.archived || next.status === 'Not Applicable')) throw new Error('Choose an active destination group.')
+      const members = await Promise.all(expected.map(item => this.requireItem(item)))
+      const to = next?.id ?? null
+      const at = new Date().toISOString()
+      for (const item of members) {
+        if (individualCollection(item) || item.catalog || (item.collectionId ?? null) === to || item.archived || item.status !== 'Owned' || item.quantity !== 1 ||
+            (item.type === 'Livestock' && (!activeLivestock(item) || item.livestock?.tracking !== 'Individual')) || (next && !this.sameGroupType(item, next))) {
+          throw new Error('Review the selection. Each member must be active and eligible for the destination.')
+        }
+      }
+      for (const item of members) {
+        await this.updateItemFields(item.id, { collectionId: to ?? undefined,
+          groupTransfers: [...(item.groupTransfers ?? []), { from: item.collectionId ?? null, to, at }] })
+      }
     })
   }
 
@@ -315,8 +411,12 @@ export class InventoryDatabase extends Dexie {
       if (baseline && item.id !== baseline.id) throw new Error('The inventory item ID cannot be changed.')
       const current = baseline ? await this.requireItem(baseline) : await this.items.get(item.id)
       if (item.trackingMode !== current?.trackingMode || item.collectionId !== current?.collectionId ||
+          JSON.stringify(item.origin) !== JSON.stringify(current?.origin) || JSON.stringify(item.groupTransfers) !== JSON.stringify(current?.groupTransfers) ||
+          ((current?.origin || current?.groupTransfers) && item.type !== current.type) ||
+          ((current?.collectionId || current?.origin || current?.groupTransfers) && current.type === 'Livestock' &&
+            (item.quantity !== current.quantity || item.livestock?.lifeStatus !== current.livestock?.lifeStatus)) ||
           JSON.stringify(item.stockAdjustments) !== JSON.stringify(current?.stockAdjustments) ||
-          ((current?.collectionId || (current?.trackingMode === 'Quantity' && item.type !== 'Livestock')) && item.quantity !== current.quantity) ||
+          (((current?.collectionId || current?.origin || current?.groupTransfers) && current.type !== 'Livestock' || (current?.trackingMode === 'Quantity' && item.type !== 'Livestock')) && item.quantity !== current.quantity) ||
           ((current?.trackingMode || current?.collectionId) && item.type !== current.type)) {
         throw new Error('Use the tracking and stock actions to change this inventory balance.')
       }
@@ -331,6 +431,12 @@ export class InventoryDatabase extends Dexie {
         item = { ...item, subcategoryId: group.id }
       }
       await this.validateSubcategory(item)
+      if (item.livestock?.damId || item.livestock?.sireId || (current?.type === 'Livestock' &&
+          (item.type !== current.type || item.livestock?.tracking !== current.livestock?.tracking))) {
+        const animals = new Map((await this.items.toArray()).map(record => [record.id, record]))
+        animals.set(item.id, item)
+        if (!validAncestry(animals, animals.values())) throw new Error('Choose valid individual parents. Ancestry cannot contain a cycle.')
+      }
       const previous = baseline ?? current
       const latest = await this.latestPurchase(item.id)
       if (item.purchaseDate !== (previous?.purchaseDate ?? '') || item.purchasePrice !== (previous?.purchasePrice ?? null)) {
@@ -590,7 +696,7 @@ export class InventoryDatabase extends Dexie {
     await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales], async () => {
       const [source, target] = await this.items.bulkGet([sourceId, targetId])
       if (!source || !target || sourceId === targetId || source.archived || target.archived ||
-          source.status === 'Not Applicable' || target.status === 'Not Applicable' || source.type !== target.type || source.type === 'Livestock' || source.trackingMode || target.trackingMode || source.collectionId || target.collectionId) {
+          source.status === 'Not Applicable' || target.status === 'Not Applicable' || source.type !== target.type || source.type === 'Livestock' || source.trackingMode || target.trackingMode || source.collectionId || target.collectionId || source.origin || target.origin || source.groupTransfers || target.groupTransfers) {
         throw new Error('Choose two different active equipment records with original tracking settings.')
       }
       const merged: Item = { ...target, modified: new Date().toISOString() }
@@ -624,8 +730,12 @@ export class InventoryDatabase extends Dexie {
   async removeItem(item: Item) {
     await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.subcategories, this.meta], async () => {
       const current = await this.requireItem(item)
-      if (individualCollection(current) || current.collectionId) {
+      if (individualCollection(current) || current.collectionId || current.origin || current.groupTransfers) {
         throw new Error('Archive individually tracked inventory to preserve its unit history.')
+      }
+      if (current.type === 'Livestock' && await this.items.filter(record =>
+        record.livestock?.damId === current.id || record.livestock?.sireId === current.id).first()) {
+        throw new Error('Archive this animal to preserve its descendants’ ancestry.')
       }
       if (current.catalog) {
         const meta = await this.meta.get('inventory')
@@ -696,7 +806,7 @@ export class InventoryDatabase extends Dexie {
       throw new Error('Restore the linked item and enter its current quantity before adjusting stock. Historical sales can be edited without changing stock.')
     }
     const quantity = item.quantity + delta
-    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > (item.collectionId ? 1 : MAX_PURCHASE_VALUE)) {
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > (groupMember(item) ? 1 : MAX_PURCHASE_VALUE)) {
       throw new Error('This adjustment exceeds the available stock or quantity limit.')
     }
     if (item.type === 'Livestock') {
@@ -718,7 +828,7 @@ export class InventoryDatabase extends Dexie {
   }
 
   private async applyAnimalDelta(item: Item | undefined, delta: number, departure: LifeStatus) {
-    if (!item?.livestock || item.type !== 'Livestock' || item.archived || item.status === 'Not Applicable' || item.quantity === null) {
+    if (!item?.livestock || item.type !== 'Livestock' || item.archived || item.status === 'Not Applicable' || item.quantity === null || individualCollection(item)) {
       throw new Error('Restore the linked animal record and enter a known quantity before adjusting inventory.')
     }
     const { livestock } = item
@@ -791,7 +901,8 @@ export class InventoryDatabase extends Dexie {
         const id = 'livestock-followup:' + updated.id
         const existing = await this.events.get(id)
         if (updated.followUp) {
-          if (!item || !activeLivestock(item)) throw new Error('Only active livestock can have a follow-up scheduled.')
+          if (!item || (!activeLivestock(item) && !(individualCollection(item) && !item.archived &&
+              await this.items.filter(unit => unit.collectionId === item.id && activeLivestock(unit)).first()))) throw new Error('Only active livestock can have a follow-up scheduled.')
           const event: ManualEvent = { id, title: 'Follow-up: ' + (updated.name || updated.treatment),
             type: 'Livestock care', date: updated.followUp, notes: '', itemId: item.id, equipmentName: item.name,
             anchorDay: Number(updated.followUp.slice(8)), recurrence: null, cutoff: null, exceptions: [] }
@@ -914,7 +1025,7 @@ export class InventoryDatabase extends Dexie {
     const category = await this.categories.get(item.categoryId)
     if (!category || (!existing && category.archived)) throw new Error('Choose an active category for new equipment.')
     if (!existing) {
-      if (item.trackingMode || item.collectionId || item.stockAdjustments) throw new Error('Set tracking on the saved inventory item.')
+      if (item.trackingMode || item.collectionId || item.origin || item.groupTransfers || item.livestock?.damId || item.livestock?.sireId || item.stockAdjustments) throw new Error('Set tracking on the saved inventory item.')
       await this.validateSubcategory(item)
       await this.items.add(item)
     }
@@ -931,7 +1042,7 @@ export class InventoryDatabase extends Dexie {
     if (individualCollection(item) || item.trackingMode === 'Ownership') {
       throw new Error('Record spending only or choose a quantity-tracked item or individual unit.')
     }
-    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > (item.collectionId ? 1 : MAX_PURCHASE_VALUE)) {
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > (groupMember(item) ? 1 : MAX_PURCHASE_VALUE)) {
       throw new Error('Enter a valid current stock quantity for this record.')
     }
     if (item.type === 'Livestock' && item.livestock?.tracking === 'Individual' && quantity > 1) throw new Error('An individual animal can only have one unit.')

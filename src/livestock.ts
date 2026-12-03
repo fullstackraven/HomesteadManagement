@@ -11,6 +11,8 @@ export const weightUnits = ['lb', 'kg'] as const
 export type LifeStatus = typeof lifeStatuses[number]
 
 export type LivestockProfile = {
+  damId?: string
+  sireId?: string
   tracking: 'Individual' | 'Group'
   species: string
   breed: string
@@ -62,6 +64,37 @@ export function livestockTotals(items: Item[]) {
   const active = items.filter(activeLivestock)
   return { records: active.length, animals: active.reduce((sum, item) => sum + (item.quantity ?? 0), 0),
     species: new Set(active.map(item => item.livestock?.species.trim().toLowerCase()).filter(Boolean)).size }
+}
+
+export function validAncestry(records: ReadonlyMap<string, Item>, roots: Iterable<Item>) {
+  const checked = new Set<string>()
+  for (const root of roots) {
+    if (checked.has(root.id)) continue
+    const visiting = new Set<string>()
+    const stack = [{ item: root, exit: false }]
+    while (stack.length) {
+      const { item, exit } = stack.pop()!
+      if (exit) {
+        visiting.delete(item.id)
+        checked.add(item.id)
+        continue
+      }
+      if (checked.has(item.id)) continue
+      if (visiting.has(item.id)) return false
+      visiting.add(item.id)
+      stack.push({ item, exit: true })
+      const profile = item.livestock
+      const parents = [profile?.damId, profile?.sireId].filter((id): id is string => !!id)
+      if (parents.length && (item.type !== 'Livestock' || profile?.tracking !== 'Individual' ||
+          new Set(parents).size !== parents.length)) return false
+      for (const id of parents) {
+        const parent = records.get(id)
+        if (parent?.type !== 'Livestock' || parent.livestock?.tracking !== 'Individual') return false
+        stack.push({ item: parent, exit: false })
+      }
+    }
+  }
+  return true
 }
 
 export function movementDelta(record: MovementRecord) {

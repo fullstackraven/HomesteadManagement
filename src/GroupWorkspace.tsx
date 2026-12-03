@@ -1,0 +1,237 @@
+import { useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
+import { useInventory } from './context'
+import { numberedNames } from './inventoryGroups'
+import { activeLivestock, livestockTitle } from './livestock'
+import { previewLivestockConversion } from './livestockConversion'
+import { individualCollection, localDate, originKinds, type GroupOrigin, type Item } from './model'
+import { db } from './storage'
+import { Field } from './ui'
+import { allowDiscard, useFormDraft } from './unsaved'
+
+const normalized = (value = '') => value.trim().toLowerCase()
+const compatible = (a: Item, b: Item) => a.type === b.type &&
+  (a.type !== 'Livestock' || normalized(a.livestock?.species) === normalized(b.livestock?.species))
+const active = (item: Item) => item.type === 'Livestock' ? activeLivestock(item) :
+  !item.archived && item.status === 'Owned' && item.quantity === 1
+
+export function GroupWorkspace({ item, back }: { item: Item; back: () => void }) {
+  const { data, run, openItem } = useInventory()
+  const [panel, setPanel] = useState<'batch' | 'convert'>()
+  const [search, setSearch] = useState('')
+  const [history, showHistory] = useState(false)
+  const [selection, setSelection] = useState<Item[]>([])
+  const [selecting, setSelecting] = useState(false)
+  const [destination, setDestination] = useState('')
+  const [busy, setBusy] = useState(false)
+  const transferDraft = useFormDraft(undefined, busy)
+  const [limit, setLimit] = useState(50)
+  const converted = individualCollection(item)
+  const managed = data.items.filter(unit => unit.collectionId === item.id)
+  const historical = data.items.filter(unit => unit.collectionId === item.id || unit.origin?.groupId === item.id ||
+    unit.groupTransfers?.some(change => change.from === item.id || change.to === item.id))
+  const members = (history ? historical : managed).filter(unit =>
+    [unit.name, unit.serial, unit.livestock?.tag].some(value => normalized(value).includes(normalized(search))))
+  const eligible = members.filter(unit => unit.collectionId === item.id && active(unit))
+  const destinations = data.items.filter(group =>
+    group.id !== item.id && !group.archived && group.status !== 'Not Applicable' && individualCollection(group) && compatible(item, group))
+  const groupRecords = data.livestockRecords.filter(record => record.itemId === item.id)
+  const groupServices = data.services.filter(record => record.itemId === item.id)
+  const editable = !item.archived && item.status !== 'Not Applicable' && (!item.livestock || item.livestock.lifeStatus === 'Active')
+  const leave = () => {
+    if (!allowDiscard()) return
+    if (panel) setPanel(undefined)
+    else back()
+  }
+  return <>
+    <button className="text-button" onClick={leave}><ArrowLeft size={18} /> {panel ? 'Back to group' : 'Back to profile'}</button>
+    <h1>{panel === 'convert' ? 'Convert livestock group' : panel === 'batch' ? 'Add individuals' : item.name}</h1>
+    {panel ? <BatchEditor item={item} convert={panel === 'convert'} close={() => setPanel(undefined)} /> :
+      <section className="panel">
+        <p>{converted ? 'Individual tracking' : item.type === 'Livestock' ? 'Quantity tracking' : 'Equipment collection'} · {
+          converted ? managed.filter(active).length : item.quantity ?? 'Unknown'} active</p>
+        {converted && <p>{historical.length} current or historical members</p>}
+        {converted && item.type === 'Livestock' && <p className="muted">{[...new Set(historical.map(unit => unit.livestock?.lifeStatus))]
+          .map(status => historical.filter(unit => unit.livestock?.lifeStatus === status).length + ' ' + status?.toLowerCase()).join(' · ')}</p>}
+        {converted && item.location && <p>{item.location}</p>}
+        {!!(groupRecords.length || groupServices.length) && <details>
+          <summary>Group history · {groupRecords.length + groupServices.length} records</summary>
+          <ul className="plain-list">{groupRecords.slice(0, 10).map(record => <li key={record.id}>
+            {record.date} · {livestockTitle(record)}
+          </li>)}
+          {groupServices.slice(0, 10).map(service => <li key={service.id}>{service.date} · {service.notes || 'Equipment service'}</li>)}</ul>
+          <button className="text-button" onClick={leave}>View full group history in profile</button>
+        </details>}
+        {!converted && editable && (item.type === 'Livestock'
+          ? <button className="primary" disabled={item.quantity === null || item.quantity > 100} onClick={() => setPanel('convert')}>Enable individual tracking</button>
+          : <button className="primary" onClick={() => void run(() => db.enableEmptyEquipmentGroup(item), 'Equipment group enabled.')}>Enable individual tracking</button>)}
+        {!converted && item.type === 'Livestock' && (item.quantity === null || item.quantity > 100) &&
+          <p className="muted">Conversion supports groups with a recorded count of up to 100 animals.</p>}
+        {converted && <>
+          <div className="actions">
+            {editable && <button className="primary" disabled={busy} onClick={() => { setSelecting(false); setSelection([]); setPanel('batch') }}>Add individuals</button>}
+            {editable && <button className="secondary" disabled={busy} onClick={() => { setSelecting(!selecting); setSelection([]); setDestination('') }}>{selecting ? 'Exit selection' : 'Select members'}</button>}
+            <button className="secondary" disabled={busy} aria-pressed={history} onClick={() => { showHistory(!history); setSelection([]) }}>Include former members</button>
+          </div>
+          <Field label="Search members"><input type="search" disabled={busy} value={search} onChange={event => { setSearch(event.target.value); setSelection([]); setLimit(50) }} /></Field>
+          {selecting && <>
+            <p aria-live="polite">{selection.length} selected</p>
+            <div className="actions">
+              <button className="secondary" disabled={busy || !eligible.length} onClick={() => setSelection(eligible)}>Select all active matching members</button>
+              <button className="secondary" disabled={busy || !selection.length} onClick={() => setSelection([])}>Clear selection</button>
+            </div>
+          </>}
+          {!members.length && <p className="muted">No members match.</p>}
+          <ul className="plain-list">{members.slice(0, limit).map(member => <li key={member.id} className="line">
+            <button className="text-button" onClick={() => openItem(member)}>{member.name}</button>
+            <small>{member.archived ? 'Archived' : member.livestock?.lifeStatus ?? member.status}{member.collectionId !== item.id && ' · Former member'}</small>
+            {selecting && <input type="checkbox" aria-label={'Select ' + member.name}
+              checked={selection.some(unit => unit.id === member.id)} disabled={busy || member.collectionId !== item.id || !active(member)}
+              onChange={event => setSelection(event.target.checked ? [...selection, member] : selection.filter(unit => unit.id !== member.id))} />}
+          </li>)}</ul>
+          {members.length > limit && <button className="secondary" onClick={() => setLimit(limit + 50)}>Show more members</button>}
+          {!!selection.length && <form ref={transferDraft.form} onSubmit={async event => {
+            event.preventDefault()
+            if (busy || !destination) return
+            const target = destinations.find(group => group.id === destination)
+            if (!target && destination !== ':none:') return
+            setBusy(true)
+            try {
+              if (await run(() => db.transferGroupMembers(selection, target ?? null), 'Management group updated.')) {
+                transferDraft.commit()
+                setSelection([]); setSelecting(false); setDestination('')
+              }
+            } finally { setBusy(false) }
+          }}>
+            <Field label="Destination management group"><select value={destination} onChange={event => setDestination(event.target.value)}>
+              <option value="">Choose a group</option><option value=":none:">No management group</option>
+              {destinations.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </select></Field>
+            <button className="primary" disabled={busy || !destination}>Move selected members</button>
+          </form>}
+        </>}
+      </section>}
+  </>
+}
+
+export function MemberManagement({ item, blocked, onEditing }: { item: Item; blocked: boolean; onEditing: (open: boolean) => void }) {
+  const { data, run } = useInventory()
+  const [expected, setExpected] = useState<Item>()
+  const [destination, setDestination] = useState('')
+  const [busy, setBusy] = useState(false)
+  const draft = useFormDraft(undefined, busy)
+  const groups = data.items.filter(group => group.id !== item.collectionId && individualCollection(group) &&
+    !group.archived && group.status !== 'Not Applicable' && compatible(item, group))
+  if (!expected && (!active(item) || item.catalog || individualCollection(item) ||
+      (!item.collectionId && !groups.length) || (item.type === 'Livestock' && item.livestock?.tracking !== 'Individual'))) return null
+  const close = () => { setExpected(undefined); setDestination(''); onEditing(false) }
+  return expected ? <form className="panel" ref={draft.form} onSubmit={async event => {
+    event.preventDefault()
+    if (busy || !destination) return
+    const target = groups.find(group => group.id === destination)
+    if (!target && destination !== ':none:') return
+    setBusy(true)
+    try {
+      if (await run(() => db.transferGroupMembers([expected], target ?? null), 'Management group updated.')) {
+        draft.commit(); close()
+      }
+    } finally { setBusy(false) }
+  }}>
+    <Field label="Management destination"><select value={destination} onChange={event => setDestination(event.target.value)} required>
+      <option value="">Choose a group</option>
+      {item.collectionId && <option value=":none:">No management group</option>}
+      {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+    </select></Field>
+    <div className="actions">
+      <button className="primary" disabled={busy}>Save management group</button>
+      <button className="secondary" type="button" onClick={() => { if (allowDiscard()) close() }}>Cancel</button>
+    </div>
+  </form> : <button className="secondary" disabled={blocked} onClick={() => {
+    if (allowDiscard()) { setExpected(item); onEditing(true) }
+  }}>Change management group</button>
+}
+
+function BatchEditor({ item, convert, close }: { item: Item; convert: boolean; close: () => void }) {
+  const { data, run } = useInventory()
+  const [group] = useState(item)
+  const [base, setBase] = useState(item.name)
+  const [count, setCount] = useState(convert ? item.quantity ?? 0 : 1)
+  const [start, setStart] = useState(1)
+  const [width, setWidth] = useState(2)
+  const [originId, setOrigin] = useState('')
+  const [kind, setKind] = useState<GroupOrigin['kind']>('Acquisition batch')
+  const [categoryId, setCategory] = useState(group.categoryId)
+  const [subcategoryId, setSubcategory] = useState(group.subcategoryId ?? '')
+  const [breed, setBreed] = useState(group.livestock?.breed ?? '')
+  const [location, setLocation] = useState(item.location)
+  const [notes, setNotes] = useState('')
+  const [birth, setBirth] = useState('')
+  const [acquired, setAcquired] = useState('')
+  const [members, setMembers] = useState<{ id: string; name: string }[]>()
+  const [busy, setBusy] = useState(false)
+  const draft = useFormDraft(members ? JSON.stringify(members) : '', busy)
+  const clear = () => setMembers(undefined)
+  return <form ref={draft.form} className="panel" onSubmit={async event => {
+    event.preventDefault()
+    if (busy) return
+    if (!members) {
+      await run(() => {
+        if (convert && count) previewLivestockConversion(group, base)
+        const names = numberedNames(base, count, start, width)
+        if (!names.length && !(convert && count === 0)) throw new Error('Enter a name and a valid numbering range for up to 100 individuals.')
+        setMembers(names.map(name => ({ id: crypto.randomUUID(), name })))
+      })
+      return
+    }
+    setBusy(true)
+    try {
+      if (await run(() => convert ? db.convertLivestockGroup(group, members) : db.addInventoryUnits({
+        group, members, origin: originId ? { groupId: originId, kind } : undefined, birth, acquired, location, notes, categoryId, subcategoryId: subcategoryId || null, breed,
+      }), convert ? 'Group converted.' : 'Individuals added.')) { draft.commit(); close() }
+    } finally { setBusy(false) }
+  }}>
+    {convert && <p>{count} new identities. Earlier records stay with {group.name}.</p>}
+    <p>{[group.type, group.livestock?.species, group.livestock?.breed,
+      data.categories.find(category => category.id === group.categoryId)?.name,
+      data.subcategories.find(category => category.id === group.subcategoryId)?.name].filter(Boolean).join(' · ')}</p>
+    <div className="form-grid">
+      <Field label="Base name"><input required value={base} onChange={event => { setBase(event.target.value); clear() }} /></Field>
+      <Field label="Number of individuals"><input type="number" required min={convert ? 0 : 1} max={100} value={count || (convert ? 0 : '')} readOnly={convert}
+        onChange={event => { setCount(event.target.valueAsNumber); clear() }} /></Field>
+      <Field label="First number"><input type="number" required min={1} max={9999} value={start || ''} onChange={event => { setStart(event.target.valueAsNumber); clear() }} /></Field>
+      <Field label="Numbering"><select value={width} onChange={event => { setWidth(Number(event.target.value)); clear() }}>
+        <option value={0}>Unpadded</option><option value={2}>01, 02, 03</option><option value={3}>001, 002, 003</option><option value={4}>0001, 0002, 0003</option>
+      </select></Field>
+    </div>
+    {!convert && <>
+      <Field label="Shared category"><select value={categoryId} onChange={event => { setCategory(event.target.value); setSubcategory('') }}>
+        {data.categories.filter(category => !category.archived).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+      </select></Field>
+      <Field label="Shared subcategory"><select value={subcategoryId} onChange={event => setSubcategory(event.target.value)}>
+        <option value="">No subcategory</option>{data.subcategories.filter(group => group.parentId === categoryId)
+          .map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+      </select></Field>
+      {group.type === 'Livestock' && <Field label="Shared breed"><input value={breed} onChange={event => setBreed(event.target.value)} /></Field>}
+      <Field label="Location"><input value={location} onChange={event => setLocation(event.target.value)} /></Field>
+      <Field label="Shared notes"><textarea value={notes} onChange={event => setNotes(event.target.value)} /></Field>
+      {group.type === 'Livestock' && <Field label="Shared birth or hatch date"><input type="date" max={localDate()} value={birth} onChange={event => setBirth(event.target.value)} /></Field>}
+      <Field label="Shared acquisition date"><input type="date" max={localDate()} value={acquired} onChange={event => setAcquired(event.target.value)} /></Field>
+      <Field label="Permanent origin group"><select value={originId} onChange={event => setOrigin(event.target.value)}>
+        <option value="">Unknown or none</option>{data.items.filter(source => individualCollection(source) && compatible(group, source) && !source.archived)
+          .map(source => <option key={source.id} value={source.id}>{source.name}</option>)}
+      </select></Field>
+      {originId && group.type === 'Livestock' && <Field label="Origin type"><select value={kind} onChange={event => setKind(event.target.value as GroupOrigin['kind'])}>
+        {originKinds.map(value => <option key={value}>{value}</option>)}
+      </select></Field>}
+    </>}
+    {members && <fieldset><legend>Preview {members.length} individuals</legend>
+      {members.map((member, index) => <Field key={member.id} label={'Member ' + (index + 1) + ' name'}>
+        <input required value={member.name} onChange={event => setMembers(members.map(unit => unit.id === member.id ? { ...unit, name: event.target.value } : unit))} />
+      </Field>)}
+    </fieldset>}
+    <div className="actions">
+      <button className="primary" disabled={busy}>{members ? convert ? 'Confirm conversion' : 'Create individuals' : 'Preview individuals'}</button>
+      <button type="button" className="secondary" onClick={() => { if (allowDiscard()) close() }}>Cancel</button>
+    </div>
+  </form>
+}

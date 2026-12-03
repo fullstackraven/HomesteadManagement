@@ -23,7 +23,13 @@ export type TrackingMode = typeof trackingModes[number]
 export const stockReasons = ['Count correction', 'Consumption', 'Loss', 'Disposal'] as const
 export type StockReason = typeof stockReasons[number]
 export type StockAdjustment = { id: string; at: string; before: number | null; after: number; reason: StockReason }
+export const originKinds = ['Birth litter', 'Hatch group', 'Acquisition batch'] as const
+export type GroupOrigin = { groupId: string; kind: typeof originKinds[number] }
+export type GroupTransfer = { from: string | null; to: string | null; at: string }
 export type Item = {
+  origin?: GroupOrigin
+  groupTransfers?: GroupTransfer[]
+  acquiredOn?: string
   trackingMode?: TrackingMode
   collectionId?: string
   stockAdjustments?: StockAdjustment[]
@@ -100,7 +106,8 @@ export function initialData(): Data {
     subcategories: sports.subcategories, items: [...items, ...sports.items], services: [], events: [], purchases: [], sales: [], livestockRecords: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
-export const trackingMode = (item: Item): TrackingMode => item.collectionId ? 'Individual' :
+export const groupMember = (item: Item) => !!(item.collectionId || item.origin || item.groupTransfers?.length)
+export const trackingMode = (item: Item): TrackingMode => groupMember(item) || individualCollection(item) ? 'Individual' :
   item.type === 'Livestock' ? (item.livestock?.tracking === 'Individual' ? 'Individual' : 'Quantity') :
     item.trackingMode ?? (item.quantity !== null || item.type === 'Consumables & supplies' ? 'Quantity' : 'Ownership')
 export const individualCollection = (item: Item) => item.trackingMode === 'Individual'

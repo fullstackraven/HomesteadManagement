@@ -1,14 +1,14 @@
 import { defaultPlanner } from './seasonal/model'
 import { validPlanner, validSeasonYear } from './seasonal/state'
-import { acquisitions, healthTypes, lifeStatuses, livestockDefaults, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
-import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, trackingModes, stockReasons, collectionBalances, currentQuantity, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item, type Subcategory } from './model'
+import { acquisitions, healthTypes, lifeStatuses, livestockDefaults, validAncestry, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
+import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, originKinds, trackingModes, stockReasons, collectionBalances, currentQuantity, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item, type Subcategory } from './model'
 
 import { saleCents, type Sale } from './sales'
 import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 13
+const schemaVersion = 14
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -28,12 +28,24 @@ const shape = (value: Record<string, unknown>, template: Record<string, unknown>
 
 export function validItem(value: unknown): value is Item {
   return object(value) && shape(value, { ...newItem('', 'validation', ''), livestock: undefined }) &&
-    (value.trackingMode === undefined || (members(trackingModes, value.trackingMode) && value.type !== 'Livestock' &&
+    (value.trackingMode === undefined || (members(trackingModes, value.trackingMode) &&
+      (value.type !== 'Livestock' || (value.trackingMode === 'Individual' && object(value.livestock) && value.livestock.tracking === 'Group' &&
+        value.livestock.lifeStatus === 'Active')) &&
       (value.trackingMode === 'Quantity' || value.quantity === null) &&
       (value.trackingMode !== 'Quantity' || value.quantity === null || value.status === 'Not Applicable' ||
         (value.status === 'Owned') === (Number(value.quantity) > 0)))) &&
-    (value.collectionId === undefined || (text(value.collectionId) && value.trackingMode === undefined && value.type !== 'Livestock' &&
+    (value.collectionId === undefined || (text(value.collectionId) && value.trackingMode === undefined &&
       !value.catalog && (value.quantity === 0 || value.quantity === 1) && (value.status !== 'Owned' || value.quantity === 1))) &&
+    (value.origin === undefined || (object(value.origin) && text(value.origin.groupId) &&
+      members(originKinds, value.origin.kind) && !value.trackingMode && !value.catalog)) &&
+    (value.groupTransfers === undefined || (!value.trackingMode && !value.catalog && Array.isArray(value.groupTransfers) &&
+      value.groupTransfers.every(row => object(row) && (row.from === null || text(row.from)) &&
+        (row.to === null || text(row.to)) && row.from !== row.to && iso(row.at)))) &&
+    (value.acquiredOn === undefined || value.type !== 'Livestock' && validDate(value.acquiredOn)) &&
+    (value.type !== 'Livestock' || !(value.collectionId || value.origin || value.groupTransfers) ||
+      (object(value.livestock) && value.livestock.tracking === 'Individual')) &&
+    (!(value.origin || value.groupTransfers) || ((value.quantity === 0 || value.quantity === 1) &&
+      (value.status !== 'Owned' || value.quantity === 1))) &&
     (value.stockAdjustments === undefined || (Array.isArray(value.stockAdjustments) &&
       value.stockAdjustments.every(row => object(row) && text(row.id) && iso(row.at) &&
         (row.before === null || boundedInteger(row.before, 0, MAX_PURCHASE_VALUE)) &&
@@ -104,7 +116,8 @@ export function validSale(value: unknown): value is Sale {
 
 const optionalDate = (value: unknown) => value === '' || validDate(value)
 function validLivestockProfile(value: unknown) {
-  return object(value) && members(['Individual', 'Group'], value.tracking) && string(value.species) &&
+  return object(value) && (value.damId === undefined || text(value.damId)) &&
+    (value.sireId === undefined || text(value.sireId)) && members(['Individual', 'Group'], value.tracking) && string(value.species) &&
     string(value.breed) && members(sexes, value.sex) && optionalDate(value.birth) && typeof value.estimatedBirth === 'boolean' &&
     optionalDate(value.acquired) && members(acquisitions, value.acquisition) && string(value.tag) && members(lifeStatuses, value.lifeStatus)
 }
@@ -131,7 +144,7 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
 
 export function parseBackup(source: string, report?: (repairs: number) => void): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt, sportsCatalogApplied } = data
   if (sportsCatalogApplied !== undefined && typeof sportsCatalogApplied !== 'boolean') throw new Error('Invalid catalog reconciliation state.')
   const prefs = object(data.prefs) ? {
@@ -205,10 +218,24 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
     return item
   })
   const inventoryById = new Map(items.map(item => [item.id, item]))
-  for (const item of items) if (item.collectionId) {
-    const parent = inventoryById.get(item.collectionId)
-    if (parent?.trackingMode !== 'Individual' || parent.type !== item.type) throw new Error('The backup contains an invalid inventory unit relationship.')
+  for (const item of items) {
+    const groupIds = [item.collectionId, item.origin?.groupId, ...(item.groupTransfers ?? []).flatMap(row => [row.from, row.to])]
+    for (const id of groupIds) if (id) {
+      const parent = inventoryById.get(id)
+      if (parent?.trackingMode !== 'Individual' || parent.type !== item.type) {
+        throw new Error('The backup contains an invalid inventory unit relationship.')
+      }
+    }
+    if (item.origin && item.type !== 'Livestock' && item.origin.kind !== 'Acquisition batch') {
+      throw new Error('Equipment can only reference an acquisition batch.')
+    }
+    const transfers = item.groupTransfers
+    if (transfers?.length && (transfers.at(-1)?.to !== (item.collectionId ?? null) ||
+        transfers.some((row, index) => index > 0 && row.from !== transfers[index - 1].to))) {
+      throw new Error('The backup contains inconsistent management group history.')
+    }
   }
+  if (!validAncestry(inventoryById, items)) throw new Error('The backup contains invalid livestock ancestry references.')
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
   if (!livestockRecords.every(record => validLink(record.itemId) && (record.kind !== 'breeding' || validLink(record.partnerId)) &&
@@ -290,10 +317,14 @@ const csvCell = (value: unknown) => {
   return '"' + safe.replaceAll('"', '""') + '"'
 }
 export function csv(items: Item[], data: Data) {
-  const fields = [...Object.keys(newItem('', 'fields', '')), 'trackingMode', 'collectionId'] as (keyof Item)[]
+  const fields = [...Object.keys(newItem('', 'fields', '')), 'trackingMode', 'collectionId', 'acquiredOn'] as (keyof Item)[]
   const names = new Map(data.categories.map(category => [category.id, category.name]))
   const groups = new Map(data.subcategories.map(group => [group.id, group.name]))
-  return [['Category', 'Subcategory', ...fields], ...items.map(item => [names.get(item.categoryId), groups.get(item.subcategoryId ?? ''), ...fields.map(field => field === 'livestock' ? item.livestock && JSON.stringify(item.livestock) : item[field])])]
+  const itemNames = new Map(data.items.map(item => [item.id, item.name]))
+  return [['Category', 'Subcategory', 'Management group', 'Origin group', 'Origin type', ...fields], ...items.map(item =>
+    [names.get(item.categoryId), groups.get(item.subcategoryId ?? ''), itemNames.get(item.collectionId ?? ''),
+      itemNames.get(item.origin?.groupId ?? ''), item.origin?.kind,
+      ...fields.map(field => field === 'livestock' ? item.livestock && JSON.stringify(item.livestock) : item[field])])]
     .map(row => row.map(csvCell).join(',')).join('\r\n')
 }
 export function listText(items: Item[], data: Data, format?: 'purchases') {

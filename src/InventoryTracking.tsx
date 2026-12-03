@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useInventory } from './context'
-import { collectionBalances, currentQuantity, individualCollection, stockReasons, trackingMode, trackingModes, unitsNeeded,
+import { collectionBalances, currentQuantity, groupMember, individualCollection, stockReasons, trackingMode, trackingModes, unitsNeeded,
   type Item, type StockReason, type TrackingMode } from './model'
 import { db } from './storage'
 import { Field } from './ui'
@@ -34,9 +34,9 @@ export function InventoryTracking({ item, blocked, onEditing }: { item: Item; bl
       </li>)}</ul>
     </details>}
     {!editor && available && <div className="actions">
-      {!collection && !item.collectionId && <button className="secondary" disabled={blocked} onClick={() => open('tracking')}>Change tracking mode</button>}
-      {!collection && !item.collectionId && mode === 'Quantity' && <button className="secondary" disabled={blocked} onClick={() => open('stock')}>Adjust quantity</button>}
-      {!item.collectionId && item.desired !== null && (mode !== 'Quantity' || quantity !== null) && unitsNeeded(item, quantity) > 0 && <button className="secondary"
+      {!collection && !groupMember(item) && <button className="secondary" disabled={blocked} onClick={() => open('tracking')}>Change tracking mode</button>}
+      {!collection && !groupMember(item) && mode === 'Quantity' && <button className="secondary" disabled={blocked} onClick={() => open('stock')}>Adjust quantity</button>}
+      {!groupMember(item) && item.desired !== null && (mode !== 'Quantity' || quantity !== null) && unitsNeeded(item, quantity) > 0 && <button className="secondary"
         onClick={() => openTransactions({ mode: 'plan', itemId: item.id })}>Plan purchase for shortfall</button>}
     </div>}
     {editor && <TrackingEditor item={item} editor={editor} close={close} />}
