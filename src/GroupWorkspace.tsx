@@ -124,12 +124,15 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
 
 function PurposeEditor({ members, close, done }: { members: Item[]; close: () => void; done: () => void }) {
   const { run } = useInventory()
-  const [purpose, setPurpose] = useState<IntendedPurpose>(members[0]?.livestock?.purpose ?? 'Unassigned')
+  const [purpose, setPurpose] = useState<IntendedPurpose | ''>(() => {
+    const first = members[0]?.livestock?.purpose ?? 'Unassigned'
+    return members.every(member => (member.livestock?.purpose ?? 'Unassigned') === first) ? first : ''
+  })
   const [busy, setBusy] = useState(false)
   const draft = useFormDraft(undefined, busy)
   return <form className="panel" ref={draft.form} onSubmit={async event => {
     event.preventDefault()
-    if (busy) return
+    if (busy || !purpose) return
     setBusy(true)
     try {
       if (await run(() => db.assignLivestockPurpose(members, purpose), 'Intended purpose updated.')) {
@@ -142,11 +145,12 @@ function PurposeEditor({ members, close, done }: { members: Item[]; close: () =>
     <details><summary>Review selected animals</summary><ul className="plain-list">
       {members.map(member => <li key={member.id}>{member.name}</li>)}
     </ul></details>
-    <Field label="Intended purpose"><select value={purpose} onChange={event => setPurpose(event.target.value as IntendedPurpose)}>
+    <Field label="Intended purpose"><select value={purpose} onChange={event => setPurpose(event.target.value as IntendedPurpose | '')}>
+      <option value="" disabled>Choose a purpose</option>
       {intendedPurposes.map(value => <option key={value}>{value}</option>)}
     </select></Field>
     <div className="actions">
-      <button className="primary" disabled={busy || !members.length}>Save intended purpose</button>
+      <button className="primary" disabled={busy || !members.length || !purpose}>Save intended purpose</button>
       <button className="secondary" type="button" onClick={() => { if (allowDiscard()) close() }}>Cancel</button>
     </div>
   </form>
