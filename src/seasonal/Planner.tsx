@@ -143,6 +143,7 @@ function CustomTask({ initial, period, year, close }: { initial?: Recommendation
   const { data, run } = useInventory()
   const [itemId, setItem] = useState(initial?.itemId)
   const [busy, setBusy] = useState(false)
+  const [baseline] = useState(initial)
   const [id] = useState(() => initial?.id ?? 'custom:' + crypto.randomUUID())
   return <form className="panel" onSubmit={async event => {
     event.preventDefault()
@@ -156,7 +157,12 @@ function CustomTask({ initial, period, year, close }: { initial?: Recommendation
       actionable: values.has('actionable'), itemId, year: values.has('annual') ? undefined : initial?.year ?? year,
     }
     setBusy(true)
-    if (await run(() => db.updatePlanner(value => ({ ...value, custom: [...value.custom.filter(task => task.id !== id), item] })), 'Seasonal task saved.')) close()
+    if (await run(() => db.updatePlanner(value => {
+      if (JSON.stringify(value.custom.find(task => task.id === id)) !== JSON.stringify(baseline)) {
+        throw new Error('This seasonal task changed or was removed elsewhere. Reopen it before saving.')
+      }
+      return { ...value, custom: [...value.custom.filter(task => task.id !== id), item] }
+    }), 'Seasonal task saved.')) close()
     else setBusy(false)
   }}>
     <h2>{initial ? 'Edit seasonal task' : 'Add seasonal task'}</h2>

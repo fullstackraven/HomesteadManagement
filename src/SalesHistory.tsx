@@ -111,7 +111,7 @@ export function SaleDetails({ record, close }: { record: Sale; close: (saved?: S
     </> : <div className="actions">
       <button className="secondary" onClick={() => edit(true)}>Edit sale</button>
       {item && <button className="secondary" onClick={() => openItem(item)}>Open inventory item</button>}
-      {item && !item.archived && item.quantity === 0 && <button className="secondary" onClick={() => void run(() => db.patchItem(item.id, { archived: true }), 'Item archived.')}>Archive sold-out item</button>}
+      {item && !item.archived && item.quantity === 0 && <button className="secondary" onClick={() => void run(() => db.changeItem(item, 'toggle-archived'), 'Item archived.')}>Archive sold-out item</button>}
       <button className="secondary" onClick={() => remove(true)}>Delete sale</button>
       <button className="secondary" onClick={() => close()}>Close</button>
     </div>}

@@ -6,8 +6,8 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { calendarAttention, calendarEntries, monthCells, monthDate } from '../src/calendar'
 import { actionableOccurrences, occurrences, occurrenceAt } from '../src/recurrence'
-import { backup, csv, parseBackup, validDate } from '../src/backup'
-import { addDays, coverage, dueStatus, initialData, knownTotal, shopping, unitsNeeded, type LegacyEvent, type ManualEvent, type Service } from '../src/model'
+import { backup, csv, parseBackup, prepareDeletionRecovery, validatedBackup, validDate } from '../src/backup'
+import { addDays, coverage, dueStatus, initialData, knownTotal, newItem, shopping, unitsNeeded, type LegacyEvent, type ManualEvent, type Service } from '../src/model'
 import { InventoryDatabase } from '../src/storage'
 import { actualCents, extendedCents, plannedCents, spending } from '../src/purchaseLedger'
 import { finance } from '../src/sales'
@@ -74,7 +74,7 @@ describe('IndexedDB and exports', () => {
     await Promise.all([first.initialize(), first.initialize()])
     const [removed, retained] = (await first.read()).items
     await first.removeItem(removed)
-    await first.patchItem(retained.id, { status: 'Owned', quantity: 4, notes: 'Test only' })
+    await first.editItem({ ...retained, status: 'Owned', quantity: 4, notes: 'Test only' }, retained)
     first.close()
     const reopened = database(first.name)
     await reopened.initialize()
@@ -100,9 +100,9 @@ describe('IndexedDB and exports', () => {
     const db = database()
     await db.initialize()
     const [source, target] = (await db.read()).items
-    await db.saveItem({ ...source, notes: 'Spare in shed', quantity: 3, status: 'Owned', plannedPurchase: true, desired: 5 },
+    await db.editItem({ ...source, notes: 'Spare in shed', quantity: 3, status: 'Owned', plannedPurchase: true, desired: 5 }, source,
       { id: 'merged-service', itemId: source.id, date: '2026-11-28', notes: '', cost: null, hours: null })
-    await db.patchItem(target.id, { quantity: 2, notes: 'Keep this note' })
+    await db.editItem({ ...target, quantity: 2, notes: 'Keep this note' }, target)
     await db.mergeItems(source.id, target.id)
     expect(await db.items.get(source.id)).toMatchObject({ archived: true, quantity: 3, plannedPurchase: false })
     expect(await db.items.get(target.id)).toMatchObject({ status: 'Owned', quantity: 2, desired: 5, plannedPurchase: true, notes: 'Keep this note\n\nFrom ABC fire extinguishers:\nSpare in shed' })
@@ -113,7 +113,7 @@ describe('IndexedDB and exports', () => {
     await db.initialize()
     const [item, removed] = (await db.read()).items
     const service: Service = { id: 'service-1', itemId: item.id, date: '2026-11-28', notes: 'Inspection', cost: 12, hours: 35 }
-    await db.saveItem({ ...item, archived: true, plannedPurchase: true, nextService: '2026-12-28', interval: 30, purchasePrice: 42, quantity: 2 }, service)
+    await db.editItem({ ...item, archived: true, plannedPurchase: true, nextService: '2026-12-28', interval: 30, purchasePrice: 42, quantity: 2 }, item, service)
     await db.removeItem(removed)
     await db.preferences({ appearance: 'Dark', expanded: ['category-2'] })
     const data = await db.read()
@@ -189,7 +189,7 @@ it('records a partial purchase and clears intent only once the target is reached
   const db = database()
   await db.initialize()
   const [item] = (await db.read()).items
-  await db.patchItem(item.id, { desired: 5, quantity: 1, plannedPurchase: true, purchasePrice: 12 })
+  await db.editItem({ ...item, desired: 5, quantity: 1, plannedPurchase: true, purchasePrice: 12 }, item)
   await db.recordPurchase({ item, create: false }, { quantity: 2, date: '2025-01-01', price: 10, retailer: '', notes: '' }, true)
   expect(await db.items.get(item.id)).toMatchObject({ plannedPurchase: true, status: 'Owned', quantity: 3, purchasePrice: 10 })
   await expect(db.recordPurchase({ item, create: false }, { quantity: 0, date: '2025-01-01', price: 10, retailer: '', notes: '' }, true)).rejects.toThrow(/valid quantity/)
@@ -359,8 +359,8 @@ it('preserves purchases and service history across merge, archive, deletion and 
   const db = database()
   await db.initialize()
   const [source, target] = (await db.read()).items
-  await db.saveItem({ ...source, plannedPurchase: true, desired: 4, purchaseDate: '2025-01-01', purchasePrice: 40,
-    quantity: 1, interval: 15, nextService: '2025-04-08', lastService: '2025-02-10' })
+  await db.editItem({ ...source, plannedPurchase: true, desired: 4, purchaseDate: '2025-01-01', purchasePrice: 40,
+    quantity: 1, interval: 15, nextService: '2025-04-08', lastService: '2025-02-10' }, source)
   await db.recordPurchase({ item: source, create: false }, { quantity: 1, date: '2025-01-15', price: 30, retailer: '', notes: '' }, true)
   await db.saveEvent({ ...manual, itemId: source.id, recurrence: null })
   await db.completeService(source.id, '2025-04-08', {
@@ -370,17 +370,17 @@ it('preserves purchases and service history across merge, archive, deletion and 
   expect((await count()).filter(entry => entry.type === 'Purchase').map(entry => entry.date)).toEqual(['2025-01-01', '2025-01-15'])
   expect((await count()).filter(entry => entry.source === 'service')).toHaveLength(2)
   expect((await count()).find(entry => entry.source === 'scheduled')?.date).toBe('2025-04-23')
-  await db.patchItem(source.id, { archived: true })
+  await db.changeItem((await db.items.get(source.id))!, 'toggle-archived')
   expect((await count()).some(entry => entry.source === 'scheduled')).toBe(false)
   expect((await count()).filter(entry => entry.done)).toHaveLength(4)
-  await db.patchItem(source.id, { archived: false })
-  await db.saveItem({ ...target, purchaseDate: '2025-01-20', purchasePrice: 60 })
+  await db.changeItem((await db.items.get(source.id))!, 'toggle-archived')
+  await db.editItem({ ...target, purchaseDate: '2025-01-20', purchasePrice: 60 }, target)
   await db.mergeItems(source.id, target.id)
   const merged = await db.read()
   expect(calendarEntries(merged, historicalRange).some(entry => entry.itemId === source.id)).toBe(false)
   expect(calendarEntries(merged, historicalRange).filter(entry => entry.type === 'Purchase')).toHaveLength(3)
   expect(merged.events[0].itemId).toBe(target.id)
-  await db.removeItem(target)
+  await db.removeItem((await db.items.get(target.id))!)
   const detached = await db.read()
   expect(calendarEntries(detached, historicalRange).filter(entry => entry.done)).toHaveLength(5)
   expect(detached.events[0].itemId).toBeNull()
@@ -464,7 +464,7 @@ it('uses a transaction ledger for partial purchases, date corrections and explic
   expect(await db.items.get(item.id)).toMatchObject({ purchasePrice: 24, quantity: 10, plannedPurchase: true })
   await db.editPurchase(historical.id, { ...fields, quantity: 3, date: '2025-01-02' })
   expect(await db.items.get(item.id)).toMatchObject({ quantity: 10, purchasePrice: 24 })
-  await db.saveItem({ ...(await db.items.get(item.id))!, purchasePrice: 25 })
+  await db.editItem({ ...(await db.items.get(item.id))!, purchasePrice: 25 }, (await db.items.get(item.id))!)
   expect((await db.purchases.get(second.id))?.price).toBe(25)
   expect((await db.purchases.get(first.id))?.price).toBe(20)
   expect(await db.purchases.count()).toBe(3)
@@ -520,7 +520,7 @@ it('records authoritative standalone and stock-adjusting sales with atomic corre
   try {
     await db.initialize()
     const item = (await db.read()).items[0]
-    await db.patchItem(item.id, { quantity: 6, status: 'Owned' })
+    await db.editItem({ ...item, quantity: 6, status: 'Owned' }, item)
     const fields = { itemId: item.id, itemName: item.name, itemType: 'Equipment & assets',
       date: '2025-11-19', price: 100, quantity: 2, buyer: '', notes: '', adjusted: true }
     const sale = await db.saveSale('sale', fields)
@@ -528,14 +528,14 @@ it('records authoritative standalone and stock-adjusting sales with atomic corre
     await expect(db.saveSale('sale', fields)).rejects.toThrow(/changed/)
     await expect(db.saveSale('sale', { ...fields, quantity: 7 }, sale.modified)).rejects.toThrow(/stock/)
     expect((await db.sales.get('sale'))?.quantity).toBe(2)
-    await db.patchItem(item.id, { quantity: 5 })
+    await db.editItem({ ...(await db.items.get(item.id))!, quantity: 5 }, (await db.items.get(item.id))!)
     const edited = await db.saveSale('sale', { ...fields, quantity: 3 }, sale.modified)
     expect((await db.items.get(item.id))?.quantity).toBe(4)
     await db.removeSale(edited, true)
     expect((await db.items.get(item.id))?.quantity).toBe(7)
     await db.saveSale('history', { ...fields, adjusted: false, quantity: 12, price: 100 })
     await db.saveSale('standalone', { ...fields, itemId: null, itemName: 'Eggs', quantity: 1, price: null, adjusted: false })
-    await db.removeItem(item)
+    await db.removeItem((await db.items.get(item.id))!)
     const state = await db.read()
     expect(state.sales).toHaveLength(2)
     expect(state.sales.every(record => record.itemId === null)).toBe(true)
@@ -609,4 +609,149 @@ it('includes sports inventory in coverage while excluding archived and inapplica
   reviewed[144] = { ...reviewed[144], status: 'Not Applicable' }
   reviewed[145] = { ...reviewed[145], archived: true }
   expect(coverage([...base, ...reviewed]).total).toBe(676)
+})
+
+it('rejects stale item edits across connections, deletion and replacement', async () => {
+  const first = database()
+  await first.initialize()
+  const second = new InventoryDatabase(first.name)
+  try {
+    const [item, removed] = (await first.read()).items
+    const [other] = (await second.read()).items
+    await second.editItem({ ...other, notes: 'Newer note', quantity: 3, status: 'Owned' }, other)
+    await expect(first.editItem({ ...item, brand: 'Independent edit' }, item)).rejects.toThrow(/changed elsewhere/)
+    await expect(first.editItem({ ...item, notes: 'Old edit' }, item)).rejects.toThrow(/changed elsewhere/)
+    await expect(first.changeItem(item, 'toggle-owned')).rejects.toThrow(/changed elsewhere/)
+    expect(await first.items.get(item.id)).toMatchObject({ notes: 'Newer note', quantity: 3, status: 'Owned' })
+
+    const group = await second.saveSubcategory(item.categoryId, 'Assigned group')
+    const fresh = (await first.read()).items.find(value => value.id === item.id)!
+    await second.assignSubcategory(item.id, group.id)
+    await expect(first.editItem({ ...fresh, brand: 'stale' }, fresh)).rejects.toThrow(/changed elsewhere/)
+    await expect(first.assignSubcategory(item.id, null, fresh)).rejects.toThrow(/changed elsewhere/)
+    const custom = { ...newItem(item.categoryId), name: 'Custom equipment' }
+    await first.createItem(custom)
+    await first.removeItem((await first.items.get(custom.id))!)
+    await expect(first.editItem({ ...custom, notes: 'stale' }, custom)).rejects.toThrow(/deleted elsewhere/)
+    await first.removeItem(removed)
+    await expect(first.editItem({ ...removed, notes: 'stale' }, removed)).rejects.toThrow(/deleted elsewhere/)
+    await expect(first.createItem(removed)).rejects.toThrow(/deleted default/)
+    const committed = await first.read()
+    expect(committed.deletedDefaults).toContain(removed.id)
+    expect(committed.items.some(value => value.id === removed.id || value.id === custom.id)).toBe(false)
+    await second.replace(parseBackup(validatedBackup(committed)))
+    const beforeRestore = committed.items.find(value => value.id === item.id)!
+    await expect(first.editItem({ ...beforeRestore, brand: 'stale after restore' }, beforeRestore)).rejects.toThrow(/restored or reset/)
+    expect(parseBackup(validatedBackup(await first.read())).deletedDefaults).toContain(removed.id)
+  } finally {
+    second.close()
+  }
+})
+
+it('preserves contradictory source data and repairs only confirmed default markers', async () => {
+  const db = database()
+  await db.initialize()
+  const [item, deleted] = (await db.read()).items
+  await db.removeItem(deleted)
+  await db.recordPurchase({ item, create: false }, { date: '2025-01-01', quantity: 1, price: 12, retailer: '', notes: '' }, false)
+  await db.meta.update('inventory', { deletedDefaults: [deleted.id, item.id] })
+  const before = await db.read()
+  expect(() => validatedBackup(before)).toThrow(/diagnostic export/)
+  const raw = JSON.stringify(backup(before))
+  expect(() => parseBackup(raw)).toThrow()
+  const preview = prepareDeletionRecovery(raw)!
+  expect(preview.conflicts).toEqual([{ id: item.id, name: item.name }])
+  expect(preview.data.deletedDefaults).toEqual([deleted.id])
+  await expect(db.repairDeletionConflicts([deleted.id])).rejects.toThrow(/changed/)
+  expect(await db.read()).toEqual(before)
+  await db.repairDeletionConflicts([item.id])
+  expect((await db.recovery.get('integrity'))?.data).toEqual(before)
+  const after = parseBackup(validatedBackup(await db.read()))
+  expect(after.items).toEqual(before.items)
+  expect(after.purchases).toEqual(before.purchases)
+  expect(after.deletedDefaults).toEqual([deleted.id])
+})
+
+it('rolls back a failed replacement after writing the recovery snapshot', async () => {
+  const db = database()
+  await db.initialize()
+  const before = await db.read()
+  const next = { ...before, items: before.items.map((item, index) => index ? item : { ...item, name: 'Replacement' }) }
+  const rejectReplacement = () => { throw new Error('Simulated storage failure') }
+  db.items.hook('creating', rejectReplacement)
+  try {
+    await expect(db.replace(next)).rejects.toThrow(/Simulated storage failure/)
+  } finally {
+    db.items.hook('creating').unsubscribe(rejectReplacement)
+  }
+  expect(await db.read()).toEqual(before)
+  expect(await db.recovery.get('latest')).toBeUndefined()
+})
+
+it.each(['scheduled', 'completion'] as const)('rejects stale %s recurrence edits and destructive actions', async basis => {
+  const first = database()
+  await first.initialize()
+  const second = new InventoryDatabase(first.name)
+  const series = { ...manual, recurrence: { ...manual.recurrence!, basis } }
+  try {
+    await first.saveEvent(series)
+    const stale = (await first.events.get(series.id))!
+    const draft = { ...stale, title: 'Stale editor' }
+    if (basis === 'completion') await second.completeEvent(series.id, 0, '2024-02-05')
+    else await second.editEvent(series.id, 1, 'one', { ...stale, title: 'Moved', date: '2024-02-20' }, stale)
+    const committed = await second.events.get(series.id)
+    for (const scope of ['one', 'future', 'series'] as const) {
+      await expect(first.editEvent(series.id, 1, scope, draft, stale)).rejects.toThrow(/changed elsewhere/)
+      await expect(first.removeEvent(series.id, 1, scope, false, stale)).rejects.toThrow(/changed elsewhere/)
+    }
+    await expect(first.removeEvent(series.id, 1, 'one', true, stale)).rejects.toThrow(/changed elsewhere/)
+    expect(await first.events.get(series.id)).toEqual(committed)
+    if (basis === 'completion') expect(occurrenceAt(committed!, 0)?.status).toBe('completed')
+    else expect(occurrenceAt(committed!, 1)?.event.date).toBe('2024-02-20')
+  } finally { second.close() }
+})
+
+it('reads only committed backup data while a stock edit succeeds or rolls back', async () => {
+  const db = database()
+  await db.initialize()
+  const [item] = (await db.read()).items
+  for (const commit of [true, false]) {
+    const save = db.transaction('rw', db.items, async () => {
+      await db.items.update(item.id, { status: commit ? 'Owned' : 'Needed' })
+      if (!commit) throw new Error('Stock write rejected')
+    })
+    const result = save.then(() => true, () => false)
+    const snapshot = parseBackup(validatedBackup(await db.read()))
+    expect(await result).toBe(commit)
+    expect(snapshot.items.find(value => value.id === item.id)?.status).toBe('Owned')
+  }
+})
+
+it('rejects stale purchase and category names without overwriting newer changes', async () => {
+  const db = database()
+  await db.initialize()
+  const data = await db.read()
+  const [item] = data.items
+  const category = data.categories.find(value => value.id === item.categoryId)!
+  const group = await db.saveSubcategory(category.id, 'Initial group')
+  await db.saveCategory('Newer list name', category.id, false, category.name)
+  await expect(db.saveCategory('Stale list name', category.id, false, category.name)).rejects.toThrow(/renamed elsewhere/)
+  await db.saveSubcategory(category.id, 'Newer group name', group.id, group.name)
+  await expect(db.saveSubcategory(category.id, 'Stale group name', group.id, group.name)).rejects.toThrow(/renamed elsewhere/)
+
+  const fields = { date: '2025-01-01', quantity: 1, price: 12, retailer: '', notes: '' }
+  const record = await db.recordPurchase({ item, create: false }, fields, false)
+  await db.editPurchase(record.id, { ...fields, notes: 'Newer ledger note' }, undefined, record)
+  await expect(db.editPurchase(record.id, { ...fields, price: 16 }, undefined, record)).rejects.toThrow(/changed elsewhere/)
+  await expect(db.deletePurchase(record.id, undefined, record)).rejects.toThrow(/changed elsewhere/)
+  expect(await db.purchases.get(record.id)).toMatchObject({ notes: 'Newer ledger note', price: 12 })
+})
+
+it('rejects an item editor opened before replacing data with the default catalog', async () => {
+  const db = database()
+  await db.initialize()
+  const [item] = (await db.read()).items
+  await db.replace(initialData())
+  await expect(db.editItem({ ...item, name: 'Stale name' }, item)).rejects.toThrow(/restored or reset/)
+  expect((await db.items.get(item.id))?.name).toBe(item.name)
 })

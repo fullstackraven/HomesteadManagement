@@ -27,7 +27,7 @@ export function QuickAdd({ categoryId, onAdd, cancel }: {
       quantity: quantity ? Number(quantity) : type === 'Livestock' ? 0 : null,
     }
     setBusy(true)
-    try { if (await run(() => db.saveItem(item), 'Equipment added.')) onAdd(item) }
+    try { if (await run(() => db.createItem(item), 'Equipment added.')) onAdd(item) }
     finally { setBusy(false) }
   }}>
     <Field label={type === 'Equipment & assets' ? 'Equipment name' : 'Item name'}><input name="name" required /></Field>

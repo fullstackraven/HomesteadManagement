@@ -15,7 +15,7 @@ import { CategoryOrder } from './CategoryOrder'
 
 export type InventoryFocus = { review?: boolean; status?: Status | 'Active'; livestock?: boolean }
 export function Inventory({ focus }: { focus: InventoryFocus }) {
-  const { data, preferences, run, toggleOwnership, openItem, openTransactions, copy, exportCsv } = useInventory()
+  const { data, preferences, run, toggleOwnership, ownershipPending, openItem, openTransactions, copy, exportCsv } = useInventory()
   const { prefs, items, categories, subcategories } = data
   const [editing, setEditing] = useState(false)
   const editButton = useRef<HTMLButtonElement>(null)
@@ -179,7 +179,7 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
         else if (confirm('Delete this empty list?')) void run(() => db.removeCategory(category.id), 'List removed.')
       }
       const renderRows = (rows: Item[]) => rows.length > 0 && <ul className="equipment-list">{rows.map(item => <Fragment key={item.id}>
-        <Row item={item} onOpen={() => openItem(item)} onToggle={() => void toggleOwnership(item)}
+        <Row item={item} pending={ownershipPending(item.id)} onOpen={() => openItem(item)} onToggle={() => void toggleOwnership(item)}
           actions={(children.length > 0 || item.status === 'Owned' || item.type === 'Livestock') && <ContextMenu label={'Item actions for ' + item.name}
             open={itemMenu === item.id} change={value => { setItemMenu(value ? item.id : ''); setListMenu(''); setSwipe(''); setMenu(false) }}>
             <button role="menuitem" onClick={() => openItem(item)}>Open details</button>

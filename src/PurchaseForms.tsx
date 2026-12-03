@@ -72,10 +72,11 @@ export function StockReconciliation({ item, enabled, setEnabled }: { item?: Item
   </>
 }
 
-export function PurchaseRecordForm({ item: initial, transaction, fixed = false, close }: {
+export function PurchaseRecordForm({ item: initial, transaction: currentTransaction, fixed = false, close }: {
   item?: Item; transaction?: PurchaseTransaction; fixed?: boolean; close: (saved?: PurchaseTransaction) => void
 }) {
   const { run } = useInventory()
+  const [transaction] = useState(currentTransaction)
   const [item, pick] = useState(initial)
   const [create, setCreate] = useState(false)
   const [add, setAdd] = useState(() => initial?.status !== 'Owned' && !initial?.quantity)
@@ -97,7 +98,7 @@ export function PurchaseRecordForm({ item: initial, transaction, fixed = false, 
     try {
       let saved: PurchaseTransaction | undefined
       if (await run(async () => {
-        saved = transaction ? await db.editPurchase(transaction.id, values, reconcile ? Number(fields.get('stock')) : undefined) :
+        saved = transaction ? await db.editPurchase(transaction.id, values, reconcile ? Number(fields.get('stock')) : undefined, transaction, item) :
           await db.recordPurchase({ item: selected, create }, values, added, optionalNumber(fields.get('priorStock')) ?? undefined)
       }, transaction ? 'Purchase updated.' : 'Purchase recorded.') && saved) close(saved)
     } finally { setBusy(false) }
