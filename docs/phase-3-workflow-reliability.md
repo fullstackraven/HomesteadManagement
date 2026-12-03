@@ -48,3 +48,10 @@ The clean baseline passed 51 unit tests and separately passed all 47 Chromium te
 ### Browser coverage limits
 
 The WebKit browser download completed, but the host lacks its GTK, Graphene, HarfBuzz ICU, Manette, Hyphen and GLES runtime libraries. Chromium was used for desktop and narrow-screen workflows, including both themes. The discard prompt uses the browser’s native confirmation, so the browser controls its button text and visual presentation.
+
+### Interface evidence
+
+- [Standalone group treatment form](phase-3/group-treatment-mobile.png)
+- [Calendar occurrence skipped from the Planner](phase-3/linked-calendar-skip-mobile.png)
+- [Calendar draft after canceling navigation](phase-3/calendar-unsaved-draft.png)
+- [Calendar editor in light mode](phase-3/calendar-editor-light.png) and [dark mode](phase-3/calendar-editor-dark.png)
