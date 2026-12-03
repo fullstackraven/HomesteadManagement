@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { useInventory } from './context'
 import { numberedNames } from './inventoryGroups'
-import { activeLivestock, livestockTitle } from './livestock'
+import { activeLivestock, activePurposeCounts, intendedPurposes, livestockTitle, type IntendedPurpose } from './livestock'
 import { previewLivestockConversion } from './livestockConversion'
 import { individualCollection, localDate, originKinds, type GroupOrigin, type Item } from './model'
 import { db } from './storage'
@@ -17,7 +17,7 @@ const active = (item: Item) => item.type === 'Livestock' ? activeLivestock(item)
 
 export function GroupWorkspace({ item, back }: { item: Item; back: () => void }) {
   const { data, run, openItem } = useInventory()
-  const [panel, setPanel] = useState<'batch' | 'convert'>()
+  const [panel, setPanel] = useState<'batch' | 'convert' | 'purpose'>()
   const [search, setSearch] = useState('')
   const [history, showHistory] = useState(false)
   const [selection, setSelection] = useState<Item[]>([])
@@ -28,6 +28,7 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
   const [limit, setLimit] = useState(50)
   const converted = individualCollection(item)
   const managed = data.items.filter(unit => unit.collectionId === item.id)
+  const purposes = activePurposeCounts(managed)
   const historical = data.items.filter(unit => unit.collectionId === item.id || unit.origin?.groupId === item.id ||
     unit.groupTransfers?.some(change => change.from === item.id || change.to === item.id))
   const members = (history ? historical : managed).filter(unit =>
@@ -45,14 +46,19 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
   }
   return <>
     <button className="text-button" onClick={leave}><ArrowLeft size={18} /> {panel ? 'Back to group' : 'Back to profile'}</button>
-    <h1>{panel === 'convert' ? 'Convert livestock group' : panel === 'batch' ? 'Add individuals' : item.name}</h1>
-    {panel ? <BatchEditor item={item} convert={panel === 'convert'} close={() => setPanel(undefined)} /> :
+    <h1>{panel === 'convert' ? 'Convert livestock group' : panel === 'batch' ? 'Add individuals' : panel === 'purpose' ? 'Assign intended purpose' : item.name}</h1>
+    {panel === 'purpose' ? <PurposeEditor members={selection} close={() => setPanel(undefined)} done={() => {
+      setSelection([]); setSelecting(false); setDestination(''); setPanel(undefined)
+    }} /> : panel ? <BatchEditor item={item} convert={panel === 'convert'} close={() => setPanel(undefined)} /> :
       <section className="panel">
         <p>{converted ? 'Individual tracking' : item.type === 'Livestock' ? 'Quantity tracking' : 'Equipment collection'} · {
           converted ? managed.filter(active).length : item.quantity ?? 'Unknown'} active</p>
         {converted && <p>{historical.length} current or historical members</p>}
         {converted && item.type === 'Livestock' && <p className="muted">{[...new Set(historical.map(unit => unit.livestock?.lifeStatus))]
           .map(status => historical.filter(unit => unit.livestock?.lifeStatus === status).length + ' ' + status?.toLowerCase()).join(' · ')}</p>}
+        {converted && item.type === 'Livestock' && purposes.size > 0 && <p className="muted">
+          {intendedPurposes.flatMap(purpose => purposes.has(purpose) ? [`${purpose} ${purposes.get(purpose)}`] : []).join(' · ')}
+        </p>}
         {converted && item.location && <p>{item.location}</p>}
         {!!(groupRecords.length || groupServices.length) && <details>
           <summary>Group history · {groupRecords.length + groupServices.length} records</summary>
@@ -84,12 +90,14 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
           {!members.length && <p className="muted">No members match.</p>}
           <ul className="plain-list">{members.slice(0, limit).map(member => <li key={member.id} className="line">
             <button className="text-button" onClick={() => openItem(member)}>{member.name}</button>
-            <small>{member.archived ? 'Archived' : member.livestock?.lifeStatus ?? member.status}{member.collectionId !== item.id && ' · Former member'}</small>
+            <small>{member.archived ? 'Archived' : member.livestock?.lifeStatus ?? member.status}{member.collectionId !== item.id && ' · Former member'}{member.livestock?.purpose && ' · ' + member.livestock.purpose}</small>
             {selecting && <input type="checkbox" aria-label={'Select ' + member.name}
               checked={selection.some(unit => unit.id === member.id)} disabled={busy || member.collectionId !== item.id || !active(member)}
               onChange={event => setSelection(event.target.checked ? [...selection, member] : selection.filter(unit => unit.id !== member.id))} />}
           </li>)}</ul>
           {members.length > limit && <button className="secondary" onClick={() => setLimit(limit + 50)}>Show more members</button>}
+          {!!selection.length && item.type === 'Livestock' && <button className="secondary" disabled={busy}
+            onClick={() => { if (allowDiscard()) { setDestination(''); setPanel('purpose') } }}>Assign intended purpose</button>}
           {!!selection.length && <form ref={transferDraft.form} onSubmit={async event => {
             event.preventDefault()
             if (busy || !destination) return
@@ -112,6 +120,40 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
         </>}
       </section>}
   </>
+}
+
+function PurposeEditor({ members, close, done }: { members: Item[]; close: () => void; done: () => void }) {
+  const { run } = useInventory()
+  const [purpose, setPurpose] = useState<IntendedPurpose | ''>(() => {
+    const first = members[0]?.livestock?.purpose ?? 'Unassigned'
+    return members.every(member => (member.livestock?.purpose ?? 'Unassigned') === first) ? first : ''
+  })
+  const [busy, setBusy] = useState(false)
+  const draft = useFormDraft(undefined, busy)
+  return <form className="panel" ref={draft.form} onSubmit={async event => {
+    event.preventDefault()
+    if (busy || !purpose) return
+    setBusy(true)
+    try {
+      if (await run(() => db.assignLivestockPurpose(members, purpose), 'Intended purpose updated.')) {
+        draft.commit()
+        done()
+      }
+    } finally { setBusy(false) }
+  }}>
+    <p>{members.length} selected {members.length === 1 ? 'animal' : 'animals'}. Each animal stays active.</p>
+    <details><summary>Review selected animals</summary><ul className="plain-list">
+      {members.map(member => <li key={member.id}>{member.name}</li>)}
+    </ul></details>
+    <Field label="Intended purpose"><select value={purpose} onChange={event => setPurpose(event.target.value as IntendedPurpose | '')}>
+      <option value="" disabled>Choose a purpose</option>
+      {intendedPurposes.map(value => <option key={value}>{value}</option>)}
+    </select></Field>
+    <div className="actions">
+      <button className="primary" disabled={busy || !members.length || !purpose}>Save intended purpose</button>
+      <button className="secondary" type="button" onClick={() => { if (allowDiscard()) close() }}>Cancel</button>
+    </div>
+  </form>
 }
 
 export function MemberManagement({ item, blocked, onEditing }: { item: Item; blocked: boolean; onEditing: (open: boolean) => void }) {

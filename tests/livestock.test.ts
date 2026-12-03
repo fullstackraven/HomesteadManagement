@@ -534,3 +534,45 @@ it('adds independently identified equipment to an empty group without creating a
     expect(inventoryMetrics(state.items).physicalUnits.get('Units')).toBe(1)
   } finally { await db.delete() }
 })
+
+it('assigns purpose to a twelve-member litter atomically without recording any departures or spending', async () => {
+  const { activePurposeCounts } = await import('../src/livestock')
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const initial = await db.read()
+    const origin: import('../src/model').Item = { ...newItem(initial.categories[0].id), name: 'Synthetic litter', type: 'Livestock',
+      quantity: 0, livestock: { ...livestockDefaults, tracking: 'Group', species: 'Pig' } }
+    await db.createItem(origin)
+    await db.convertLivestockGroup((await db.read()).items.find(item => item.id === origin.id)!, [])
+    const group = (await db.read()).items.find(item => item.id === origin.id)!
+    await db.addInventoryUnits({ group, origin: { groupId: group.id, kind: 'Birth litter' },
+      members: Array.from({ length: 12 }, (_, i) => ({ id: randomUUID(), name: 'Piglet ' + (i + 1) })) })
+    const members = () => db.items.filter(item => item.collectionId === group.id).toArray()
+    const selection = await members()
+    await db.editItem({ ...selection[1], notes: 'Concurrent edit' }, selection[1])
+    await expect(db.assignLivestockPurpose(selection.slice(0, 8), 'For sale')).rejects.toThrow(/changed elsewhere/)
+    expect(activePurposeCounts(await members()).get('Unassigned')).toBe(12)
+    const current = await members()
+    await expect(db.assignLivestockPurpose([current[0], current[0]], 'For sale')).rejects.toThrow(/Choose individual animals/)
+    await db.assignLivestockPurpose(current.slice(0, 8), 'For sale')
+    await db.assignLivestockPurpose(current.slice(8, 10), 'Breeding')
+    await db.assignLivestockPurpose(current.slice(10), 'Processing')
+    expect(Object.fromEntries(activePurposeCounts(await members()))).toEqual({ 'For sale': 8, Breeding: 2, Processing: 2 })
+    const soldLater = (await members()).find(item => item.livestock?.purpose === 'For sale')!
+    await db.assignLivestockPurpose([soldLater], 'Unassigned')
+    expect(activePurposeCounts(await members()).get('Unassigned')).toBe(1)
+    const data = await db.read()
+    expect(livestockTotals(data.items).animals).toBe(12)
+    expect(data.items.filter(item => item.origin?.groupId === origin.id)).toHaveLength(12)
+    expect(data.sales).toEqual([])
+    expect(data.purchases).toEqual([])
+    expect(data.livestockRecords).toEqual([])
+    expect(parseBackup(JSON.stringify(backup(data)))).toEqual(data)
+    const legacy = { ...backup(initial), schemaVersion: 14 }
+    expect(parseBackup(JSON.stringify(legacy))).toEqual(initial)
+    const malformed = { ...data, items: data.items.map(item => item.id === soldLater.id
+      ? { ...item, livestock: { ...item.livestock!, purpose: 'Departed' } } : item) }
+    expect(() => parseBackup(JSON.stringify(backup(malformed as typeof data)))).toThrow(/invalid or incomplete/)
+  } finally { await db.delete() }
+})

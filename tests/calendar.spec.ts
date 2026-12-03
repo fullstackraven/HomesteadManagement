@@ -138,7 +138,7 @@ test('equipment purchases and service sources stay synchronized with Calendar', 
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Export JSON backup' }).click()
   const backup = JSON.parse(await readFile((await (await download).path())!, 'utf8'))
-  expect(backup.schemaVersion).toBe(14)
+  expect(backup.schemaVersion).toBe(15)
   expect(backup.purchases).toEqual(expect.arrayContaining([
     expect.objectContaining({ date: '2026-11-27', price: 28, quantity: null }),
     expect.objectContaining({ date: '2026-11-26', price: 35, quantity: 1 }),
