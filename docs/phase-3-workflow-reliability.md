@@ -40,3 +40,11 @@ Drafts are held in memory. Native unload prompts depend on browser policy and us
 - The first baseline browser run had two page-loading failures while a production build was replacing the preview assets. The baseline was also built separately to supply the actual previous worker and assets for the update regression.
 - TypeScript strict and unused-code checks run as part of the production build. The existing Vite bundle size advisory remains.
 - Targeted tests use synthetic treatment records, a legacy Planner conflict, and a Calendar draft. They cover treatment rollback, repeated submissions, association and reopening, backup validation, explicit synchronization and canceled or confirmed dock navigation.
+
+### Baseline observations
+
+The clean baseline passed 51 unit tests and separately passed all 47 Chromium tests. On that build, isolated synthetic fixtures reproduced a completed livestock reminder with no health history and a skipped annual Planner row with a still-pending linked Calendar occurrence. A production Chromium reproduction also confirmed that dock navigation dropped the modified name without prompting.
+
+### Browser coverage limits
+
+The WebKit browser download completed, but the host lacks its GTK, Graphene, HarfBuzz ICU, Manette, Hyphen and GLES runtime libraries. Chromium was used for desktop and narrow-screen workflows, including both themes. The discard prompt uses the browser’s native confirmation, so the browser controls its button text and visual presentation.

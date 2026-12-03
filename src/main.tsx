@@ -24,7 +24,7 @@ const route = () => location.hash.toLowerCase() === plannerHash ? 'Calendar' : l
 
 function App() {
   const acceptedHash = useRef(location.hash)
-  const routePosition = useRef(0)
+  const routePosition = useRef<number>(history.state?.homesteadRoute ?? 0)
   const [seasonal, setSeasonal] = useState(() => location.hash.toLowerCase() === plannerHash)
   const [plannerVisited, setPlannerVisited] = useState(seasonal)
   const [calendarDate, selectCalendarDate] = useState(localDate)
@@ -65,7 +65,9 @@ function App() {
       if (location.hash === acceptedHash.current) return
       const nextPosition: number | undefined = history.state?.homesteadRoute
       if (!allowDiscard()) {
-        history.go(nextPosition === undefined ? -1 : routePosition.current - nextPosition)
+        const delta = nextPosition === undefined ? -1 : routePosition.current - nextPosition
+        if (delta) history.go(delta)
+        else history.replaceState(history.state, '', acceptedHash.current || location.pathname + location.search)
         return
       }
       routePosition.current = nextPosition ?? routePosition.current + 1

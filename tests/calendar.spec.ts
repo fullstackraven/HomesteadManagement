@@ -396,12 +396,18 @@ test('keeps task rows flat, swipes actions, and edits on a standalone page', asy
 })
 
 test('dirty event edits survive canceled dock navigation and can be explicitly discarded', async ({ page }, info) => {
-  await page.goto(base + '#calendar')
+  await page.goto(base + '#overview')
+  await page.getByRole('navigation').getByRole('link', { name: 'Calendar' }).click()
   await addEvent(page, 'Draft protection fixture', 'Cleaning')
   await page.getByRole('button', { name: 'Save event' }).click()
   await agenda(page).locator('.calendar-event').filter({ hasText: 'Draft protection fixture' }).click()
   const name = page.getByRole('textbox', { name: 'Event name' })
   await name.fill('Unsaved draft')
+  const canceledBack = page.waitForEvent('dialog').then(dialog => dialog.dismiss())
+  await page.goBack()
+  await canceledBack
+  await expect(page).toHaveURL(/#calendar$/)
+  await expect(name).toHaveValue('Unsaved draft')
   const inventory = page.getByRole('navigation').getByRole('link', { name: 'Inventory' })
   const dismissed = page.waitForEvent('dialog').then(async dialog => {
     expect(dialog.message()).toContain('Discard unsaved changes?')

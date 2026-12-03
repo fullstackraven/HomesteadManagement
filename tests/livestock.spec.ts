@@ -165,7 +165,7 @@ test('documents a group treatment offline before completing the reminder', async
   await page.getByRole('link', { name: 'Calendar' }).click()
   await button(page, 'New Event').click()
   await page.getByLabel('Event name').fill('Record group care')
-  await page.getByLabel('Event type', { exact: true }).selectOption('Livestock care')
+  await page.getByRole('combobox', { name: 'Event type', exact: true }).selectOption('Livestock care')
   await page.getByLabel('Require a documented treatment').check()
   await page.getByLabel('Find animal or group').fill('Synthetic sheep group')
   await button(page, 'Synthetic sheep group').click()

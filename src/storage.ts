@@ -669,6 +669,9 @@ export class InventoryDatabase extends Dexie {
         throw new Error('This record changed. Reopen it before saving.')
       }
       const item = record.itemId ? await this.items.get(record.itemId) : undefined
+      if (!previous && record.kind === 'health' && record.occurrenceKey) {
+        throw new Error('Link a treatment from its Calendar occurrence.')
+      }
       if ((!previous && item?.type !== 'Livestock') || !validLivestockRecord(record) || record.date > localDate()) {
         throw new Error('Choose a livestock record and enter a valid historical date and details.')
       }

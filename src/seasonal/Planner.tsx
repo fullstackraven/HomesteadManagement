@@ -87,7 +87,7 @@ export function SeasonalPlanner({ active, openEvent }: { active: boolean; openEv
           const custom = item.id.startsWith('custom:')
           const isHidden = item.archived || planner.hidden.includes(item.id)
           return <li key={item.id}>
-            <button className="history-row" aria-expanded={isOpen} onClick={() => selectDetail(isOpen ? '' : item.id)}>
+            <button className="history-row" aria-expanded={isOpen} onClick={() => { if (allowDiscard()) { schedule(undefined); selectDetail(isOpen ? '' : item.id) } }}>
               <span><strong>{item.title}</strong><small>{item.area}{!view.period && ' · ' + item.period}
                 {state && state.status !== 'Not started' && ' · ' + state.status}{isHidden && ' · Hidden'}</small></span>
               <ChevronRight size={17} aria-hidden="true" />
@@ -102,9 +102,9 @@ export function SeasonalPlanner({ active, openEvent }: { active: boolean; openEv
         type: seasonalEventType(scheduling.area), itemId: scheduling.itemId,
         seasonal: { id: scheduling.id, year: view.year },
       }} close={() => schedule(undefined)} />}
-              <PersonalNote key={item.id} initial={planner.notes[item.id] ?? ''} save={note => void update(value => ({
+              {active && <PersonalNote key={item.id} initial={planner.notes[item.id] ?? ''} save={note => update(value => ({
                 ...value, notes: { ...value.notes, [item.id]: note },
-              }), 'Seasonal note saved.')} />
+              }), 'Seasonal note saved.')} />}
               {scheduling?.id !== item.id && <div className="actions">
                 {state?.option && <button className="secondary" onClick={() => openEvent(state.option.entry.event.date, state.option.eventId)}>View Calendar event</button>}
                 {state && state.status === 'Not started' && <button className="secondary" onClick={() => schedule(item)}>Add to Calendar</button>}
@@ -144,10 +144,18 @@ export function SeasonalPlanner({ active, openEvent }: { active: boolean; openEv
   </div>
 }
 
-function PersonalNote({ initial, save }: { initial: string; save: (note: string) => void }) {
+function PersonalNote({ initial, save }: { initial: string; save: (note: string) => Promise<boolean> }) {
   const [note, setNote] = useState(initial)
-  return <details><summary>Personal notes</summary><Field label="Personal note"><textarea value={note} onChange={event => setNote(event.target.value)} /></Field>
-    <button className="secondary" onClick={() => save(note)}>Save note</button></details>
+  const [busy, setBusy] = useState(false)
+  const draft = useFormDraft(undefined, busy)
+  return <details><summary>Personal notes</summary><form ref={draft.form} onSubmit={async event => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    try { if (await save(note)) draft.commit() }
+    finally { setBusy(false) }
+  }}><Field label="Personal note"><textarea value={note} onChange={event => setNote(event.target.value)} /></Field>
+    <button className="secondary" disabled={busy}>Save note</button></form></details>
 }
 
 function CustomTask({ initial, period, year, close }: { initial?: Recommendation; period: Recommendation['period']; year: number; close: () => void }) {

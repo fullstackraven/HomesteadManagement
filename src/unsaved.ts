@@ -40,12 +40,15 @@ export function useFormDraft(extra?: string, saving = false, dirty?: boolean) {
           ? control.checked : control.value)])
     }
     let baseline = signature()
+    let committed = false
     const read = () => {
-      if (current.current.saving) return 'saving'
+      if (!element.isConnected) return undefined
+      if (!current.current.saving) committed = false
+      if (current.current.saving && !committed) return 'saving'
       const value = signature()
       return (current.current.dirty ?? (value !== baseline)) ? value : undefined
     }
-    registration.current = { read, commit: () => { baseline = signature() } }
+    registration.current = { read, commit: () => { baseline = signature(); committed = true } }
     drafts.add(read)
   }, [])
   return { form, commit: () => registration.current?.commit() }
