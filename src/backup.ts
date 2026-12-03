@@ -45,6 +45,7 @@ const unique = (ids: unknown[]) => new Set(ids).size === ids.length
 const boundedInteger = (value: unknown, min: number, max: number) => integer(value) && Number(value) >= min && Number(value) <= max
 function validEventFields(value: unknown): value is EventFields {
   return object(value) && text(value.title) && members(eventTypes, value.type) && validDate(value.date) &&
+    (value.documentedTreatment === undefined || (value.documentedTreatment === true && value.type === 'Livestock care')) &&
     (value.itemId === null || text(value.itemId)) && string(value.equipmentName) && string(value.notes)
 }
 const validInterval = (rule: unknown) => object(rule) && (rule.unit === 'days' || rule.unit === 'months') && boundedInteger(rule.step, 1, 365)
@@ -160,6 +161,14 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
       !rawPurchases.every(data.schemaVersion < 5 ? validLegacyPurchase : validPurchase)) {
     throw new Error('The backup contains invalid calendar records.')
   }
+  const documentedKeys = new Set(events.flatMap(event => event.exceptions.flatMap(exception =>
+    exception.kind === 'complete' && exception.event.documentedTreatment ? [event.id + ':' + exception.index] : [])))
+  for (const record of livestockRecords) {
+    if (record.kind === 'health' && record.occurrenceKey && record.name.trim() && record.treatment !== 'Health observation') {
+      documentedKeys.delete(record.occurrenceKey)
+    }
+  }
+  if (documentedKeys.size) throw new Error('A completed Calendar treatment is missing its livestock health record.')
   const purchases = data.schemaVersion < 5 ? legacyLedger(items, categories, rawPurchases as LegacyPurchase[]) : rawPurchases as PurchaseTransaction[]
   const categoryIds = new Set(categories.map(category => category.id))
   const validGroups = subcategories.filter(group => categoryIds.has(group.parentId))

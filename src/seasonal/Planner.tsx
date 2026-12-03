@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { allowDiscard, useFormDraft } from '../unsaved'
+import { useEffect, useMemo, useState } from 'react'
 import { BookOpen, ChevronLeft, ChevronRight, ClipboardList, Flag, Search } from 'lucide-react'
 import { EventForm, EquipmentPicker } from '../CalendarForms'
 import { ContextMenu } from '../ContextMenu'
@@ -7,11 +8,11 @@ import { localDate } from '../model'
 import { db } from '../storage'
 import { Empty, Field } from '../ui'
 import { guidance, sources } from './guidance'
-import { areas, classifications, periods, seasonDescriptions, seasonalEventType, type AnnualState, type PlannerData, type Recommendation } from './model'
+import { areas, classifications, periods, seasonDescriptions, seasonalEventType, type PlannerData, type Recommendation } from './model'
 import { annualStatus, filterGuidance } from './state'
 import { currentSeason, seasonDate, stepSeason } from './timing'
 
-export function SeasonalPlanner({ openEvent }: { openEvent: (date: string, id: string) => void }) {
+export function SeasonalPlanner({ active, openEvent }: { active: boolean; openEvent: (date: string, id: string) => void }) {
   const { data, run } = useInventory()
   const planner = data.planner
   const today = localDate()
@@ -24,16 +25,17 @@ export function SeasonalPlanner({ openEvent }: { openEvent: (date: string, id: s
   const [detail, selectDetail] = useState('')
   const [editing, edit] = useState<Recommendation | 'new'>()
   const [scheduling, schedule] = useState<Recommendation>()
+  useEffect(() => {
+    if (!active) { edit(undefined); schedule(undefined) }
+  }, [active])
   const items = useMemo(() => filterGuidance([...guidance, ...planner.custom].filter(item =>
     hidden || (!item.archived && !planner.hidden.includes(item.id))), {
     period: view.period, year: view.year, area, query, enabled: planner.preferences.enabled,
   }), [planner.custom, planner.hidden, planner.preferences.enabled, hidden, view, area, query])
   const reset = () => { setView(current); setArea('enabled'); search(''); showHidden(false) }
   const update = (change: (value: PlannerData) => PlannerData, message?: string) => run(() => db.updatePlanner(change), message)
-  const saveStatus = (item: Recommendation, status?: AnnualState['status']) => void update(value => ({
-    ...value, history: [...value.history.filter(row => row.id !== item.id || row.year !== view.year),
-      ...(status ? [{ id: item.id, year: view.year, date: today, status }] : [])],
-  }))
+  const saveStatus = (item: Recommendation, state: ReturnType<typeof annualStatus>, action: 'complete' | 'skip' | 'reopen' | 'use-calendar') =>
+    void run(() => db.resolvePlannerActivity(item.id, view.year, state, action))
   const opened = items.find(item => item.id === detail)
   return <div className="seasonal-planner">
     <div className="line">
@@ -85,7 +87,7 @@ export function SeasonalPlanner({ openEvent }: { openEvent: (date: string, id: s
           const custom = item.id.startsWith('custom:')
           const isHidden = item.archived || planner.hidden.includes(item.id)
           return <li key={item.id}>
-            <button className="history-row" aria-expanded={isOpen} onClick={() => selectDetail(isOpen ? '' : item.id)}>
+            <button className="history-row" aria-expanded={isOpen} onClick={() => { if (allowDiscard()) { schedule(undefined); selectDetail(isOpen ? '' : item.id) } }}>
               <span><strong>{item.title}</strong><small>{item.area}{!view.period && ' · ' + item.period}
                 {state && state.status !== 'Not started' && ' · ' + state.status}{isHidden && ' · Hidden'}</small></span>
               <ChevronRight size={17} aria-hidden="true" />
@@ -100,18 +102,27 @@ export function SeasonalPlanner({ openEvent }: { openEvent: (date: string, id: s
         type: seasonalEventType(scheduling.area), itemId: scheduling.itemId,
         seasonal: { id: scheduling.id, year: view.year },
       }} close={() => schedule(undefined)} />}
-              <PersonalNote key={item.id} initial={planner.notes[item.id] ?? ''} save={note => void update(value => ({
+              {active && <PersonalNote key={item.id} initial={planner.notes[item.id] ?? ''} save={note => update(value => ({
                 ...value, notes: { ...value.notes, [item.id]: note },
-              }), 'Seasonal note saved.')} />
-              <div className="actions">
+              }), 'Seasonal note saved.')} />}
+              {scheduling?.id !== item.id && <div className="actions">
                 {state?.option && <button className="secondary" onClick={() => openEvent(state.option.entry.event.date, state.option.eventId)}>View Calendar event</button>}
                 {state && state.status === 'Not started' && <button className="secondary" onClick={() => schedule(item)}>Add to Calendar</button>}
-                {state && state.status === 'Not started' && <>
-                  <button className="secondary" onClick={() => saveStatus(item, 'Completed')}>Mark complete</button>
-                  <button className="secondary" onClick={() => saveStatus(item, 'Skipped')}>Skip this year</button>
+                {(state?.status === 'Not started' || state?.status === 'Scheduled') && !state.direct && <>
+                  <button className="secondary" onClick={() => saveStatus(item, state, 'complete')}>{state.option ? 'Complete linked occurrence' : 'Mark complete'}</button>
+                  <button className="secondary" onClick={() => saveStatus(item, state, 'skip')}>{state.option ? 'Skip linked occurrence' : 'Skip this year'}</button>
                 </>}
-                {state && !state.option && (state.status === 'Completed' || state.status === 'Skipped') &&
-                  <button className="secondary" onClick={() => saveStatus(item)}>{state.status === 'Completed' ? 'Undo completion' : 'Restore activity'}</button>}
+                {state && !(state.option && state.direct) && (state.status === 'Completed' || state.status === 'Skipped') &&
+                  <button className="secondary" onClick={() => saveStatus(item, state, 'reopen')}>{state.status === 'Completed' ? 'Undo completion' : 'Restore activity'}</button>}
+                {state?.option && state.direct && <>
+                  <p>Saved Planner history says {state.direct.status}. The linked Calendar activity says {state.status}.</p>
+                  <button className="secondary" onClick={() => {
+                    if (confirm('Use Calendar status and remove the separate Planner status for this year?')) saveStatus(item, state, 'use-calendar')
+                  }}>Use Calendar status</button>
+                  {state.status === 'Scheduled' && <button className="secondary" onClick={() => saveStatus(item, state, state.direct?.status === 'Completed' ? 'complete' : 'skip')}>
+                    Apply saved Planner status to this occurrence
+                  </button>}
+                </>}
                 {custom ? <>
                   <button className="secondary" onClick={() => { edit(item); window.scrollTo(0, 0) }}>Edit task</button>
                   <button className="secondary" onClick={() => void update(value => ({ ...value, custom: value.custom.map(task =>
@@ -124,7 +135,7 @@ export function SeasonalPlanner({ openEvent }: { openEvent: (date: string, id: s
                 </> : <button className="secondary" onClick={() => void update(value => ({
                   ...value, hidden: isHidden ? value.hidden.filter(id => id !== item.id) : [...value.hidden, item.id],
                 }))}>{isHidden ? 'Restore guidance' : 'Hide guidance'}</button>}
-              </div>
+              </div>}
             </div>}
           </li>
         })}</ul>
@@ -133,10 +144,18 @@ export function SeasonalPlanner({ openEvent }: { openEvent: (date: string, id: s
   </div>
 }
 
-function PersonalNote({ initial, save }: { initial: string; save: (note: string) => void }) {
+function PersonalNote({ initial, save }: { initial: string; save: (note: string) => Promise<boolean> }) {
   const [note, setNote] = useState(initial)
-  return <details><summary>Personal notes</summary><Field label="Personal note"><textarea value={note} onChange={event => setNote(event.target.value)} /></Field>
-    <button className="secondary" onClick={() => save(note)}>Save note</button></details>
+  const [busy, setBusy] = useState(false)
+  const draft = useFormDraft(undefined, busy)
+  return <details><summary>Personal notes</summary><form ref={draft.form} onSubmit={async event => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    try { if (await save(note)) draft.commit() }
+    finally { setBusy(false) }
+  }}><Field label="Personal note"><textarea value={note} onChange={event => setNote(event.target.value)} /></Field>
+    <button className="secondary" disabled={busy}>Save note</button></form></details>
 }
 
 function CustomTask({ initial, period, year, close }: { initial?: Recommendation; period: Recommendation['period']; year: number; close: () => void }) {
@@ -145,7 +164,8 @@ function CustomTask({ initial, period, year, close }: { initial?: Recommendation
   const [busy, setBusy] = useState(false)
   const [baseline] = useState(initial)
   const [id] = useState(() => initial?.id ?? 'custom:' + crypto.randomUUID())
-  return <form className="panel" onSubmit={async event => {
+  const draft = useFormDraft(itemId ?? '', busy)
+  return <form ref={draft.form} className="panel" onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     const values = new FormData(event.currentTarget)
@@ -162,7 +182,7 @@ function CustomTask({ initial, period, year, close }: { initial?: Recommendation
         throw new Error('This seasonal task changed or was removed elsewhere. Reopen it before saving.')
       }
       return { ...value, custom: [...value.custom.filter(task => task.id !== id), item] }
-    }), 'Seasonal task saved.')) close()
+    }), 'Seasonal task saved.')) { draft.commit(); close() }
     else setBusy(false)
   }}>
     <h2>{initial ? 'Edit seasonal task' : 'Add seasonal task'}</h2>
@@ -179,6 +199,6 @@ function CustomTask({ initial, period, year, close }: { initial?: Recommendation
     <label className="switch"><input name="annual" type="checkbox" defaultChecked={initial?.year === undefined} /> Show every year</label>
     <label className="switch"><input name="actionable" type="checkbox" defaultChecked={initial?.actionable ?? true} /> Allow scheduling and completion</label>
     <div className="actions"><button className="primary" disabled={busy}>Save seasonal task</button>
-      <button type="button" className="secondary" onClick={close}>Cancel</button></div>
+      <button type="button" className="secondary" onClick={() => { if (allowDiscard()) close() }}>Cancel</button></div>
   </form>
 }

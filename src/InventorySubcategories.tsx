@@ -1,3 +1,4 @@
+import { allowDiscard, useFormDraft } from './unsaved'
 import { useState, type ReactNode } from 'react'
 import { ChevronDown, Folder, Plus } from 'lucide-react'
 import { ContextMenu } from './ContextMenu'
@@ -21,13 +22,14 @@ export function MoveInventoryForm({ item, groups, close }: { item: Item; groups:
   const { run } = useInventory()
   const [baseline] = useState(item)
   const [destination, setDestination] = useState(item.subcategoryId ?? '')
-  return <form className="inset" onSubmit={async event => {
+  const draft = useFormDraft()
+  return <form ref={draft.form} className="inset" onSubmit={async event => {
     event.preventDefault()
-    if (await run(() => db.assignSubcategory(item.id, destination || null, baseline), 'Item moved.')) close()
+    if (await run(() => db.assignSubcategory(item.id, destination || null, baseline), 'Item moved.')) { draft.commit(); close() }
   }}>
     <SubcategorySelect groups={groups} value={destination} change={setDestination} />
     <div className="actions"><button className="primary">Move</button>
-      <button type="button" className="secondary" onClick={close}>Cancel</button></div>
+      <button type="button" className="secondary" onClick={() => { if (allowDiscard()) close() }}>Cancel</button></div>
   </form>
 }
 
@@ -45,9 +47,10 @@ export function InventorySubcategories({ category, livestock, groups, all, match
     ...newItem(category.id), ...(livestock && { type: 'Livestock' as const, quantity: 0, livestock: { ...livestockDefaults } }),
     subcategoryId: group?.id,
   })
+  const draft = useFormDraft(undefined, busy)
   const unassigned = matches.filter(item => !item.subcategoryId)
   function nameForm(group?: Subcategory) {
-    return <form className="inset" onSubmit={async event => {
+    return <form ref={draft.form} className="inset" onSubmit={async event => {
       event.preventDefault()
       if (busy) return
       const name = String(new FormData(event.currentTarget).get('name') ?? '')
@@ -55,6 +58,7 @@ export function InventorySubcategories({ category, livestock, groups, all, match
       let saved: Subcategory | undefined
       if (await run(async () => { saved = await db.saveSubcategory(category.id, name, group?.id, action?.expectedName) },
         group ? 'Subcategory renamed.' : 'Subcategory created.') && saved) {
+        draft.commit()
         if (!group) expandNew(saved.id)
         setAction(undefined)
       }
@@ -62,7 +66,7 @@ export function InventorySubcategories({ category, livestock, groups, all, match
     }}>
       <Field label="Subcategory name"><input name="name" defaultValue={group?.name ?? ''} required /></Field>
       <div className="actions"><button className="primary" disabled={busy}>{group ? 'Save name' : 'Create subcategory'}</button>
-        <button type="button" className="secondary" onClick={() => setAction(undefined)}>Cancel</button></div>
+        <button type="button" className="secondary" onClick={() => { if (allowDiscard()) setAction(undefined) }}>Cancel</button></div>
     </form>
   }
   function groupHeading(key: string, title: string, items: Item[], controls?: ReactNode) {

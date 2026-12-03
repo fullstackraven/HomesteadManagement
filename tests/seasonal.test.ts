@@ -72,3 +72,16 @@ it('exports personal data, validates it, and upgrades version 9 downloads', () =
   data.planner.custom[0].itemId = 'gone'
   expect(parseBackup(JSON.stringify(backup(data))).planner.custom[0].itemId).toBeNull()
 })
+
+it('retains a skipped link and attributes a rescheduled recurring occurrence to its scheduled year', () => {
+  const planner = defaultPlanner()
+  const event: ManualEvent = { id: 'event', title: 'Test', date: '2025-11-30', type: 'Other',
+    seasonal: { id: 'freeze-water', year: 2025 }, notes: '', itemId: null, equipmentName: '', anchorDay: 30,
+    recurrence: { unit: 'months', step: 12, basis: 'scheduled', count: 2, until: '' }, cutoff: null, exceptions: [] }
+  event.exceptions.push({ kind: 'skip', index: 1, scheduledDate: '2026-11-30', event: { ...event, date: '2026-12-02' } })
+  planner.history.push({ id: 'freeze-water', year: 2026, status: 'Completed', date: '2026-11-29' })
+  expect(annualStatus(planner, [event], 'freeze-water', 2026)).toMatchObject({
+    status: 'Skipped', option: { eventId: 'manual-event-1' }, direct: { status: 'Completed' },
+  })
+  expect(annualStatus(planner, [event], 'freeze-water', 2027)).toEqual({ status: 'Not started' })
+})

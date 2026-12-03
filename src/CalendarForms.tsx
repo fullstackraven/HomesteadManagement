@@ -7,6 +7,7 @@ import { dateLabel } from './dates'
 import { occurrences, reviseSeries, type Occurrence } from './recurrence'
 import { db } from './storage'
 import { Field } from './ui'
+import { allowDiscard, useFormDraft } from './unsaved'
 
 const rules: Record<string, RecurrenceInterval> = {
   Weekly: { unit: 'days', step: 7 }, Monthly: { unit: 'months', step: 1 },
@@ -39,7 +40,7 @@ export function EventForm(current: EventFormProps) {
   const [scope, setScope] = useState<EventScope>(props.series?.recurrence ? 'one' : 'series')
   return <div className={props.standalone ? undefined : 'panel'}>
     {!props.standalone && <h2>{props.series ? 'Edit event' : 'New event'}</h2>}
-    {props.series?.recurrence && <Field label="Apply changes to"><select value={scope} onChange={e => setScope(e.target.value as EventScope)}>
+    {props.series?.recurrence && <Field label="Apply changes to"><select value={scope} onChange={e => { if (allowDiscard()) setScope(e.target.value as EventScope) }}>
       {Object.entries(scopes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select></Field>}
     <EventEditor key={scope} {...props} scope={scope} />
@@ -52,6 +53,7 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
   const rule = series?.recurrence
   const [itemId, setItemId] = useState(event?.itemId ?? animal?.id ?? null)
   const [type, setType] = useState(event?.type ?? (animal ? 'Livestock care' : 'Other'))
+  const [documented, setDocumented] = useState(!!event?.documentedTreatment)
   const [start, setStart] = useState(event?.date ?? date)
   const [repeat, setRepeat] = useState(() => !rule ? 'Never' : Object.keys(rules).find(key =>
     rules[key].step === rule.step && rules[key].unit === rule.unit) ?? 'Custom interval')
@@ -62,6 +64,7 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
   const [until, setUntil] = useState(rule?.until ?? '')
   const [count, setCount] = useState(rule?.count ? Math.max(1, rule.count - (scope === 'future' ? occurrence?.index ?? 0 : 0)) : 5)
   const [busy, setBusy] = useState(false)
+  const draft = useFormDraft(itemId ?? '', busy)
   const item = data.items.find(record => record.id === itemId)
   const interval = repeat === 'Custom interval' ? { unit, step } : rules[repeat]
   const recurrence: Recurrence | null = interval && scope !== 'one' ? {
@@ -78,18 +81,19 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
       (end !== 'count' || count >= 1) && interval.step >= 1 && interval.step <= 365
     ? occurrences(previewSeries, { from: addDays(start, 1), to: '9999-12-31' }, 4, true)
     : []
-  return <form onSubmit={async e => {
+  return <form ref={draft.form} onSubmit={async e => {
     e.preventDefault()
     if (busy) return
     const fields = new FormData(e.currentTarget)
     const next: ManualEvent = {
       id: series?.id ?? crypto.randomUUID(), title: String(fields.get('title')).trim(), type, date: start,
       notes: String(fields.get('notes')), itemId, equipmentName: item?.name ?? (event?.itemId === null ? (event.equipmentName ?? '') : ''),
+      ...(documented && type === 'Livestock care' && { documentedTreatment: true as const }),
       recurrence, anchorDay, cutoff: null, exceptions: [], ...((series?.seasonal ?? initial?.seasonal) && { seasonal: series?.seasonal ?? initial?.seasonal }),
     }
     setBusy(true)
     try {
-      if (await run(() => series && occurrence ? db.editEvent(series.id, occurrence.index, scope, next, series) : db.saveEvent(next), 'Event saved.')) close(start)
+      if (await run(() => series && occurrence ? db.editEvent(series.id, occurrence.index, scope, next, series) : db.saveEvent(next), 'Event saved.')) { draft.commit(); close(start) }
     } finally { setBusy(false) }
   }}>
     <Field label="Event name"><input required name="title" defaultValue={event?.title} /></Field>
@@ -97,7 +101,8 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
       <Field label="Event type"><select value={type} onChange={e => setType(e.target.value as ManualEvent['type'])}>{eventTypes.filter(value => value !== 'Sale' || type === 'Sale').map(value => <option key={value}>{value}</option>)}</select></Field>
       <Field label="Event date"><input required type="date" value={start} onChange={e => setStart(e.target.value)} /></Field>
     </div>
-    <EquipmentPicker label="Find equipment (optional)" selected={item} select={next => setItemId(next?.id ?? null)} />
+    {type === 'Livestock care' && <label className="switch"><input type="checkbox" checked={documented} onChange={e => setDocumented(e.target.checked)} /> Require a documented treatment</label>}
+    <EquipmentPicker label={documented && type === 'Livestock care' ? 'Find animal or group' : 'Find equipment (optional)'} selected={item} select={next => setItemId(next?.id ?? null)} />
     {item && <button className="text-button" type="button" onClick={() => setItemId(null)}>Remove equipment link</button>}
     {scope !== 'one' && <Field label="Repeat"><select value={repeat} onChange={e => setRepeat(e.target.value)}>
       {['Never', ...Object.keys(rules), 'Custom interval'].map(value => <option key={value}>{value}</option>)}
@@ -121,7 +126,7 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
           <small className="muted">{value.status === 'projected' ? 'Projected' : 'Scheduled'}</small></li>)}</ul></div>}
     </>}
     <Field label="Event notes (optional)"><textarea name="notes" rows={3} defaultValue={event?.notes} /></Field>
-    <div className="actions"><button className="primary" disabled={busy}>Save event</button><button className="secondary" type="button" onClick={() => close()}>Cancel</button></div>
+    <div className="actions"><button className="primary" disabled={busy}>Save event</button><button className="secondary" type="button" onClick={() => { if (allowDiscard()) close() }}>Cancel</button></div>
   </form>
 }
 
@@ -129,31 +134,52 @@ export function EventCompletionForm({ series: currentSeries, occurrence: current
   const { run, data } = useInventory()
   const [{ series, occurrence }] = useState({ series: currentSeries, occurrence: currentOccurrence })
   const [busy, setBusy] = useState(false)
-  const care = occurrence.event.type === 'Livestock care' && data.items.some(item => item.id === occurrence.event.itemId && item.type === 'Livestock')
-  return <form className="panel" onSubmit={async e => {
+  const animal = data.items.find(item => item.id === occurrence.event.itemId && item.type === 'Livestock')
+  const documented = !!occurrence.event.documentedTreatment
+  const [associate, selectRecord] = useState<HealthRecord>()
+  const candidates = documented ? data.livestockRecords.filter((record): record is HealthRecord =>
+    record.kind === 'health' && record.itemId === animal?.id && !!animal && !record.occurrenceKey &&
+    record.treatment !== 'Health observation' && !!record.name.trim()) : []
+  const draft = useFormDraft(undefined, busy)
+  return <form ref={draft.form} className={documented ? undefined : 'panel'} onSubmit={async e => {
     e.preventDefault()
     if (busy) return
     const fields = new FormData(e.currentTarget)
+    const value = (name: string) => String(fields.get(name) ?? '').trim()
     setBusy(true)
     try {
-      if (await run(() => db.completeEvent(series.id, occurrence.index, String(fields.get('date')), String(fields.get('notes')),
-        occurrence.status === 'completed', occurrence.scheduledDate, care && fields.has('logCare') ? {
-          name: String(fields.get('name') ?? '').trim(), treatment: fields.get('treatment') as HealthRecord['treatment'],
-          dose: String(fields.get('dose') ?? '').trim(), doseUnit: String(fields.get('doseUnit') ?? '').trim(),
-        } : undefined, series), 'Completion saved.')) close()
+      if (await run(() => db.completeEvent(series.id, occurrence.index, associate?.date ?? value('date'), value('notes'),
+        occurrence.status === 'completed', occurrence.scheduledDate, animal && !associate && (documented || fields.has('logCare')) ? {
+          name: value('name'), treatment: fields.get('treatment') as HealthRecord['treatment'],
+          dose: value('dose'), doseUnit: value('doseUnit'),
+          ...(documented && { method: value('method'), meatUntil: value('meatUntil'), milkUntil: value('milkUntil') }),
+        } : undefined, series, associate), 'Completion saved.')) { draft.commit(); close() }
     } finally { setBusy(false) }
   }}>
-    <h2>{occurrence.status === 'completed' ? 'Correct completion' : 'Complete event'}</h2>
-    <p>{occurrence.event.title}</p>
-    <Field label="Actual completion date"><input name="date" type="date" required max={localDate()} defaultValue={occurrence.completedDate ?? localDate()} /></Field>
+    {!documented && <h2>{occurrence.status === 'completed' ? 'Correct completion' : 'Complete event'}</h2>}
+    <p>{occurrence.event.title}{documented && animal && <> · {animal.name}</>}</p>
+    {(!!candidates.length || associate) && <Field label="Treatment record"><select value={associate?.id ?? ''} onChange={e => selectRecord(candidates.find(record => record.id === e.target.value))}>
+      <option value="">Record new treatment</option>
+      {associate && !candidates.some(record => record.id === associate.id) && <option value={associate.id}>{associate.name} (changed)</option>}
+      {candidates.map(record => <option key={record.id} value={record.id}>{record.date} · {record.name} · {record.treatment}</option>)}
+    </select></Field>}
+    {associate ? <p>Recorded on {associate.date}</p> :
+      <Field label="Actual completion date"><input name="date" type="date" required max={localDate()} defaultValue={occurrence.completedDate ?? localDate()} /></Field>}
     <Field label="Completion notes (optional)"><textarea name="notes" defaultValue={occurrence.completionNotes} rows={3} /></Field>
-    {care && <fieldset><legend>Treatment details</legend>
-      <label className="switch"><input type="checkbox" name="logCare" /> Save to livestock health history</label>
-      <Field label="Health activity"><select name="treatment">{healthTypes.map(type => <option key={type}>{type}</option>)}</select></Field>
-      <Field label="Treatment name"><input name="name" /></Field>
+    {animal && !associate && <fieldset><legend>Treatment details</legend>
+      {!documented && <label className="switch"><input type="checkbox" name="logCare" /> Save to livestock health history</label>}
+      <Field label="Health activity"><select name="treatment">{healthTypes.filter(type => !documented || type !== 'Health observation').map(type => <option key={type}>{type}</option>)}</select></Field>
+      <Field label="Treatment name"><input name="name" required={documented} /></Field>
       <div className="form-grid"><Field label="Recorded dose"><input name="dose" /></Field><Field label="Dose unit"><input name="doseUnit" /></Field></div>
+      {documented && <>
+        <Field label="Administration method (optional)"><input name="method" /></Field>
+        <div className="form-grid">
+          <Field label="Meat withdrawal end date (optional)"><input type="date" name="meatUntil" /></Field>
+          <Field label="Milk withdrawal end date (optional)"><input type="date" name="milkUntil" /></Field>
+        </div>
+      </>}
     </fieldset>}
-    <div className="actions"><button className="primary" disabled={busy}>Save completion</button><button className="secondary" type="button" onClick={close}>Cancel</button></div>
+    <div className="actions"><button className="primary" disabled={busy}>Save completion</button><button className="secondary" type="button" onClick={() => { if (allowDiscard()) close() }}>Cancel</button></div>
   </form>
 }
 
@@ -183,19 +209,20 @@ export function ScheduleForm({ date, item: initial, close }: { date: string; ite
   const { run } = useInventory()
   const [item, setItem] = useState(initial)
   const [busy, setBusy] = useState(false)
-  return <form className="panel" onSubmit={async e => {
+  const draft = useFormDraft(item?.id, busy)
+  return <form ref={draft.form} className="panel" onSubmit={async e => {
     e.preventDefault()
     if (busy || !item) return
     const next = String(new FormData(e.currentTarget).get('date'))
     setBusy(true)
-    try { if (await run(() => db.scheduleService(item.id, next, item), 'Maintenance scheduled.')) close(next) }
+    try { if (await run(() => db.scheduleService(item.id, next, item), 'Maintenance scheduled.')) { draft.commit(); close(next) } }
     finally { setBusy(false) }
   }}>
     <h2>{initial ? 'Reschedule maintenance' : 'Schedule equipment maintenance'}</h2>
     {initial ? <p>{initial.name}</p> : <EquipmentPicker label="Find equipment to schedule" selected={item} select={setItem} />}
     {item?.nextService && !initial && <p className="muted">Replaces the existing schedule for {item.nextService}.</p>}
     <Field label="Next service date"><input name="date" type="date" defaultValue={date} required /></Field>
-    <div className="actions"><button className="primary" disabled={!item || busy}>Save schedule</button><button className="secondary" type="button" onClick={() => close()}>Cancel</button></div>
+    <div className="actions"><button className="primary" disabled={!item || busy}>Save schedule</button><button className="secondary" type="button" onClick={() => { if (allowDiscard()) close() }}>Cancel</button></div>
   </form>
 }
 
@@ -203,7 +230,8 @@ export function CompleteServiceForm({ item: currentItem, close }: { item: Item; 
   const { run } = useInventory()
   const [item] = useState(currentItem)
   const [busy, setBusy] = useState(false)
-  return <form className="panel" onSubmit={async e => {
+  const draft = useFormDraft(undefined, busy)
+  return <form ref={draft.form} className="panel" onSubmit={async e => {
     e.preventDefault()
     if (busy) return
     const fields = new FormData(e.currentTarget)
@@ -215,7 +243,7 @@ export function CompleteServiceForm({ item: currentItem, close }: { item: Item; 
       if (await run(() => db.completeService(item.id, item.nextService, {
         id: crypto.randomUUID(), itemId: item.id, date, cost: cost ? Number(cost) : null,
         hours: hours ? Number(hours) : null, notes: String(fields.get('notes')),
-      }, item), 'Service recorded.')) close(date)
+      }, item), 'Service recorded.')) { draft.commit(); close(date) }
     } finally { setBusy(false) }
   }}>
     <h2>Complete maintenance</h2>
@@ -226,6 +254,6 @@ export function CompleteServiceForm({ item: currentItem, close }: { item: Item; 
       <Field label="Operating hours"><input name="hours" type="number" min="0" max="1000000000" step="0.1" /></Field>
     </div>
     <Field label="Service entry notes"><textarea name="notes" rows={3} /></Field>
-    <div className="actions"><button className="primary" disabled={busy}>Save service</button><button type="button" className="secondary" onClick={() => close()}>Cancel</button></div>
+    <div className="actions"><button className="primary" disabled={busy}>Save service</button><button type="button" className="secondary" onClick={() => { if (allowDiscard()) close() }}>Cancel</button></div>
   </form>
 }

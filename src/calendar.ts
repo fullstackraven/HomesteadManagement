@@ -86,7 +86,8 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
   const blocked = new Set(data.items.filter(item => item.archived || item.status === 'Not Applicable').map(item => item.id))
   const { upcoming, type, cap = 20 } = options
   const inRange = (date: string) => date >= range.from && date <= range.to
-  const entries = livestockEntries(data, range, upcoming)
+  const entries: CalendarEntry[] = []
+  const documented = new Map<string, string>()
   const recordedCare = new Set(data.livestockRecords.flatMap(record => record.kind === 'health' && record.occurrenceKey ? [record.occurrenceKey] : []))
   for (const series of data.events) {
     const matches = (event: EventFields) => (!type || event.type === type) &&
@@ -94,10 +95,19 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
     const dates = occurrences(series, range, upcoming ? 2 : Infinity, upcoming, upcoming ? matches : undefined)
     for (const occurrence of dates) {
       const { event, status } = occurrence
-      if (status === 'completed' && recordedCare.has(series.id + ':' + occurrence.index)) continue
+      if (status === 'completed') {
+        const key = series.id + ':' + occurrence.index
+        if (event.documentedTreatment) documented.set(key, event.date)
+        else if (recordedCare.has(key)) continue
+      }
       if (status !== 'completed' && !maintenanceAllowed(event, blocked)) continue
       entries.push(manualEntry(series, occurrence, names))
     }
+  }
+  for (const entry of livestockEntries(data, range, upcoming)) {
+    if (entry.source === 'livestock' && entry.record.kind === 'health' && entry.record.occurrenceKey &&
+        documented.get(entry.record.occurrenceKey) === entry.date) continue
+    entries.push(entry)
   }
   const serviceDates = new Set<string>()
   if (!upcoming) for (const purchase of data.purchases) {

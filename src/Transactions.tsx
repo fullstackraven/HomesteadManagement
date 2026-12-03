@@ -1,3 +1,4 @@
+import { allowDiscard } from './unsaved'
 import { finance, type Sale } from './sales'
 import { SaleDetails, SaleForm, SalesList } from './SalesHistory'
 import { useEffect, useState } from 'react'
@@ -77,6 +78,7 @@ export function Transactions({ focus }: { focus?: TransactionFocus }) {
   }, [recent, data.purchases])
 
   function switchSegment(next: typeof segment) {
+    if (!allowDiscard()) return
     setSegment(next)
     setLinked('')
     setPanel(undefined)
@@ -123,7 +125,7 @@ export function Transactions({ focus }: { focus?: TransactionFocus }) {
               'text/csv;charset=utf-8'), 'Purchase CSV download started.')}>Export history CSV</button>}
           </>}
         </ContextMenu>
-        <button className="primary purchase-add" aria-expanded={adding} onClick={() => { setAdding(!adding); setPanel(undefined); setMenu('') }}><Plus size={17} /> Add</button>
+        <button className="primary purchase-add" aria-expanded={adding} onClick={() => { if (!allowDiscard()) return; setAdding(!adding); setPanel(undefined); setMenu('') }}><Plus size={17} /> Add</button>
       </div>
     </div>
     {adding && <div className="inset purchase-add-options">

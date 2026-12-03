@@ -1,3 +1,4 @@
+import { allowDiscard, useFormDraft } from './unsaved'
 import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useInventory } from './context'
@@ -26,7 +27,8 @@ export function SaleForm({ itemId, record, close }: { itemId?: string; record?: 
   const [busy, setBusy] = useState(false)
   const editableStock = !!item && !item.archived && item.status !== 'Not Applicable' && item.quantity !== null
   const available = item?.quantity == null ? null : item.quantity + (record?.adjusted ? record.quantity : 0)
-  return <form className="panel" onSubmit={async event => {
+  const draft = useFormDraft(selected, busy)
+  return <form ref={draft.form} className="panel" onSubmit={async event => {
     event.preventDefault()
     setBusy(true)
     let saved: Sale | undefined
@@ -34,7 +36,7 @@ export function SaleForm({ itemId, record, close }: { itemId?: string; record?: 
       saved = await db.saveSale(id, { itemId: selected || null, itemName: name, itemType: item?.type ?? itemType,
         date, quantity: Number(quantity), price: price === '' ? null : Number(price), buyer: buyer.trim(), notes, adjusted }, record?.modified)
     }, 'Sale saved.')
-    if (ok) close(saved)
+    if (ok) { draft.commit(); close(saved) }
     else setBusy(false)
   }}>
     <h2>{record ? 'Edit sale' : 'Record a sale'}</h2>
@@ -63,7 +65,7 @@ export function SaleForm({ itemId, record, close }: { itemId?: string; record?: 
     {item && <><label className="switch"><input type="checkbox" disabled={!editableStock} checked={adjusted} onChange={e => adjust(e.target.checked)} /> Reduce owned inventory quantity</label>
       <small className="muted">{editableStock ? available + ' available for this sale' : 'Enter a known quantity on the active inventory record before adjusting stock.'}</small></>}
     <div className="actions"><button className="primary" disabled={busy || (!selected && !standalone)}>Save sale</button>
-      <button type="button" className="secondary" onClick={() => close()}>Cancel</button></div>
+      <button type="button" className="secondary" onClick={() => { if (allowDiscard()) close() }}>Cancel</button></div>
   </form>
 }
 

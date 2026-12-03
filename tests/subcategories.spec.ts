@@ -31,6 +31,10 @@ test('organizes livestock on mobile, restores expansion after search, and keeps 
   await expect(page.getByText('349 / 539')).toBeVisible()
   await createGroup(' grow-OUT GROUP ')
   await expect(page.getByRole('alert')).toContainText('already exists')
+  page.once('dialog', async dialog => {
+    expect(dialog.message()).toContain('Discard unsaved changes?')
+    await dialog.accept()
+  })
   await byButton('Cancel').click()
   await byButton('Test flock').click()
   const subcategory = page.getByRole('combobox', { name: 'Subcategory', exact: true })

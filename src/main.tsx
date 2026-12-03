@@ -14,6 +14,7 @@ import { csv, download, validatedBackup, listText } from './backup'
 import { localDate, pages, type Data, type Item, type Page, type Preferences } from './model'
 import { db } from './storage'
 import './style.css'
+import { allowDiscard, protectUnload } from './unsaved'
 
 const SeasonalPlanner = lazy(() => import('./seasonal/Planner').then(module => ({ default: module.SeasonalPlanner })))
 const Transactions = lazy(() => import('./Transactions').then(module => ({ default: module.Transactions })))
@@ -22,6 +23,8 @@ const plannerHash = '#seasonal-planner'
 const route = () => location.hash.toLowerCase() === plannerHash ? 'Calendar' : location.hash.toLowerCase() === '#purchases' ? 'Transactions' : pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
 
 function App() {
+  const acceptedHash = useRef(location.hash)
+  const routePosition = useRef<number>(history.state?.homesteadRoute ?? 0)
   const [seasonal, setSeasonal] = useState(() => location.hash.toLowerCase() === plannerHash)
   const [plannerVisited, setPlannerVisited] = useState(seasonal)
   const [calendarDate, selectCalendarDate] = useState(localDate)
@@ -57,12 +60,31 @@ function App() {
       })
       unsubscribe = () => subscription.unsubscribe()
     }).catch(fail)
+    history.replaceState({ ...history.state, homesteadRoute: routePosition.current }, '')
     const hashChanged = () => {
+      if (location.hash === acceptedHash.current) return
+      const nextPosition: number | undefined = history.state?.homesteadRoute
+      if (!allowDiscard()) {
+        const delta = nextPosition === undefined ? -1 : routePosition.current - nextPosition
+        if (delta) history.go(delta)
+        else history.replaceState(history.state, '', acceptedHash.current || location.pathname + location.search)
+        return
+      }
+      routePosition.current = nextPosition ?? routePosition.current + 1
+      if (nextPosition === undefined) history.replaceState({ ...history.state, homesteadRoute: routePosition.current }, '')
+      acceptedHash.current = location.hash
+      setItem(undefined)
       const next = route()
       if (next) { setSeasonal(location.hash.toLowerCase() === plannerHash); if (location.hash.toLowerCase() === plannerHash) setPlannerVisited(true); setPage(next); setFocus({}); setTransactionFocus(undefined); setCalendarEvent(undefined) }
     }
+    const unload = (event: BeforeUnloadEvent) => {
+      if (!protectUnload()) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', unload)
     window.addEventListener('hashchange', hashChanged)
-    return () => { active = false; unsubscribe?.(); window.removeEventListener('hashchange', hashChanged) }
+    return () => { active = false; unsubscribe?.(); window.removeEventListener('hashchange', hashChanged); window.removeEventListener('beforeunload', unload) }
   }, [])
   useEffect(() => {
     const appearance = data?.prefs.appearance ?? 'System'
@@ -103,17 +125,22 @@ function App() {
     }
   }
   function navigate(next: Page, nextFocus: InventoryFocus = {}, planner = false) {
+    if (!allowDiscard()) return false
+    setItem(undefined)
     setSeasonal(planner)
     if (planner) setPlannerVisited(true)
     const hash = planner ? plannerHash : '#' + next.toLowerCase()
-    if (location.hash !== hash) history.pushState(null, '', hash)
+    if (location.hash !== hash) history.pushState({ homesteadRoute: ++routePosition.current }, '', hash)
+    acceptedHash.current = hash
     setFocus(nextFocus)
     setCalendarEvent(undefined)
     setTransactionFocus(undefined)
     setPage(next)
     window.scrollTo(0, 0)
+    return true
   }
   function openItem(next: Item, returnTo?: TransactionFocus, focus?: string) {
+    if (!allowDiscard()) return
     if (page === 'Calendar') setCalendarEvent(undefined)
     if (returnTo) setTransactionFocus(returnTo)
     setRecordFocus(focus)
@@ -160,9 +187,7 @@ function App() {
   return <AppContext.Provider value={{
     data, run, openItem, toggleOwnership, ownershipPending: id => ownershipUpdates[id] !== undefined, errorNotice: notice.error ? notice.text : undefined,
     openTransactions: (focus: TransactionFocus) => {
-      setItem(undefined)
-      navigate('Transactions')
-      setTransactionFocus(focus)
+      if (navigate('Transactions')) setTransactionFocus(focus)
     },
     preferences: (patch: Partial<Preferences>) => run(() => db.preferences(patch)),
     exportCsv: (items?: Item[]) => void run(() => download(csv(items ?? data.items, data), `HomesteadManagement-${items ? 'Transactions' : 'Inventory'}-${localDate()}.csv`, 'text/csv;charset=utf-8'), 'CSV download started.'),
@@ -180,17 +205,17 @@ function App() {
         {!item && <button className="icon masthead-settings" aria-label="Open settings" onClick={() => navigate('Settings')}><SettingsIcon size={22} /></button>}
       </header>
       <main id="main-content" tabIndex={-1}>
-        {updateReady && !item && <div className="banner"><span>An app update is ready.</span><button className="secondary" onClick={() => void run(applyUpdate)}>Update now</button></div>}
+        {updateReady && !item && <div className="banner"><span>An app update is ready.</span><button className="secondary" onClick={() => { if (allowDiscard()) void run(applyUpdate) }}>Update now</button></div>}
         {remind && !item && <div className="banner"><span>It’s time to back up your inventory.</span><button className="secondary" onClick={exportBackup}>Back up now</button></div>}
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
         {shownItem ? <Details key={shownItem.id}
           item={shownItem} recordFocus={recordFocus} close={closeDetails} replace={setItem} /> :
           page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} /> :
           page === 'Overview' ? <Overview seasonal={() => navigate('Calendar', {}, true)} inventory={focus => navigate('Inventory', focus)} purchase={mode => {
-            navigate('Transactions')
+            if (!navigate('Transactions')) return
             if (mode) setTransactionFocus({ mode, itemId: '' })
           }} calendar={(date, eventId) => {
-            navigate('Calendar')
+            if (!navigate('Calendar')) return
             if (date) selectCalendarDate(date)
             setCalendarEvent(eventId)
           }} /> :
@@ -200,9 +225,9 @@ function App() {
               <button aria-pressed={!seasonal} onClick={() => navigate('Calendar')}>Calendar</button>
               <button aria-pressed={seasonal} onClick={() => navigate('Calendar', {}, true)}>Seasonal Planner</button>
             </div>
-            <div hidden={seasonal}><Calendar key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /></div>
-            <div hidden={!seasonal}>{plannerVisited && <Suspense fallback={<p role="status">Opening Seasonal Planner…</p>}><SeasonalPlanner openEvent={(date, eventId) => {
-              navigate('Calendar')
+            <div hidden={seasonal}><Calendar active={!seasonal} key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /></div>
+            <div hidden={!seasonal}>{plannerVisited && <Suspense fallback={<p role="status">Opening Seasonal Planner…</p>}><SeasonalPlanner active={seasonal} openEvent={(date, eventId) => {
+              if (!navigate('Calendar')) return
               selectCalendarDate(date)
               setCalendarEvent(eventId)
             }} /></Suspense>}</div>

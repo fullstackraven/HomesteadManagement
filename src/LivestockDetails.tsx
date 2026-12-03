@@ -1,3 +1,4 @@
+import { allowDiscard, useFormDraft } from './unsaved'
 import { EventForm } from './CalendarForms'
 import { useState } from 'react'
 import { useInventory } from './context'
@@ -111,6 +112,7 @@ function AnimalRecordForm({ item, kind, record, close }: {
   const [additional, setAdditional] = useState(record?.kind === 'health' ? record.additionalAnimals ?? [] : [])
   const [search, setSearch] = useState('')
   const [birth, setBirth] = useState<BirthDestination['kind']>('none')
+  const draft = useFormDraft(JSON.stringify(additional), busy)
   const health = record?.kind === 'health' ? record : undefined
   const breeding = record?.kind === 'breeding' ? record : undefined
   const weight = record?.kind === 'weight' ? record : undefined
@@ -131,7 +133,7 @@ function AnimalRecordForm({ item, kind, record, close }: {
       else setBusy(false)
     }}>Confirm delete record</button><button className="secondary" onClick={() => setDeleting(false)}>Cancel deletion</button></div>
   </div>
-  return <form className="inset" onSubmit={async event => {
+  return <form ref={draft.form} className="inset" onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     const fields = new FormData(event.currentTarget)
@@ -153,7 +155,7 @@ function AnimalRecordForm({ item, kind, record, close }: {
     const destination: BirthDestination = birth === 'none' ? { kind: birth } :
       birth === 'existing' ? { kind: birth, id: text('offspringGroup') } : { kind: birth, name: text('offspringName') }
     setBusy(true)
-    if (await run(() => db.saveLivestockRecord(next, record?.modified, destination), 'Livestock record saved.')) close()
+    if (await run(() => db.saveLivestockRecord(next, record?.modified, destination), 'Livestock record saved.')) { draft.commit(); close() }
     else setBusy(false)
   }}>
     <h3>{record ? 'Edit' : 'Add'} {kinds[kind].toLowerCase()} record</h3>
@@ -204,7 +206,7 @@ function AnimalRecordForm({ item, kind, record, close }: {
     </div>
     <Field label="Record notes"><textarea name="notes" defaultValue={record?.notes} /></Field>
     <div className="actions"><button className="primary" disabled={busy}>Save record</button>
-      <button type="button" className="secondary" onClick={close}>Cancel</button>
+      <button type="button" className="secondary" onClick={() => { if (allowDiscard()) close() }}>Cancel</button>
       {record && <button type="button" className="secondary" onClick={() => setDeleting(true)}>Delete record</button>}</div>
   </form>
 }

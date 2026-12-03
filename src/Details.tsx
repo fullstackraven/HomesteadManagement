@@ -1,3 +1,4 @@
+import { allowDiscard, useFormDraft } from './unsaved'
 import { SubcategorySelect } from './InventorySubcategories'
 import { LivestockDetails, LivestockFields } from './LivestockDetails'
 import { livestockDefaults, livestockParent } from './livestock'
@@ -40,7 +41,8 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
     }
   }, [item, baseline, dirty])
   const set = <K extends keyof Item>(key: K, value: Item[K]) => setDraft(previous => ({ ...previous, [key]: value }))
-  const leave = () => { if (!dirty || confirm('Discard unsaved equipment changes?')) close() }
+  const protection = useFormDraft(JSON.stringify([draft, service, newSubcategory, defaultLivestockCategory]), busy, dirty)
+  const leave = () => { if (allowDiscard()) close() }
   const text = (key: TextKey, label: string, type = 'text') => <Field label={label}>
     {key === 'notes' || key === 'serviceNotes' ? <textarea value={draft[key]} onChange={event => set(key, event.target.value)} rows={3} /> :
       <input type={type} required={key === 'name'} value={draft[key]} onChange={event => set(key, event.target.value)} />}
@@ -68,14 +70,14 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
         if (existing) await db.editItem(next, baseline, service ?? undefined, useDefaultCategory, group)
         else await db.createItem(next, service ?? undefined, useDefaultCategory, group)
       }, service ? 'Service recorded.' : 'Equipment saved.')
-      if (saved) close()
+      if (saved) { protection.commit(); close() }
     } finally { setBusy(false) }
   }
   return <>
     <button className="text-button" onClick={leave}><ArrowLeft size={18} /> Back</button>
     <h1>{existing ? item.name : animal ? 'Add livestock' : 'Add equipment'}</h1>
     {existing && item.type === 'Livestock' && item.livestock && <LivestockDetails item={item} focus={recordFocus} />}
-    <form onSubmit={event => { event.preventDefault(); if (!busy) void save() }}>
+    <form ref={protection.form} onSubmit={event => { event.preventDefault(); if (!busy) void save() }}>
       <section className="panel"><h2>{draft.type}</h2><div className="form-grid">
         {text('name', equipment ? 'Equipment name' : 'Item name')}
         <ItemTypeField value={draft.type} change={type => {

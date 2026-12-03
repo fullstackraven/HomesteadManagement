@@ -251,3 +251,68 @@ it('writes planner data atomically and blocks accidental duplicate Calendar book
     expect(parseBackup(JSON.stringify(backup(state)))).toEqual(state)
   } finally { await db.delete() }
 })
+
+it('requires a documented treatment, rolls back invalid treatment details, and can reopen without deleting health history', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const data = await db.read()
+    const animal = { ...newItem(data.categories[0].id), name: 'Test sheep group', type: 'Livestock' as const,
+      quantity: 3, status: 'Owned' as const, livestock: { ...livestockDefaults, tracking: 'Group' as const, species: 'Sheep' } }
+    await db.createItem(animal)
+    const event: ManualEvent = { id: 'test-treatment', title: 'Record care', date, type: 'Livestock care',
+      itemId: animal.id, equipmentName: animal.name, notes: '', documentedTreatment: true, anchorDay: 19,
+      recurrence: { unit: 'days', step: 7, basis: 'completion', until: '', count: 2 }, cutoff: null, exceptions: [] }
+    await db.saveEvent(event)
+    await expect(db.completeEvent(event.id, 0, date, '', false, date, undefined, event)).rejects.toThrow(/Record the treatment/)
+    const details = { name: 'Synthetic treatment', treatment: 'Other treatment' as const, dose: '', doseUnit: '' }
+    await expect(db.completeEvent(event.id, 0, date, '', false, date, { ...details, meatUntil: 'invalid' }, event)).rejects.toThrow(/Invalid livestock/)
+    expect((await db.events.get(event.id))?.exceptions).toEqual([])
+    expect(await db.livestockRecords.count()).toBe(0)
+    const writes = await Promise.allSettled([0, 1].map(() => db.completeEvent(event.id, 0, date, '', false, date, details, event)))
+    expect(writes.map(write => write.status).sort()).toEqual(['fulfilled', 'rejected'])
+    const [record] = await db.livestockRecords.toArray()
+    expect(record).toMatchObject({ occurrenceKey: event.id + ':0', itemId: animal.id, name: details.name })
+    expect(parseBackup(JSON.stringify(backup(await db.read()))).livestockRecords).toEqual([record])
+    await expect(db.removeLivestockRecord(record, false)).rejects.toThrow(/Reopen the linked/)
+    const completed = (await db.events.get(event.id))!
+    await db.reopenEvent(event.id, 0, date, completed, true)
+    const detached = (await db.livestockRecords.get(record.id)) as HealthRecord
+    expect(detached.occurrenceKey).toBeUndefined()
+    const reopened = (await db.events.get(event.id))!
+    await db.completeEvent(event.id, 0, date, '', false, date, undefined, reopened, detached)
+    expect(await db.livestockRecords.count()).toBe(1)
+    expect((await db.items.get(animal.id))?.quantity).toBe(3)
+    expect(await db.sales.count()).toBe(0)
+    expect(await db.purchases.count()).toBe(0)
+  } finally { await db.delete() }
+})
+
+it('reconciles a legacy Planner skip with its scheduled Calendar event in a single transaction', async () => {
+  const { annualStatus } = await import('../src/seasonal/state')
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const id = 'freeze-water'
+    const year = 2026
+    const event: ManualEvent = { id: 'season-test', title: 'Synthetic seasonal task', date, type: 'Other',
+      seasonal: { id, year }, itemId: null, equipmentName: '', notes: '', anchorDay: 19,
+      recurrence: null, cutoff: null, exceptions: [] }
+    await db.saveEvent(event)
+    await db.updatePlanner(planner => ({ ...planner, history: [
+      { id, year, date, status: 'Skipped' },
+      { id, year: year - 1, date: '2025-11-19', status: 'Completed' },
+    ] }))
+    const before = await db.read()
+    const stale = annualStatus(before.planner, before.events, id, year)
+    expect(stale).toMatchObject({ status: 'Scheduled', direct: { status: 'Skipped' } })
+    await db.resolvePlannerActivity(id, year, stale, 'skip')
+    const after = await db.read()
+    expect(annualStatus(after.planner, after.events, id, year)).toMatchObject({ status: 'Skipped', option: { eventId: 'manual-season-test-0' } })
+    expect(after.planner.history).toEqual([{ id, year: year - 1, date: '2025-11-19', status: 'Completed' }])
+    await expect(db.resolvePlannerActivity(id, year, stale, 'complete')).rejects.toThrow(/changed elsewhere/)
+    await db.resolvePlannerActivity(id, year, annualStatus(after.planner, after.events, id, year), 'reopen')
+    const reopened = await db.read()
+    expect(annualStatus(reopened.planner, reopened.events, id, year).status).toBe('Scheduled')
+  } finally { await db.delete() }
+})
