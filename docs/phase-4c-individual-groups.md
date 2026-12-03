@@ -19,3 +19,13 @@ IndexedDB uses the existing items table and requires no structural migration. Sc
 A group stays the operational home of its existing Calendar reminders, and existing Phase 3 group treatment retains group-level history. This workstream adds no individual treatment, sale allocation or lifecycle batch. Those actions and the full piglet lifecycle scenario belong to Phase 4D. Advanced searches across group members, locations and inventory reconciliation belong to Phase 4E. Historical type and species labels remain editable as record corrections, while new assignments require a compatible group.
 
 The existing physical iPhone checklist applies. Verify mobile group creation, conversion preview, an offline reload, individual identity navigation, filtered selection, keyboard interaction, backup restoration and update activation on a physical device.
+
+## Verification
+
+- Clean lockfile install succeeded. The exact Phase 4B baseline at `13402ec` passed 58 unit tests and built successfully. The pre-implementation browser run passed all 53 existing Chromium tests.
+- The final implementation passed 64 unit tests, all 54 Chromium Playwright tests, strict TypeScript, unused-code checking, the production build and Git whitespace checks. Browser coverage included offline conversion, origin preservation through a filtered group move, stale operations, backup restore and worker activation from the exact Phase 4B build.
+- The unchanged lockfile reports four Moderate build-chain findings, zero High or Critical findings and zero production findings. Workbox precached 15 entries totaling 761.61 KiB. The existing Vite main-chunk advisory remains.
+- A synthetic Node run with 8,754 inventory rows, including 80 groups and 8,000 members, derived the inventory metrics in 13 ms and parsed and validated the backup in 257 ms. This was a single local measurement and did not measure device rendering.
+- WebKit could not launch because of missing host libraries. Physical iPhone verification remains pending.
+
+[Livestock conversion preview](phase-4c/livestock-conversion-mobile.png) and [equipment member selection in dark mode](phase-4c/equipment-group-dark-mobile.png).
