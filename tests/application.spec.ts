@@ -253,6 +253,7 @@ test('plans, exports, partially fulfills and removes intentional purchases witho
   await expect(page.getByRole('region', { name: 'Planned spending' })).toContainText('$75.00')
   await actions.click()
   await page.getByRole('menuitem', { name: 'Record purchase' }).click()
+  await page.getByRole('combobox', { name: 'Inventory effect', exact: true }).selectOption('add')
   await page.getByLabel('Actual unit price (USD)').fill('20')
   await page.getByRole('button', { name: 'Save purchase' }).click()
   await expect(page.getByRole('button', { name: 'Purchases', exact: true })).toHaveAttribute('aria-pressed', 'true')
