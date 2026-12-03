@@ -6,15 +6,20 @@ import { extname, resolve, sep } from 'node:path'
 
 test('offers a service worker update and preserves data through activation', async ({ page, context }) => {
   let release = 1
-  const root = resolve('dist')
+  let blockWorker = false
+  const currentRoot = resolve('dist')
+  // Use the previous release's actual artifacts for upgrade verification when available.
+  const previousRoot = resolve(process.env.HOMESTEAD_PREVIOUS_BUILD ?? currentRoot)
   const base = '/HomesteadManagement/'
   const headers: Record<string, string> = {
     '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webmanifest': 'application/manifest+json', '.png': 'image/png',
   }
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://localhost')
+    const root = release === 1 ? previousRoot : currentRoot
     const path = resolve(root, url.pathname.slice(base.length) || 'index.html')
     if (!url.pathname.startsWith(base) || !path.startsWith(root + sep)) { response.writeHead(404).end(); return }
+    if (blockWorker && url.pathname === base + 'sw.js') { response.writeHead(503).end(); return }
     try {
       const contents = await readFile(path)
       response.setHeader('Cache-Control', 'no-store')
@@ -39,6 +44,15 @@ test('offers a service worker update and preserves data through activation', asy
     await otherTab.getByRole('button', { name: 'Portable generator', exact: true }).click()
     await otherTab.getByLabel('Equipment notes').fill('Keep this other draft')
     release = 2
+    blockWorker = true
+    const failedUpdate = await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready
+      try { await registration.update(); return false }
+      catch { return !!navigator.serviceWorker.controller && !registration.waiting }
+    })
+    expect(failedUpdate).toBe(true)
+    await expect(page.getByLabel('Equipment notes')).toHaveValue('Keep this service tag')
+    blockWorker = false
     await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready
       await registration.update()
@@ -55,5 +69,16 @@ test('offers a service worker update and preserves data through activation', asy
     await expect(checkbox).toBeChecked()
     await page.getByRole('button', { name: 'ABC fire extinguishers', exact: true }).click()
     await expect(page.getByLabel('Equipment notes')).toHaveValue('Keep this service tag')
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await context.setOffline(true)
+    await page.reload()
+    await expect(checkbox).toBeChecked()
+    for (const name of ['Overview', 'Inventory', 'Transactions', 'Calendar', 'Settings']) {
+      await page.getByRole('navigation').getByRole('link', { name, exact: true }).click()
+      await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+    }
+    await page.getByRole('navigation').getByRole('link', { name: 'Calendar', exact: true }).click()
+    await page.getByRole('button', { name: 'Seasonal Planner', exact: true }).click()
+    await expect(page.getByRole('searchbox', { name: 'Search seasonal guidance' })).toBeVisible()
   } finally { server.close() }
 })
