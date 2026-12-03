@@ -316,6 +316,7 @@ test('creates and manages lists and quick-adds gear directly in Inventory', asyn
   await page.getByLabel('List name').fill('wORKSHOP ANNEX')
   await page.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('already exists')
+  page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await menu.click()
   await expect(header).toHaveAttribute('aria-expanded', 'true')

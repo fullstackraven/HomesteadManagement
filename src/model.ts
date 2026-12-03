@@ -36,6 +36,7 @@ export type RecurrenceInterval = { unit: 'days' | 'months'; step: number }
 export type Recurrence = RecurrenceInterval & { basis: 'scheduled' | 'completion'; until: string; count: number | null }
 export type EventFields = {
   title: string; type: EventType; date: string; notes: string; itemId: string | null; equipmentName: string
+  documentedTreatment?: true
 }
 export type LegacyEvent = EventFields & {
   id: string; completedDate: string; recurrence: RecurrenceInterval | null; anchorDay: number

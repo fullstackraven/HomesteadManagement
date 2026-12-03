@@ -1,10 +1,11 @@
+import { draftSnapshot, reloadWithConsent } from './unsaved'
 import { useEffect, useRef, useState } from 'react'
 
 export function useOffline(reportError: () => void) {
   const [updateReady, setUpdateReady] = useState(false)
   const [offlineReady, setOfflineReady] = useState(false)
   const registration = useRef<ServiceWorkerRegistration | null>(null)
-  const requestedReload = useRef(false)
+  const requestedReload = useRef<string>(undefined)
   const error = useRef(reportError)
   error.current = reportError
 
@@ -15,7 +16,11 @@ export function useOffline(reportError: () => void) {
     let controller = workers.controller
     let removeRegistrationListeners: (() => void) | undefined
     function onControlChange() {
-      if (requestedReload.current) { location.reload(); return }
+      if (requestedReload.current !== undefined) {
+        const consent = requestedReload.current
+        requestedReload.current = undefined
+        if (draftSnapshot() === consent) { reloadWithConsent(); return }
+      }
       if (controller && controller !== workers.controller) setUpdateReady(true)
       controller = workers.controller
       if (controller) setOfflineReady(true)
@@ -53,8 +58,8 @@ export function useOffline(reportError: () => void) {
 
   function applyUpdate() {
     const waiting = registration.current?.waiting
-    if (!waiting) { location.reload(); return }
-    requestedReload.current = true
+    if (!waiting) { reloadWithConsent(); return }
+    requestedReload.current = draftSnapshot()
     waiting.postMessage({ type: 'SKIP_WAITING' })
   }
   return { updateReady, offlineReady, applyUpdate }

@@ -71,3 +71,18 @@ test('seasonal preferences hide disabled areas and permit temporary all-area bro
   await page.getByLabel('Activity area', { exact: true }).selectOption({ label: 'All activity areas' })
   await expect(page.getByRole('button', { name: /Inventory seed before ordering/ })).toBeVisible()
 })
+
+test('a Planner skip resolves the linked Calendar occurrence and keeps its navigation', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 3, 12))
+  await page.goto('/HomesteadManagement/#seasonal-planner')
+  const guidance = page.getByRole('searchbox', { name: 'Search seasonal guidance' })
+  await guidance.fill('drinking water available')
+  const activity = page.getByRole('button', { name: /drinking water available/i }).first()
+  await activity.click()
+  await page.getByRole('button', { name: 'Add to Calendar' }).click()
+  await page.getByRole('button', { name: 'Save event' }).click()
+  await page.getByRole('button', { name: 'Skip linked occurrence' }).click()
+  await expect(page.getByRole('button', { name: 'Restore activity' })).toBeVisible()
+  await page.getByRole('button', { name: 'View Calendar event' }).click()
+  await expect(page.getByRole('button', { name: 'Undo skip' })).toBeVisible()
+})

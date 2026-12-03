@@ -1,3 +1,4 @@
+import { allowDiscard, useFormDraft } from './unsaved'
 import { useState } from 'react'
 import { useInventory } from './context'
 import { type Category } from './model'
@@ -11,20 +12,21 @@ export function CategoryNameForm({ category, label, submit, expand = false, onSa
   const [expectedName] = useState(category?.name)
   const [name, setName] = useState(category?.name ?? '')
   const [busy, setBusy] = useState(false)
-  return <form className="actions compact" onSubmit={async event => {
+  const draft = useFormDraft(undefined, busy)
+  return <form ref={draft.form} className="actions compact" onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     setBusy(true)
     try {
       let saved: Category | undefined
       if (await run(async () => { saved = await db.saveCategory(name, category?.id, expand, expectedName) }, category ? 'List renamed.' : 'List created.') && saved) {
-        onSave(saved)
+        draft.commit(); onSave(saved)
       }
     } finally { setBusy(false) }
   }}>
     <Field label={label}><input required value={name} onChange={event => setName(event.target.value)} /></Field>
     <button className={category ? 'secondary' : 'primary'} disabled={busy}>{submit}</button>
-    {cancel && <button className="secondary" type="button" onClick={cancel}>Cancel</button>}
+    {cancel && <button className="secondary" type="button" onClick={() => { if (allowDiscard()) cancel() }}>Cancel</button>}
   </form>
 }
 

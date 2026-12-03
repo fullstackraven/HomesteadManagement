@@ -34,17 +34,29 @@ export function annualStatus(planner: PlannerData, events: ManualEvent[], id: st
   const range = { from: (year - 1) + '-12-01', to: year + '-11-30' }
   const linked = events.filter(event => event.seasonal?.id === id)
   const options = linked.flatMap(event => {
-    const entries = occurrences(event, range).filter(entry => entry.index !== 0)
+    const entries = occurrences(event, range).filter(entry => entry.index !== 0 &&
+      entry.scheduledDate >= range.from && entry.scheduledDate <= range.to)
+    for (const exception of event.exceptions) {
+      if (exception.index === 0 || exception.kind === 'delete' ||
+          exception.scheduledDate < range.from || exception.scheduledDate > range.to ||
+          entries.some(entry => entry.index === exception.index)) continue
+      const entry = occurrenceAt(event, exception.index)
+      if (entry) entries.push(entry)
+    }
     const first = event.seasonal?.year === year ? occurrenceAt(event, 0) : undefined
     if (first) entries.push(first)
-    return entries.filter(entry => entry.status === 'completed' || entry.status === 'scheduled')
-      .map(entry => ({ entry, eventId: 'manual-' + event.id + '-' + entry.index }))
-  }).sort((a, b) => a.entry.event.date.localeCompare(b.entry.event.date))
-  const complete = options.find(option => option.entry.status === 'completed')
-  if (complete) return { status: 'Completed', date: complete.entry.completedDate, option: complete }
-  if (direct) return { status: direct.status, date: direct.date }
-  const scheduled = options[0]
-  return scheduled ? { status: 'Scheduled', date: scheduled.entry.event.date, option: scheduled } : { status: 'Not started' }
+    return entries.filter(entry => entry.status !== 'projected')
+      .map(entry => ({ entry, series: event, eventId: 'manual-' + event.id + '-' + entry.index }))
+  }).sort((a, b) => a.entry.event.date.localeCompare(b.entry.event.date) || a.eventId.localeCompare(b.eventId))
+  const option = options.find(option => option.entry.status === 'completed') ??
+    options.find(option => option.entry.status === 'scheduled') ?? options[0]
+  if (option) {
+    const { entry } = option
+    const status = entry.status === 'completed' ? 'Completed' : entry.status === 'skipped' ? 'Skipped' : 'Scheduled'
+    return { status, date: entry.completedDate ?? entry.event.date, option, direct }
+  }
+  return direct ? { status: direct.status, date: direct.date, direct } : { status: 'Not started' }
+
 }
 
 export function filterGuidance(items: Recommendation[], { period, area, query, enabled, year }: {

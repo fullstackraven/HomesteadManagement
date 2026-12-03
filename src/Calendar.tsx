@@ -8,6 +8,7 @@ import { useInventory } from './context'
 import { addDays, eventTypes, localDate, money, type EventType } from './model'
 import { db } from './storage'
 import { actualCents, moneyCents } from './purchaseLedger'
+import { allowDiscard } from './unsaved'
 import { Empty } from './ui'
 import { occurrences, recurrenceLabel } from './recurrence'
 
@@ -16,9 +17,9 @@ const icons = { Purchase: ShoppingCart, Sale: ArrowLeftRight, 'Livestock care': 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const typeClass = (type: EventType) => 'event-' + type.toLowerCase().replaceAll(' ', '-')
 
-type Panel = { mode: 'new' } | { mode: 'details' | 'edit' | 'complete' | 'complete-event' | 'delete-event'; id: string } | { mode: 'schedule'; id?: string }
+type Panel = { mode: 'new' } | { mode: 'edit' | 'treatment'; id: string; snapshot: CalendarEntry } | { mode: 'details' | 'complete' | 'complete-event' | 'delete-event'; id: string } | { mode: 'schedule'; id?: string }
 
-export function Calendar({ date, select, eventId }: { date: string; select: (date: string) => void; eventId?: string }) {
+export function Calendar({ active, date, select, eventId }: { active: boolean; date: string; select: (date: string) => void; eventId?: string }) {
   const { data, openItem, run, errorNotice } = useInventory()
   const [filter, setFilter] = useState<EventType | ''>('')
   const [panel, setPanel] = useState<Panel | undefined>(eventId ? { mode: 'details', id: eventId } : undefined)
@@ -29,8 +30,9 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
   const [recent, setRecent] = useState<CalendarEntry>()
   const recentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(recentTimer.current), [])
-  const editing = panel?.mode === 'edit'
+  const editing = panel?.mode === 'edit' || panel?.mode === 'treatment'
   const modal = !!panel && !editing
+  useEffect(() => { if (!active) setPanel(undefined) }, [active])
   const calendarScroll = useRef<number | undefined>(undefined)
   const editorTrigger = useRef<HTMLElement | null>(null)
   const editorHeading = useRef<HTMLHeadingElement>(null)
@@ -40,12 +42,14 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
       window.scrollTo({ top: 0, behavior: 'instant' })
     } else if (!panel && calendarScroll.current !== undefined) {
       const trigger = editorTrigger.current
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true })
-      window.scrollTo({ top: calendarScroll.current, behavior: 'instant' })
+      if (active) {
+        if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+        window.scrollTo({ top: calendarScroll.current, behavior: 'instant' })
+      }
       calendarScroll.current = undefined
       editorTrigger.current = null
     }
-  }, [editing, panel])
+  }, [active, editing, panel])
   useLayoutEffect(() => {
     const dialog = panelRef.current
     if (dialog && !dialog.open) dialog.showModal()
@@ -64,8 +68,8 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
   const entries = useMemo(() => calendarEntries(data, { from: range.from, to: range.to }), [data, range.from, range.to])
   const upcomingEntries = useMemo(() => calendarEntries(data, { from: addDays(today, 1), to: '9999-12-31' },
     { upcoming: true, type: filter }), [data, today, filter])
-  const entry = panel && 'id' in panel ? entries.find(value => value.id === panel.id) ??
-    upcomingEntries.find(value => value.id === panel.id) : undefined
+  const entry = panel && 'id' in panel ? 'snapshot' in panel ? panel.snapshot :
+    entries.find(value => value.id === panel.id) ?? upcomingEntries.find(value => value.id === panel.id) : undefined
   const visible = filter ? entries.filter(value => value.type === filter) : entries
   const agenda = visible.filter(value => value.date === date)
   const upcoming = recent && !upcomingEntries.some(value => value.id === recent.id) && (!filter || recent.type === filter)
@@ -83,12 +87,15 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
   const close = (value?: string) => { if (value) select(value); setPanel(undefined) }
   async function toggleTask(value: CalendarEntry, showDate: boolean) {
     if (value.source !== 'manual' || busy.current.has(value.id)) return
+    if (!value.done && value.occurrence.event.documentedTreatment) { editEvent(value, 'treatment'); return }
     busy.current.add(value.id)
     setPending([...busy.current])
     try {
       const { series, occurrence } = value
+      const detach = value.done && !!occurrence.event.documentedTreatment
+      if (detach && !confirm('Reopen this reminder and keep the existing treatment in livestock history?')) return
       const saved = value.done
-        ? await run(() => db.reopenEvent(series.id, occurrence.index, occurrence.scheduledDate, series), 'Task reopened.')
+        ? await run(() => db.reopenEvent(series.id, occurrence.index, occurrence.scheduledDate, series, detach), 'Task reopened.')
         : await run(() => db.completeEvent(series.id, occurrence.index, localDate(), '', false, occurrence.scheduledDate, undefined, series), 'Task completed.')
       if (!saved) return
       clearTimeout(recentTimer.current)
@@ -99,11 +106,11 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
       setPending([...busy.current])
     }
   }
-  function editEvent(value: CalendarEntry) {
+  function editEvent(value: CalendarEntry, mode: 'edit' | 'treatment' = 'edit') {
     calendarScroll.current = window.scrollY
     editorTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setSwipe('')
-    setPanel({ mode: 'edit', id: value.id })
+    setPanel({ mode, id: value.id, snapshot: value })
   }
   function skipEvent(value: Extract<CalendarEntry, { source: 'manual' }>) {
     setSwipe('')
@@ -120,7 +127,7 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
     const key = (showDate ? 'upcoming:' : 'agenda:') + value.id
     const manual = value.source === 'manual' ? value : undefined
     const actionable = manual?.occurrence.status === 'scheduled' || value.done && !!manual
-    const show = (mode: 'details' | 'edit' | 'complete' | 'delete-event' | 'schedule') => {
+    const show = (mode: 'details' | 'complete' | 'delete-event' | 'schedule') => {
       setSwipe('')
       setPanel({ mode, id: value.id })
     }
@@ -143,28 +150,37 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
   const livestockLink = entry?.source === 'livestock' && entry.record.kind === 'health'
     ? entry.record.additionalAnimals?.map(link => data.items.find(item => item.id === link.itemId)).find(Boolean) : undefined
   const animal = equipment ?? livestockLink
+  const documentedRecord = entry?.source === 'manual' && entry.done && entry.occurrence.event.documentedTreatment
+    ? data.livestockRecords.find(record => record.kind === 'health' && record.occurrenceKey === entry.series.id + ':' + entry.occurrence.index)
+    : undefined
   const service = entry?.source === 'service' ? entry.service : undefined
   return <>
     {editing && <section className="calendar-edit-page" aria-labelledby="calendar-edit-title">
-      <button className="text-button" onClick={() => close()}><ArrowLeft size={17} aria-hidden="true" /> Back to Calendar</button>
-      <h1 id="calendar-edit-title" ref={editorHeading} tabIndex={-1}>Edit event</h1>
-      {entry?.source === 'manual' ? <>
+      <button className="text-button" onClick={() => { if (allowDiscard()) close() }}><ArrowLeft size={17} aria-hidden="true" /> Back to Calendar</button>
+      <h1 id="calendar-edit-title" ref={editorHeading} tabIndex={-1}>{panel.mode === 'treatment' ? 'Record treatment' : 'Edit event'}</h1>
+      {panel.mode === 'treatment' && !entry && <p>This occurrence is no longer available.</p>}
+      {panel.mode === 'treatment' && entry?.source === 'manual' && <EventCompletionForm series={entry.series} occurrence={entry.occurrence} close={() => close()} />}
+      {panel.mode !== 'treatment' && (entry?.source === 'manual' ? <>
         <EventForm date={entry.date} series={entry.series} occurrence={entry.occurrence} close={() => close()} standalone />
         <details className="subsection">
           <summary>Event actions</summary>
           <div className="actions">
-            {entry.occurrence.status === 'scheduled' && <button className="secondary" onClick={() => setPanel({ mode: 'complete-event', id: entry.id })}>Record completion details</button>}
-            <button className="secondary" onClick={() => setPanel({ mode: 'details', id: entry.id })}>View event details</button>
+            {entry.occurrence.status === 'scheduled' && <button className="secondary" onClick={() => {
+              if (!allowDiscard()) return
+              if (entry.occurrence.event.documentedTreatment) editEvent(entry, 'treatment')
+              else setPanel({ mode: 'complete-event', id: entry.id })
+            }}>Record completion details</button>}
+            <button className="secondary" onClick={() => { if (allowDiscard()) setPanel({ mode: 'details', id: entry.id }) }}>View event details</button>
             {entry.series.recurrence && <button className="secondary" onClick={async () => {
-              if (await skipEvent(entry)) close()
+              if (allowDiscard() && await skipEvent(entry)) close()
             }}>Skip occurrence</button>}
-            <button className="danger" onClick={() => void deleteEvent(entry)}>Delete event</button>
+            <button className="danger" onClick={() => { if (allowDiscard()) void deleteEvent(entry) }}>Delete event</button>
           </div>
         </details>
-      </> : <p>This event is no longer available.</p>}
+      </> : <p>This event is no longer available.</p>)}
     </section>}
     {modal && <dialog ref={panelRef} className="calendar-dialog calendar-panel" aria-label="Calendar event panel"
-      onCancel={event => { event.preventDefault(); close() }}>
+      onCancel={event => { event.preventDefault(); if (allowDiscard()) close() }}>
       {errorNotice && <p className="calendar-error" role="alert">{errorNotice}</p>}
       {panel.mode === 'new' && <EventForm date={date} close={close} />}
       {panel.mode === 'complete-event' && entry?.source === 'manual' && <EventCompletionForm series={entry.series} occurrence={entry.occurrence} close={() => close()} />}
@@ -202,8 +218,17 @@ export function Calendar({ date, select, eventId }: { date: string; select: (dat
           {entry.occurrence.scheduledDate !== entry.date && <p>Originally scheduled {dateLabel(entry.occurrence.scheduledDate)}</p>}
           {entry.occurrence.event.notes && <p className="event-notes">{entry.occurrence.event.notes}</p>}
           {entry.occurrence.completionNotes && <p className="event-notes">{entry.occurrence.completionNotes}</p>}
-          {entry.done ? <button className="secondary" onClick={() => setPanel({ mode: 'complete-event', id: entry.id })}>Correct completion</button> : <div className="actions">
-            {entry.occurrence.status === 'scheduled' && <button className="primary" onClick={() => setPanel({ mode: 'complete-event', id: entry.id })}>Mark complete</button>}
+          {entry.done && documentedRecord && equipment ? <button className="secondary" onClick={() => openItem(equipment, undefined, documentedRecord.id)}>Open treatment record</button> :
+            entry.done ? <button className="secondary" onClick={() => {
+              if (!allowDiscard()) return
+              if (entry.occurrence.event.documentedTreatment) editEvent(entry, 'treatment')
+              else setPanel({ mode: 'complete-event', id: entry.id })
+            }}>Correct completion</button> : <div className="actions">
+            {entry.occurrence.status === 'scheduled' && <button className="primary" onClick={() => {
+              if (!allowDiscard()) return
+              if (entry.occurrence.event.documentedTreatment) editEvent(entry, 'treatment')
+              else setPanel({ mode: 'complete-event', id: entry.id })
+            }}>Mark complete</button>}
             {entry.occurrence.status !== 'skipped' && <button className="secondary" onClick={() => editEvent(entry)}>Edit event</button>}
             {entry.occurrence.status === 'skipped' ? <button className="secondary" onClick={async () => {
               if (await run(() => db.reopenEvent(entry.series.id, entry.occurrence.index, entry.occurrence.scheduledDate, entry.series), 'Occurrence restored.')) close()

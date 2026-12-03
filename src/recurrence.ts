@@ -12,7 +12,7 @@ const monthNumber = (date: string) => Number(date.slice(0, 4)) * 12 + Number(dat
 
 export function eventFields(event: EventFields): EventFields {
   const { title, type, date, notes, itemId, equipmentName } = event
-  return { title, type, date, notes, itemId, equipmentName }
+  return { title, type, date, notes, itemId, equipmentName, ...(event.documentedTreatment && { documentedTreatment: true as const }) }
 }
 
 export function migrateEvent(event: LegacyEvent): ManualEvent {

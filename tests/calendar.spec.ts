@@ -352,6 +352,7 @@ test('keeps task rows flat, swipes actions, and edits on a standalone page', asy
   const cancelBox = (await cancel.boundingBox())!
   const dockBox = (await page.getByRole('navigation').boundingBox())!
   expect(cancelBox.y + cancelBox.height).toBeLessThanOrEqual(dockBox.y)
+  page.once('dialog', dialog => dialog.accept())
   await cancel.click()
   await expect(title).toContainText('Check the gate')
   await expect(filter).toHaveValue('Inspection')
@@ -392,4 +393,27 @@ test('keeps task rows flat, swipes actions, and edits on a standalone page', asy
   await expect(expanded).toHaveAttribute('open', '')
   await expect(filter).toHaveValue('Inspection')
   await expect(day).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('dirty event edits survive canceled dock navigation and can be explicitly discarded', async ({ page }, info) => {
+  await page.goto(base + '#calendar')
+  await addEvent(page, 'Draft protection fixture', 'Cleaning')
+  await page.getByRole('button', { name: 'Save event' }).click()
+  await agenda(page).locator('.calendar-event').filter({ hasText: 'Draft protection fixture' }).click()
+  const name = page.getByRole('textbox', { name: 'Event name' })
+  await name.fill('Unsaved draft')
+  const inventory = page.getByRole('navigation').getByRole('link', { name: 'Inventory' })
+  const dismissed = page.waitForEvent('dialog').then(async dialog => {
+    expect(dialog.message()).toContain('Discard unsaved changes?')
+    await dialog.dismiss()
+  })
+  await inventory.click()
+  await dismissed
+  await expect(name).toHaveValue('Unsaved draft')
+  await expect(page).toHaveURL(/#calendar$/)
+  await page.screenshot({ path: info.outputPath('calendar-unsaved-draft.png') })
+  const discarded = page.waitForEvent('dialog').then(dialog => dialog.accept())
+  await inventory.click()
+  await discarded
+  await expect(page).toHaveURL(/#inventory$/)
 })

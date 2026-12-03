@@ -1,3 +1,4 @@
+import { allowDiscard, useFormDraft } from './unsaved'
 import { livestockDefaults } from './livestock'
 import { ItemTypeField } from './ItemTypeField'
 import { useState } from 'react'
@@ -12,7 +13,8 @@ export function QuickAdd({ categoryId, onAdd, cancel }: {
   const { run, data } = useInventory()
   const [type, setType] = useState<ItemType>(data.categories.find(value => value.id === categoryId)?.name.toLowerCase() === 'livestock' ? 'Livestock' : 'Equipment & assets')
   const [busy, setBusy] = useState(false)
-  return <form className="inset" onSubmit={async event => {
+  const draft = useFormDraft(type, busy)
+  return <form ref={draft.form} className="inset" onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     const fields = new FormData(event.currentTarget)
@@ -27,7 +29,7 @@ export function QuickAdd({ categoryId, onAdd, cancel }: {
       quantity: quantity ? Number(quantity) : type === 'Livestock' ? 0 : null,
     }
     setBusy(true)
-    try { if (await run(() => db.createItem(item), 'Equipment added.')) onAdd(item) }
+    try { if (await run(() => db.createItem(item), 'Equipment added.')) { draft.commit(); onAdd(item) } }
     finally { setBusy(false) }
   }}>
     <Field label={type === 'Equipment & assets' ? 'Equipment name' : 'Item name'}><input name="name" required /></Field>
@@ -40,6 +42,6 @@ export function QuickAdd({ categoryId, onAdd, cancel }: {
       {type === 'Consumables & supplies' && <Field label="Unit of measurement"><select name="unit">{supplyUnits.map(unit => <option key={unit}>{unit}</option>)}</select></Field>}
       <Field label="Quantity owned (optional)"><input name="quantity" type="number" min="0" max="1000000000" step="1" /></Field>
     </div>
-    <div className="actions"><button className="primary" disabled={busy}>Add</button><button type="button" className="secondary" onClick={cancel}>Cancel</button></div>
+    <div className="actions"><button className="primary" disabled={busy}>Add</button><button type="button" className="secondary" onClick={() => { if (allowDiscard()) cancel() }}>Cancel</button></div>
   </form>
 }

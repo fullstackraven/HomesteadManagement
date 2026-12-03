@@ -184,6 +184,34 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
+  async resolvePlannerActivity(id: string, year: number, expected: ReturnType<typeof annualStatus>, action: 'complete' | 'skip' | 'reopen' | 'use-calendar') {
+    await this.transaction('rw', [this.meta, this.events, this.items, this.livestockRecords], async () => {
+      const meta = await this.meta.get('inventory')
+      const planner = meta?.planner ?? defaultPlanner()
+      const current = annualStatus(planner, await this.events.toArray(), id, year)
+      if (JSON.stringify(current) !== JSON.stringify(expected)) {
+        throw new Error('This seasonal activity changed elsewhere. Review the current status and try again.')
+      }
+      const option = current.option
+      if (option) {
+        const { series, entry } = option
+        if ((action === 'complete' || action === 'skip') && entry.status !== 'scheduled') {
+          throw new Error('Only a scheduled occurrence can be completed or skipped.')
+        }
+        if (action === 'complete') await this.completeEvent(series.id, entry.index, localDate(), '', false, entry.scheduledDate, undefined, series)
+        if (action === 'skip') await this.removeEvent(series.id, entry.index, 'one', true, series)
+        if (action === 'reopen') await this.reopenEvent(series.id, entry.index, entry.scheduledDate, series)
+      }
+      await this.updatePlanner(value => ({
+        ...value,
+        history: [...value.history.filter(row => row.id !== id || row.year !== year),
+          ...(!option && (action === 'complete' || action === 'skip') ? [{
+            id, year, date: localDate(), status: action === 'complete' ? 'Completed' as const : 'Skipped' as const,
+          }] : [])],
+      }))
+    })
+  }
+
   private async updateItemFields(id: string, patch: Partial<Pick<Item,
     'status' | 'archived' | 'pinned' | 'plannedPurchase' | 'nextService' | 'quantity' | 'livestock' |
     'desired' | 'estimatedCost' | 'priority' | 'subcategoryId'>>) {
@@ -294,6 +322,9 @@ export class InventoryDatabase extends Dexie {
   }
 
   private async validateEventLink(event: EventFields) {
+    if (event.documentedTreatment && (!event.itemId || (await this.items.get(event.itemId))?.type !== 'Livestock')) {
+      throw new Error('Choose the animal or group receiving this treatment.')
+    }
     if (!event.itemId) return
     const item = await this.items.get(event.itemId)
     if (!item || (event.type === 'Maintenance' && (item.archived || item.status === 'Not Applicable'))) {
@@ -308,7 +339,7 @@ export class InventoryDatabase extends Dexie {
       if (event.seasonal) {
         const planner = (await this.meta.get('inventory'))?.planner ?? defaultPlanner()
         const linked = (await this.events.toArray()).filter(value => value.seasonal?.id === event.seasonal?.id)
-        if (annualStatus(planner, linked, event.seasonal.id, event.seasonal.year).status === 'Scheduled') {
+        if (annualStatus(planner, linked, event.seasonal.id, event.seasonal.year).option) {
           throw new Error('A Calendar event is already scheduled for this recommendation and year.')
         }
       }
@@ -343,11 +374,10 @@ export class InventoryDatabase extends Dexie {
         await this.events.add(successor)
         for (const exception of series.exceptions) if (exception.kind === 'complete' && exception.index > index) {
           const oldKey = series.id + ':' + exception.index
-          const record = await this.livestockRecords.get('care-completion:' + oldKey)
+          const record = await this.livestockRecords.filter(value => value.kind === 'health' && value.occurrenceKey === oldKey).first()
           if (record?.kind !== 'health') continue
           const key = successor.id + ':' + (exception.index - index)
-          await this.livestockRecords.delete(record.id)
-          await this.livestockRecords.add({ ...record, id: 'care-completion:' + key, occurrenceKey: key })
+          await this.livestockRecords.put({ ...record, occurrenceKey: key })
         }
       } else {
         await this.events.put(reviseSeries({ ...draft, id }, series, index, scope))
@@ -355,7 +385,7 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async completeEvent(id: string, index: number, completedDate: string, completionNotes = '', correct = false, expectedDate?: string, care?: { name: string; treatment: HealthRecord['treatment']; dose: string; doseUnit: string }, expected?: ManualEvent) {
+  async completeEvent(id: string, index: number, completedDate: string, completionNotes = '', correct = false, expectedDate?: string, care?: Pick<HealthRecord, 'name' | 'treatment' | 'dose' | 'doseUnit'> & Partial<Pick<HealthRecord, 'method' | 'provider' | 'meatUntil' | 'milkUntil'>>, expected?: ManualEvent, associate?: HealthRecord) {
     await this.transaction('rw', [this.events, this.livestockRecords, this.items], async () => {
       if (!validDate(completedDate) || completedDate > localDate()) throw new Error('Enter a completion date no later than today.')
       const series = await this.events.get(id)
@@ -373,24 +403,43 @@ export class InventoryDatabase extends Dexie {
           (e.index > index && e.completedDate < completedDate)))) {
         throw new Error('The completion date must stay in order with the recorded history.')
       }
+      const key = series.id + ':' + index
+      const item = current.event.itemId ? await this.items.get(current.event.itemId) : undefined
+      if (associate && (!current.event.documentedTreatment || care)) throw new Error('Choose one treatment recording method.')
+      if (current.event.documentedTreatment) {
+        if (correct) throw new Error('Correct the treatment from the linked animal’s health history.')
+        if (item?.type !== 'Livestock' || (!associate && !care?.name.trim())) {
+          throw new Error('Record the treatment or select an existing treatment before completing this occurrence.')
+        }
+        if (associate) {
+          const latest = await this.livestockRecords.get(associate.id)
+          if (JSON.stringify(latest) !== JSON.stringify(associate) || associate.itemId !== item.id ||
+            associate.treatment === 'Health observation' || !associate.name.trim() || associate.occurrenceKey || associate.date !== completedDate) {
+            throw new Error('This treatment cannot be associated. Select an unchanged, unlinked treatment for this animal or group.')
+          }
+          await this.livestockRecords.put({ ...associate, occurrenceKey: key, modified: new Date().toISOString() })
+        }
+        if (care?.treatment === 'Health observation') throw new Error('Choose a documented treatment activity.')
+      }
       const completion: OccurrenceException = { kind: 'complete', index, scheduledDate: current.scheduledDate,
         event: current.event, completedDate, completionNotes }
       await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index), completion] })
-      const key = series.id + ':' + index
-      const recordId = 'care-completion:' + key
-      const existing = await this.livestockRecords.get(recordId)
-      const item = current.event.itemId ? await this.items.get(current.event.itemId) : undefined
+      const baseId = 'care-completion:' + key
+      const previousRecord = await this.livestockRecords.get(baseId)
+      const recordId = current.event.documentedTreatment && previousRecord ? crypto.randomUUID() : baseId
+      const existing = (previousRecord?.kind === 'health' && previousRecord.occurrenceKey === key ? previousRecord : undefined) ?? (correct ? await this.livestockRecords.filter(record =>
+        record.kind === 'health' && record.occurrenceKey === key).first() : undefined)
       const origin = care && series.id.startsWith('livestock-followup:')
         ? await this.livestockRecords.get(series.id.slice('livestock-followup:'.length)) : undefined
       if (existing?.kind === 'health' || (care && item?.type === 'Livestock')) {
         const details = care ?? (existing?.kind === 'health' ? existing : undefined)
         if (!details) return
         const record: HealthRecord = {
-          id: recordId, occurrenceKey: key, itemId: current.event.itemId, animalName: item?.name ?? current.event.equipmentName,
+          id: existing?.id ?? recordId, occurrenceKey: key, itemId: current.event.itemId, animalName: item?.name ?? current.event.equipmentName,
           kind: 'health', date: completedDate, notes: completionNotes, modified: new Date().toISOString(),
           treatment: details.treatment, name: details.name, dose: details.dose, doseUnit: details.doseUnit,
-          method: existing?.kind === 'health' ? existing.method : '', provider: existing?.kind === 'health' ? existing.provider : '',
-          meatUntil: existing?.kind === 'health' ? existing.meatUntil : '', milkUntil: existing?.kind === 'health' ? existing.milkUntil : '',
+          method: care?.method ?? (existing?.kind === 'health' ? existing.method : ''), provider: care?.provider ?? (existing?.kind === 'health' ? existing.provider : ''),
+          meatUntil: care?.meatUntil ?? (existing?.kind === 'health' ? existing.meatUntil : ''), milkUntil: care?.milkUntil ?? (existing?.kind === 'health' ? existing.milkUntil : ''),
           followUp: existing?.kind === 'health' ? existing.followUp : '',
           additionalAnimals: existing?.kind === 'health' ? existing.additionalAnimals : origin?.kind === 'health' ? origin.additionalAnimals : undefined,
         }
@@ -401,7 +450,7 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async reopenEvent(id: string, index: number, expectedDate: string, expected?: ManualEvent) {
+  async reopenEvent(id: string, index: number, expectedDate: string, expected?: ManualEvent, detachTreatment = false) {
     await this.transaction('rw', [this.events, this.livestockRecords], async () => {
       const series = await this.events.get(id)
       this.checkEventSnapshot(series, expected)
@@ -409,7 +458,9 @@ export class InventoryDatabase extends Dexie {
       if (!series || !current || (current.status !== 'completed' && current.status !== 'skipped') || current.scheduledDate !== expectedDate) {
         throw new Error('This completion has changed. Reopen the event to try again.')
       }
-      if (current.status === 'completed' && await this.livestockRecords.get('care-completion:' + id + ':' + index)) {
+      const treatment = current.status === 'completed' ? await this.livestockRecords.filter(record =>
+        record.kind === 'health' && record.occurrenceKey === id + ':' + index).first() : undefined
+      if (treatment && (!detachTreatment || !current.event.documentedTreatment)) {
         throw new Error('This completion has a livestock health record. Open the event to correct the completion details.')
       }
       const pending = { ...series, exceptions: series.exceptions.filter(exception => exception.index !== index) }
@@ -419,6 +470,10 @@ export class InventoryDatabase extends Dexie {
       }
       if (JSON.stringify(original.event) !== JSON.stringify(current.event)) {
         pending.exceptions.push({ kind: 'override', index, scheduledDate: expectedDate, event: current.event })
+      }
+      if (treatment?.kind === 'health') {
+        const { occurrenceKey: _key, ...record } = treatment
+        await this.livestockRecords.put({ ...record, modified: new Date(Math.max(Date.now(), Date.parse(record.modified) + 1)).toISOString() })
       }
       await this.events.put(pending)
     })
@@ -431,7 +486,7 @@ export class InventoryDatabase extends Dexie {
       const current = series && occurrenceAt(series, index)
       if (!series || !current) return
       if (scope === 'one' && current.status === 'completed') throw new Error('Completed history is preserved.')
-      if (!series.recurrence && !series.exceptions.length) { await this.events.delete(id); return }
+      if (!skip && !series.recurrence && !series.exceptions.length) { await this.events.delete(id); return }
       if (scope === 'one') {
         await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index),
           skip ? { kind: 'skip', index, scheduledDate: current.scheduledDate, event: current.event }
@@ -671,12 +726,19 @@ export class InventoryDatabase extends Dexie {
           await this.events.delete(id)
         } else if (existing) throw new Error('Cancel this follow-up in Calendar to preserve its history.')
       }
-      if (updated.kind === 'health' && updated.occurrenceKey && previous?.kind === 'health' && updated.date !== previous.date) {
+      if (updated.kind === 'health' && previous?.kind === 'health' && updated.occurrenceKey !== previous.occurrenceKey) {
+        throw new Error('Change the Calendar association from the linked occurrence.')
+      }
+      if (updated.kind === 'health' && updated.occurrenceKey && previous?.kind === 'health') {
         const split = updated.occurrenceKey.lastIndexOf(':')
         const series = await this.events.get(updated.occurrenceKey.slice(0, split))
         const index = Number(updated.occurrenceKey.slice(split + 1))
         const prior = series?.exceptions.find(e => e.index === index && e.kind === 'complete')
-        if (series && prior?.kind === 'complete') {
+        if (prior?.kind === 'complete' && prior.event.documentedTreatment &&
+          (!updated.name.trim() || updated.treatment === 'Health observation')) {
+          throw new Error('The linked Calendar occurrence requires a documented treatment.')
+        }
+        if (series && prior?.kind === 'complete' && updated.date !== previous.date) {
           if (series.recurrence?.basis === 'completion' && series.exceptions.some(e =>
             e.kind === 'complete' && ((e.index < index && e.completedDate > updated.date) ||
               (e.index > index && e.completedDate < updated.date)))) throw new Error('The corrected date must stay in order with completed care.')
@@ -732,6 +794,14 @@ export class InventoryDatabase extends Dexie {
         const item = current.itemId ? await this.items.get(current.itemId) : undefined
         if (item?.livestock?.tracking !== current.tracking) throw new Error('Restore the original tracking method before reversing this change.')
         await this.applyAnimalDelta(item, -movementDelta(current), departureStatus(current.movement))
+      }
+      if (current.kind === 'health' && current.occurrenceKey) {
+        const separator = current.occurrenceKey.lastIndexOf(':')
+        const series = await this.events.get(current.occurrenceKey.slice(0, separator))
+        const linked = series && occurrenceAt(series, Number(current.occurrenceKey.slice(separator + 1)))
+        if (linked?.status === 'completed' && linked.event.documentedTreatment) {
+          throw new Error('Reopen the linked Calendar treatment before deleting this health record.')
+        }
       }
       if (current.kind === 'health' && current.followUp) {
         const event = await this.events.get('livestock-followup:' + current.id)

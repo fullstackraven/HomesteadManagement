@@ -1,3 +1,4 @@
+import { useFormDraft } from '../unsaved'
 import { useInventory } from '../context'
 import { db } from '../storage'
 import { Field } from '../ui'
@@ -7,14 +8,15 @@ import { validFrostDay } from './timing'
 export function SeasonalPreferencesForm() {
   const { data, run } = useInventory()
   const prefs = data.planner.preferences
+  const draft = useFormDraft()
   return <details className="panel"><summary>Seasonal Preferences</summary>
-    <form onSubmit={event => {
+    <form ref={draft.form} onSubmit={async event => {
       event.preventDefault()
       const fields = new FormData(event.currentTarget)
       const region = fields.get('region') as SeasonalPreferences['region']
       const spring = String(fields.get('spring') ?? '').trim()
       const fall = String(fields.get('fall') ?? '').trim()
-      void run(() => {
+      if (await run(() => {
         if ([spring, fall].some(value => value && !validFrostDay(value))) throw new Error('Use a valid month and day, such as 05-10.')
         return db.updatePlanner(planner => ({
           ...planner, preferences: { region, spring, fall, automatic: fields.has('automatic'),
@@ -22,7 +24,7 @@ export function SeasonalPreferencesForm() {
             enabled: areas.filter(area => fields.has('area:' + area)),
           },
         }))
-      }, 'Seasonal preferences saved.')
+      }, 'Seasonal preferences saved.')) draft.commit()
     }}>
       <p className="muted">Temperate Northern Hemisphere estimates. Check local conditions before acting.</p>
       <Field label="Growing region"><select name="region" defaultValue={prefs.region}>{Object.keys(profiles).map(value => <option key={value}>{value}</option>)}</select></Field>

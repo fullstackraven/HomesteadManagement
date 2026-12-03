@@ -1,3 +1,4 @@
+import { allowDiscard, useFormDraft } from './unsaved'
 import { useState } from 'react'
 import { useInventory } from './context'
 import { localDate, newItem, priorities, unitsNeeded, type Item, type Priority, type PurchaseTransaction } from './model'
@@ -40,7 +41,8 @@ export function PurchasePlanForm({ item: initial, fixed = false, close }: {
   const [item, pick] = useState(initial)
   const [create, setCreate] = useState(false)
   const [busy, setBusy] = useState(false)
-  return <form className="inset purchase-form" onSubmit={async event => {
+  const draft = useFormDraft(item?.id, busy)
+  return <form ref={draft.form} className="inset purchase-form" onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     const fields = new FormData(event.currentTarget)
@@ -48,7 +50,7 @@ export function PurchasePlanForm({ item: initial, fixed = false, close }: {
     setBusy(true)
     try {
       if (await run(() => db.planPurchase({ item: selected, create }, Number(fields.get('remaining')),
-        optionalNumber(fields.get('estimate')), fields.get('priority') as Priority), 'Purchase plan saved.')) close(true)
+        optionalNumber(fields.get('estimate')), fields.get('priority') as Priority), 'Purchase plan saved.')) { draft.commit(); close(true) }
     } finally { setBusy(false) }
   }}>
     <h2>{fixed ? 'Edit estimate' : 'Plan a purchase'}</h2>
@@ -60,7 +62,7 @@ export function PurchasePlanForm({ item: initial, fixed = false, close }: {
       <Field label="Priority"><select name="priority" defaultValue={item?.priority ?? 'Recommended'}>{priorities.map(priority => <option key={priority}>{priority}</option>)}</select></Field>
     </div>
     <div className="actions"><button className="primary" disabled={busy || (!item && !create)}>Save plan</button>
-      <button type="button" className="secondary" onClick={() => close()}>Cancel</button></div>
+      <button type="button" className="secondary" onClick={() => { if (allowDiscard()) close() }}>Cancel</button></div>
   </form>
 }
 
@@ -87,7 +89,8 @@ export function PurchaseRecordForm({ item: initial, transaction: currentTransact
   const inactive = item?.archived || item?.status === 'Not Applicable'
   const added = create || (!!item && !inactive && add)
   const pickItem = (next?: Item) => { pick(next); setAdd(next?.status !== 'Owned' && !next?.quantity) }
-  return <form className="inset purchase-form" onSubmit={async event => {
+  const draft = useFormDraft(item?.id, busy)
+  return <form ref={draft.form} className="inset purchase-form" onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     const fields = new FormData(event.currentTarget)
@@ -100,7 +103,7 @@ export function PurchaseRecordForm({ item: initial, transaction: currentTransact
       if (await run(async () => {
         saved = transaction ? await db.editPurchase(transaction.id, values, reconcile ? Number(fields.get('stock')) : undefined, transaction, item) :
           await db.recordPurchase({ item: selected, create }, values, added, optionalNumber(fields.get('priorStock')) ?? undefined)
-      }, transaction ? 'Purchase updated.' : 'Purchase recorded.') && saved) close(saved)
+      }, transaction ? 'Purchase updated.' : 'Purchase recorded.') && saved) { draft.commit(); close(saved) }
     } finally { setBusy(false) }
   }}>
     <h2>{transaction ? 'Edit purchase' : 'Record a purchase'}</h2>
@@ -122,6 +125,6 @@ export function PurchaseRecordForm({ item: initial, transaction: currentTransact
     <Field label="Retailer (optional)"><input name="retailer" defaultValue={transaction?.retailer} /></Field>
     <Field label="Purchase notes (optional)"><textarea name="notes" rows={2} defaultValue={transaction?.notes} /></Field>
     <div className="actions"><button className="primary" disabled={busy || (!transaction && !item && !create)}>Save purchase</button>
-      <button type="button" className="secondary" onClick={() => close()}>Cancel</button></div>
+      <button type="button" className="secondary" onClick={() => { if (allowDiscard()) close() }}>Cancel</button></div>
   </form>
 }
