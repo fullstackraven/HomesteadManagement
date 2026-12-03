@@ -1,6 +1,6 @@
 import { defaultPlanner } from './seasonal/model'
 import { validPlanner, validSeasonYear } from './seasonal/state'
-import { acquisitions, healthTypes, lifeStatuses, livestockDefaults, validAncestry, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
+import { acquisitions, healthTypes, intendedPurposes, lifeStatuses, livestockDefaults, validAncestry, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
 import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, originKinds, trackingModes, stockReasons, collectionBalances, currentQuantity, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item, type Subcategory } from './model'
 
 import { saleCents, type Sale } from './sales'
@@ -8,7 +8,7 @@ import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 14
+const schemaVersion = 15
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -116,7 +116,8 @@ export function validSale(value: unknown): value is Sale {
 
 const optionalDate = (value: unknown) => value === '' || validDate(value)
 function validLivestockProfile(value: unknown) {
-  return object(value) && (value.damId === undefined || text(value.damId)) &&
+  return object(value) && (value.purpose === undefined || (value.tracking === 'Individual' && members(intendedPurposes, value.purpose))) &&
+    (value.damId === undefined || text(value.damId)) &&
     (value.sireId === undefined || text(value.sireId)) && members(['Individual', 'Group'], value.tracking) && string(value.species) &&
     string(value.breed) && members(sexes, value.sex) && optionalDate(value.birth) && typeof value.estimatedBirth === 'boolean' &&
     optionalDate(value.acquired) && members(acquisitions, value.acquisition) && string(value.tag) && members(lifeStatuses, value.lifeStatus)
@@ -144,7 +145,7 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
 
 export function parseBackup(source: string, report?: (repairs: number) => void): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt, sportsCatalogApplied } = data
   if (sportsCatalogApplied !== undefined && typeof sportsCatalogApplied !== 'boolean') throw new Error('Invalid catalog reconciliation state.')
   const prefs = object(data.prefs) ? {

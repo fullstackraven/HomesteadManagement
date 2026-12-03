@@ -8,9 +8,12 @@ export const healthTypes = ['Medication', 'Deworming', 'Vaccination', 'Veterinar
 export const movements = ['Birth', 'Hatching', 'Butchering', 'Death', 'Gift received', 'Gift given', 'Transfer in', 'Transfer out'] as const
 export const pregnancyStatuses = ['Unknown', 'Exposed', 'Confirmed', 'Not pregnant', 'Delivered'] as const
 export const weightUnits = ['lb', 'kg'] as const
+export const intendedPurposes = ['Unassigned', 'Breeding', 'For sale', 'Processing', 'Egg production', 'Milk production', 'Other'] as const
+export type IntendedPurpose = typeof intendedPurposes[number]
 export type LifeStatus = typeof lifeStatuses[number]
 
 export type LivestockProfile = {
+  purpose?: IntendedPurpose
   damId?: string
   sireId?: string
   tracking: 'Individual' | 'Group'
@@ -59,6 +62,16 @@ export type BirthDestination = { kind: 'none' } | { kind: 'existing'; id: string
 
 export const activeLivestock = (item: Item) => item.type === 'Livestock' && !item.archived &&
   item.status === 'Owned' && item.livestock?.lifeStatus === 'Active' && (item.quantity ?? 0) > 0
+
+export function activePurposeCounts(items: Item[]) {
+  const counts = new Map<IntendedPurpose, number>()
+  for (const item of items) {
+    if (!activeLivestock(item) || item.livestock?.tracking !== 'Individual') continue
+    const purpose = item.livestock.purpose ?? 'Unassigned'
+    counts.set(purpose, (counts.get(purpose) ?? 0) + 1)
+  }
+  return counts
+}
 
 export function livestockTotals(items: Item[]) {
   const active = items.filter(activeLivestock)

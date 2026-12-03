@@ -3,7 +3,7 @@ import { EventForm } from './CalendarForms'
 import { useState } from 'react'
 import { useInventory } from './context'
 import { dateLabel } from './dates'
-import { acquisitions, healthTypes, lifeStatuses, livestockTitle, movements, pregnancyStatuses, sexes, species, weightUnits,
+import { acquisitions, healthTypes, intendedPurposes, type IntendedPurpose, lifeStatuses, livestockTitle, movements, pregnancyStatuses, sexes, species, weightUnits,
   type BirthDestination, type LivestockProfile, type LivestockRecord, type HealthRecord } from './livestock'
 import { localDate, type Item } from './model'
 import { moneyCents, actualCents } from './purchaseLedger'
@@ -18,10 +18,17 @@ export function LivestockFields({ value, change, current, fixedTracking }: {
 }) {
   const set = <K extends keyof LivestockProfile>(key: K, field: LivestockProfile[K]) => change({ ...value, [key]: field })
   return <>
-    <Field label="Tracking method"><select value={value.tracking} disabled={fixedTracking} onChange={event => set('tracking', event.target.value as LivestockProfile['tracking'])}>
+    <Field label="Tracking method"><select value={value.tracking} disabled={fixedTracking} onChange={event => {
+      const tracking = event.target.value as LivestockProfile['tracking']
+      change({ ...value, tracking, ...(tracking === 'Group' && { purpose: undefined }) })
+    }}>
       {options(['Individual', 'Group'])}</select></Field>
     <Field label="Species"><input list="livestock-species" value={value.species} required onChange={event => set('species', event.target.value)} /></Field>
     <datalist id="livestock-species">{options(species)}</datalist>
+    {value.tracking === 'Individual' && <Field label="Intended purpose"><select value={value.purpose ?? 'Unassigned'} onChange={event => {
+      const purpose = event.target.value as IntendedPurpose
+      set('purpose', purpose === 'Unassigned' ? undefined : purpose)
+    }}>{options(intendedPurposes)}</select></Field>}
     <Field label="Breed"><input value={value.breed} onChange={event => set('breed', event.target.value)} /></Field>
     <Field label="Sex"><select value={value.sex} onChange={event => set('sex', event.target.value as LivestockProfile['sex'])}>{options(sexes)}</select></Field>
     <Field label="Date of birth or hatch"><input type="date" max={localDate()} value={value.birth} onChange={event => set('birth', event.target.value)} /></Field>

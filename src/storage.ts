@@ -2,7 +2,7 @@ import { sportsAdditions, sportsCategoryId } from './sportsCatalog'
 import { seasonalYear } from './seasonal/timing'
 import { defaultPlanner, type PlannerData } from './seasonal/model'
 import { annualStatus, validPlanner } from './seasonal/state'
-import { activeLivestock, departureStatus, livestockDefaults, validAncestry, livestockParent, movementDelta, type BirthDestination, type HealthRecord, type LivestockRecord, type LifeStatus } from './livestock'
+import { activeLivestock, departureStatus, intendedPurposes, type IntendedPurpose, livestockDefaults, validAncestry, livestockParent, movementDelta, type BirthDestination, type HealthRecord, type LivestockRecord, type LifeStatus } from './livestock'
 import { previewLivestockConversion } from './livestockConversion'
 import { type UnitBatch } from './inventoryGroups'
 import type { Sale, SaleFields } from './sales'
@@ -377,6 +377,23 @@ export class InventoryDatabase extends Dexie {
       for (const item of members) {
         await this.updateItemFields(item.id, { collectionId: to ?? undefined,
           groupTransfers: [...(item.groupTransfers ?? []), { from: item.collectionId ?? null, to, at }] })
+      }
+    })
+  }
+
+  async assignLivestockPurpose(expected: readonly Item[], purpose: IntendedPurpose) {
+    await this.transaction('rw', [this.items, this.meta], async () => {
+      if (!expected.length || new Set(expected.map(item => item.id)).size !== expected.length || !intendedPurposes.includes(purpose)) {
+        throw new Error('Choose individual animals and an intended purpose.')
+      }
+      const selection = await Promise.all(expected.map(item => this.requireItem(item)))
+      if (selection.some(item => !activeLivestock(item) || item.quantity !== 1 || item.livestock?.tracking !== 'Individual')) {
+        throw new Error('Review the selection. Every animal must be an active individual.')
+      }
+      for (const item of selection) {
+        const profile = item.livestock!
+        if ((profile.purpose ?? 'Unassigned') === purpose) continue
+        await this.updateItemFields(item.id, { livestock: { ...profile, purpose: purpose === 'Unassigned' ? undefined : purpose } })
       }
     })
   }
