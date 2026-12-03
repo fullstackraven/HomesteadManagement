@@ -19,10 +19,10 @@ export function LivestockSummary({ totals, onOpen }: {
   </button>
 }
 
-export function CategoryHead({ name, items, open, onClick, actions, livestockRoot }: {
-  name: string; items: Item[]; open?: boolean; onClick?: () => void; actions: ReactNode; livestockRoot?: boolean
+export function CategoryHead({ name, items, open, onClick, actions, livestockRoot, balances }: {
+  name: string; items: Item[]; open?: boolean; onClick?: () => void; actions: ReactNode; livestockRoot?: boolean; balances?: Map<string, number>
 }) {
-  const { owned, total, percent } = coverage(items)
+  const { owned, total, percent } = coverage(items, balances)
   const livestockOnly = livestockRoot || /^livestock(?: \(archived\))?$/i.test(name.trim()) ||
     (items.length > 0 && items.every(item => item.type === 'Livestock'))
   const livestock = livestockOnly ? livestockTotals(items) : undefined
@@ -37,7 +37,7 @@ export function CategoryHead({ name, items, open, onClick, actions, livestockRoo
     {!livestockOnly && <Progress percent={percent} label={name + ' coverage'} />}
   </div>
 }
-export function Row({ item, onOpen, onToggle, actions, pending }: { item: Item; pending: boolean; onOpen: () => void; onToggle: () => void; actions?: ReactNode }) {
+export function Row({ item, onOpen, onToggle, actions, pending, owned = item.status === 'Owned', units, quantityLocked }: { item: Item; quantityLocked?: boolean; pending: boolean; owned?: boolean; units?: number; onOpen: () => void; onToggle: () => void; actions?: ReactNode }) {
   if (item.type === 'Livestock') return <li id={'equipment-' + item.id} className="equipment-row livestock-row">
     <button className="equipment-name" aria-label={item.name} aria-describedby={'animal-summary-' + item.id} onClick={onOpen}>{item.name}
       <small id={'animal-summary-' + item.id}>{[item.livestock?.species, item.livestock?.tracking === 'Group' ? (item.quantity ?? 'Unknown') + ' animals' : item.livestock?.sex,
@@ -45,13 +45,12 @@ export function Row({ item, onOpen, onToggle, actions, pending }: { item: Item; 
     </button>
     {actions ?? <button className="icon row-detail" aria-label={'Details for ' + item.name} onClick={onOpen}><ChevronRight size={17} /></button>}
   </li>
-  const owned = item.status === 'Owned'
   return <li id={'equipment-' + item.id} className={'equipment-row' + (owned ? ' owned' : '')}>
     <label className="check-hit">
-      <input type="checkbox" aria-label={'Own ' + item.name} checked={owned} disabled={pending || item.archived || item.status === 'Not Applicable'} onChange={onToggle} />
+      <input type="checkbox" aria-label={'Own ' + item.name} checked={owned} disabled={quantityLocked || units !== undefined || pending || item.archived || item.status === 'Not Applicable'} onChange={onToggle} />
       <span className="check-box"><Check size={15} /></span>
     </label>
-    <button className="equipment-name" onClick={onOpen}>{item.name}{item.archived && <small>Archived</small>}{item.status === 'Not Applicable' && <small>Not applicable</small>}</button>
+    <button className="equipment-name" onClick={onOpen}>{item.name}{units !== undefined && <small>{units} individual units</small>}{item.archived && <small>Archived</small>}{item.status === 'Not Applicable' && <small>Not applicable</small>}</button>
     <span className={'priority priority-' + item.priority[0]} aria-label={item.priority} title={item.priority}>{item.priority[0]}</span>
     {actions ?? <button className="icon row-detail" aria-label={'Details for ' + item.name} onClick={onOpen}><ChevronRight size={17} /></button>}
   </li>

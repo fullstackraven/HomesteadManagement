@@ -5,7 +5,7 @@ export const extendedCents = (unitPrice: number | null, quantity: number | null)
   unitPrice === null || quantity === null || !Number.isFinite(unitPrice) || unitPrice < 0 || !Number.isSafeInteger(quantity) || quantity < 0
     ? null : BigInt(Math.round(unitPrice * 100)) * BigInt(quantity)
 export const actualCents = (purchase: PurchaseTransaction) => extendedCents(purchase.price, purchase.quantity)
-export const plannedCents = (item: Item) => extendedCents(item.estimatedCost, unitsNeeded(item))
+export const plannedCents = (item: Item, quantity = item.quantity) => extendedCents(item.estimatedCost, unitsNeeded(item, quantity))
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 export function moneyCents(cents: bigint | null): string {
   if (cents === null) return '—'

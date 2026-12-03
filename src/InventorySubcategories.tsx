@@ -33,10 +33,10 @@ export function MoveInventoryForm({ item, groups, close }: { item: Item; groups:
   </form>
 }
 
-export function InventorySubcategories({ category, livestock, groups, all, matches, query, filtering, renderRows, expanded, toggle, expandNew }: {
+export function InventorySubcategories({ category, livestock, groups, all, matches, query, filtering, renderRows, expanded, toggle, expandNew, balances }: {
   category: Category; livestock: boolean; groups: Subcategory[]; all: Item[]; matches: Item[]; query: string; filtering: boolean
   renderRows: (items: Item[]) => ReactNode
-  expanded: (key: string) => boolean; toggle: (key: string) => void; expandNew: (key: string) => void
+  expanded: (key: string) => boolean; toggle: (key: string) => void; expandNew: (key: string) => void; balances: Map<string, number>
 }) {
   const { data, preferences, run, openItem } = useInventory()
   const [menu, setMenu] = useState('')
@@ -75,7 +75,7 @@ export function InventorySubcategories({ category, livestock, groups, all, match
       const { animals } = livestockTotals(items)
       count = `${animals} active ${animals === 1 ? 'animal' : 'animals'}`
     } else {
-      const { owned, total } = coverage(items)
+      const { owned, total } = coverage(items, balances)
       count = `${owned} of ${total} owned`
     }
     return <div className="line livestock-group-heading">

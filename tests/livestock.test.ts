@@ -377,3 +377,71 @@ it('bounds the full agenda while including every scheduled occurrence and exclud
     expect(calendarAttention(data, '2026-11-18').overdue).toBe(overdue.length)
   } finally { await db.delete() }
 })
+
+it('preserves stable inventory history and derives an individual collection from actual owned units', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const data = await db.read()
+    const item = { ...newItem(data.categories[0].id), name: 'Test generators', status: 'Owned' as const,
+      quantity: 3, desired: 4, purchaseDate: date, purchasePrice: 100, lastService: date, notes: 'Original history' }
+    await db.createItem(item)
+    const original = (await db.read()).items.find(row => row.id === item.id)!
+    expect(parseBackup(JSON.stringify({ ...backup(await db.read()), schemaVersion: 12 })).items.find(row => row.id === item.id)).toEqual(original)
+    await db.adjustQuantity(original, 2, 'Loss')
+    await expect(db.changeTracking(original, 'Individual', 3)).rejects.toThrow(/changed elsewhere/)
+    const adjusted = (await db.read()).items.find(row => row.id === item.id)!
+    expect(adjusted.stockAdjustments?.[0]).toMatchObject({ before: 3, after: 2, reason: 'Loss' })
+    await expect(db.changeTracking(adjusted, 'Individual', 3)).rejects.toThrow(/Correct any known quantity/)
+    await db.changeTracking(adjusted, 'Individual', 2)
+    const converted = await db.read()
+    const parent = converted.items.find(row => row.id === item.id)!
+    const members = converted.items.filter(row => row.collectionId === parent.id)
+    expect(parent).toMatchObject({ trackingMode: 'Individual', quantity: null, desired: 4, lastService: date, notes: item.notes })
+    expect(members.map(row => row.name)).toEqual(expect.arrayContaining(['Test generators 01', 'Test generators 02']))
+    expect(new Set(members.map(row => row.id)).size).toBe(2)
+    expect(converted.purchases).toHaveLength(1)
+    expect(converted.purchases[0].itemId).toBe(item.id)
+    expect(inventoryMetrics(converted.items).equipment).toEqual(inventoryMetrics([...data.items, original]).equipment)
+    expect(inventoryMetrics(converted.items).physicalUnits.get('Units')).toBe(2)
+    await expect(db.changeTracking(parent, 'Quantity', 2)).rejects.toThrow(/individual history/)
+    await expect(db.recordPurchase({ item: parent, create: false }, { date, quantity: 1, price: 100, retailer: '', notes: '' }, true)).rejects.toThrow(/individual unit/)
+    expect(await db.purchases.count()).toBe(1)
+    await db.saveSale('test-sale', { itemId: members[0].id, itemName: members[0].name, itemType: item.type, date,
+      quantity: 1, price: 90, buyer: '', notes: '', adjusted: true })
+    const sold = await db.read()
+    expect(inventoryMetrics(sold.items).physicalUnits.get('Units')).toBe(1)
+    expect(inventoryMetrics(sold.items).equipment).toEqual(inventoryMetrics(converted.items).equipment)
+    expect(sold.sales).toHaveLength(1)
+    expect(parseBackup(JSON.stringify(backup(sold))).items.filter(row => row.collectionId === parent.id)).toHaveLength(2)
+    expect(() => parseBackup(JSON.stringify(backup({ ...sold, items: sold.items.filter(row => row.id !== parent.id) })))).toThrow(/invalid inventory unit relationship/)
+  } finally { await db.delete() }
+})
+
+it('counts a known quantity independently from ownership and preserves separate adjustment and transaction effects', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const data = await db.read()
+    const item = { ...newItem(data.categories[0].id), name: 'Test bedding', type: 'Consumables & supplies' as const, unit: 'Bags' }
+    await db.createItem(item)
+    await db.changeTracking(item, 'Ownership', null)
+    const ownership = (await db.read()).items.find(row => row.id === item.id)!
+    const owned = await db.changeItem(ownership, 'toggle-owned')
+    expect(owned.quantity).toBeNull()
+    await db.changeTracking(owned, 'Quantity', 5)
+    const counted = (await db.read()).items.find(row => row.id === item.id)!
+    expect(inventoryMetrics([counted]).physicalUnits.get('Bags')).toBe(5)
+    await expect(db.adjustQuantity(counted, 6, 'Consumption')).rejects.toThrow(/applicable adjustment/)
+    await expect(db.adjustQuantity(counted, -1, 'Consumption')).rejects.toThrow(/valid current stock/)
+    await db.adjustQuantity(counted, 4, 'Consumption')
+    expect(await db.purchases.count()).toBe(0)
+    expect(await db.sales.count()).toBe(0)
+    const current = (await db.read()).items.find(row => row.id === item.id)!
+    await db.recordPurchase({ item: current, create: false }, { date, quantity: 3, price: 5, retailer: '', notes: '' }, true)
+    expect((await db.items.get(item.id))?.quantity).toBe(7)
+    await db.saveSale('partial', { itemId: current.id, itemName: current.name, itemType: current.type, date,
+      quantity: 2, price: 6, buyer: '', notes: '', adjusted: true })
+    expect((await db.items.get(item.id))?.quantity).toBe(5)
+  } finally { await db.delete() }
+})

@@ -1,14 +1,14 @@
 import { defaultPlanner } from './seasonal/model'
 import { validPlanner, validSeasonYear } from './seasonal/state'
 import { acquisitions, healthTypes, lifeStatuses, livestockDefaults, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
-import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item, type Subcategory } from './model'
+import { itemTypes, itemTypeDefaults, defaultPrefs, newItem, priorities, statuses, sorts, pages, localDate, normalizePurchaseIntent, unitsNeeded, eventTypes, trackingModes, stockReasons, collectionBalances, currentQuantity, type Data, type ManualEvent, type LegacyEvent, type EventFields, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Item, type Subcategory } from './model'
 
 import { saleCents, type Sale } from './sales'
 import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 12
+const schemaVersion = 13
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -28,6 +28,17 @@ const shape = (value: Record<string, unknown>, template: Record<string, unknown>
 
 export function validItem(value: unknown): value is Item {
   return object(value) && shape(value, { ...newItem('', 'validation', ''), livestock: undefined }) &&
+    (value.trackingMode === undefined || (members(trackingModes, value.trackingMode) && value.type !== 'Livestock' &&
+      (value.trackingMode === 'Quantity' || value.quantity === null) &&
+      (value.trackingMode !== 'Quantity' || value.quantity === null || value.status === 'Not Applicable' ||
+        (value.status === 'Owned') === (Number(value.quantity) > 0)))) &&
+    (value.collectionId === undefined || (text(value.collectionId) && value.trackingMode === undefined && value.type !== 'Livestock' &&
+      !value.catalog && (value.quantity === 0 || value.quantity === 1) && (value.status !== 'Owned' || value.quantity === 1))) &&
+    (value.stockAdjustments === undefined || (Array.isArray(value.stockAdjustments) &&
+      value.stockAdjustments.every(row => object(row) && text(row.id) && iso(row.at) &&
+        (row.before === null || boundedInteger(row.before, 0, MAX_PURCHASE_VALUE)) &&
+        boundedInteger(row.after, 0, MAX_PURCHASE_VALUE) && members(stockReasons, row.reason)) &&
+      unique(value.stockAdjustments.map(row => row.id)))) &&
     (value.subcategoryId == null || text(value.subcategoryId)) &&
     text(value.id) && text(value.name) && text(value.categoryId) &&
     members(itemTypes, value.type) && text(value.unit) && (value.reorderAt === null || integer(value.reorderAt)) &&
@@ -120,7 +131,7 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
 
 export function parseBackup(source: string, report?: (repairs: number) => void): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt, sportsCatalogApplied } = data
   if (sportsCatalogApplied !== undefined && typeof sportsCatalogApplied !== 'boolean') throw new Error('Invalid catalog reconciliation state.')
   const prefs = object(data.prefs) ? {
@@ -193,6 +204,11 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
     }
     return item
   })
+  const inventoryById = new Map(items.map(item => [item.id, item]))
+  for (const item of items) if (item.collectionId) {
+    const parent = inventoryById.get(item.collectionId)
+    if (parent?.trackingMode !== 'Individual' || parent.type !== item.type) throw new Error('The backup contains an invalid inventory unit relationship.')
+  }
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
   if (!livestockRecords.every(record => validLink(record.itemId) && (record.kind !== 'breeding' || validLink(record.partnerId)) &&
@@ -274,7 +290,7 @@ const csvCell = (value: unknown) => {
   return '"' + safe.replaceAll('"', '""') + '"'
 }
 export function csv(items: Item[], data: Data) {
-  const fields = Object.keys(newItem('', 'fields', '')) as (keyof Item)[]
+  const fields = [...Object.keys(newItem('', 'fields', '')), 'trackingMode', 'collectionId'] as (keyof Item)[]
   const names = new Map(data.categories.map(category => [category.id, category.name]))
   const groups = new Map(data.subcategories.map(group => [group.id, group.name]))
   return [['Category', 'Subcategory', ...fields], ...items.map(item => [names.get(item.categoryId), groups.get(item.subcategoryId ?? ''), ...fields.map(field => field === 'livestock' ? item.livestock && JSON.stringify(item.livestock) : item[field])])]
@@ -282,7 +298,8 @@ export function csv(items: Item[], data: Data) {
 }
 export function listText(items: Item[], data: Data, format?: 'purchases') {
   const names = new Map(data.categories.map(category => [category.id, category.name]))
-  if (format === 'purchases') return items.map(item => `[ ] ${item.name} — ${names.get(item.categoryId)} · ${item.priority} · ${unitsNeeded(item)} remaining`).join('\n')
+  const balances = collectionBalances(data.items)
+  if (format === 'purchases') return items.map(item => `[ ] ${item.name} — ${names.get(item.categoryId)} · ${item.priority} · ${unitsNeeded(item, currentQuantity(item, balances))} remaining`).join('\n')
   return items.map(item => `${item.status === 'Owned' ? '[x]' : '[ ]'} ${item.name} — ${names.get(item.categoryId)} · ${item.priority} · ${item.status}`).join('\n')
 }
 
@@ -295,9 +312,10 @@ export function purchaseCsv(records: PurchaseTransaction[]) {
 
 export function plannedCsv(items: Item[], data: Data) {
   const names = new Map(data.categories.map(category => [category.id, category.name]))
+  const balances = collectionBalances(data.items)
   const rows = [['Equipment', 'Category', 'Priority', 'Quantity remaining', 'Estimated unit price (USD)', 'Estimated remaining total (USD)', 'Pinned'],
-    ...items.map(item => [item.name, names.get(item.categoryId) ?? '', item.priority, unitsNeeded(item), item.estimatedCost,
-      decimalCents(plannedCents(item)), item.pinned])]
+    ...items.map(item => [item.name, names.get(item.categoryId) ?? '', item.priority, unitsNeeded(item, currentQuantity(item, balances)), item.estimatedCost,
+      decimalCents(plannedCents(item, currentQuantity(item, balances))), item.pinned])]
   return rows.map(row => row.map(csvCell).join(',')).join('\r\n')
 }
 

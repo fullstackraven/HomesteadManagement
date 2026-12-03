@@ -2,12 +2,13 @@ import { allowDiscard, useFormDraft } from './unsaved'
 import { SubcategorySelect } from './InventorySubcategories'
 import { LivestockDetails, LivestockFields } from './LivestockDetails'
 import { livestockDefaults, livestockParent } from './livestock'
+import { InventoryTracking } from './InventoryTracking'
 import { ItemTypeField } from './ItemTypeField'
 import { useEffect, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { validItem } from './backup'
 import { useInventory } from './context'
-import { localDate, money, priorities, statuses, supplyUnits, type Item, type Service } from './model'
+import { individualCollection, localDate, money, priorities, statuses, supplyUnits, type Item, type Service } from './model'
 import { db } from './storage'
 import { Empty, Field } from './ui'
 
@@ -77,16 +78,17 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
     <button className="text-button" onClick={leave}><ArrowLeft size={18} /> Back</button>
     <h1>{existing ? item.name : animal ? 'Add livestock' : 'Add equipment'}</h1>
     {existing && item.type === 'Livestock' && item.livestock && <LivestockDetails item={item} focus={recordFocus} />}
+    {existing && item.type !== 'Livestock' && <InventoryTracking item={item} blocked={dirty || busy} />}
     <form ref={protection.form} onSubmit={event => { event.preventDefault(); if (!busy) void save() }}>
       <section className="panel"><h2>{draft.type}</h2><div className="form-grid">
         {text('name', equipment ? 'Equipment name' : 'Item name')}
-        <ItemTypeField value={draft.type} change={type => {
+        {!draft.trackingMode && !draft.collectionId && <ItemTypeField value={draft.type} change={type => {
           setNewSubcategory(undefined)
           setDraft(previous => ({ ...previous, type, livestock: type === 'Livestock'
             ? previous.livestock ?? { ...livestockDefaults, tracking: (previous.quantity ?? 0) > 1 ? 'Group' : 'Individual' } : previous.livestock,
             quantity: type === 'Livestock' && !existing ? previous.quantity ?? 0 : previous.quantity }))
           if (!existing && !draft.subcategoryId) setDefaultLivestockCategory(type === 'Livestock')
-        }} />
+        }} />}
         <Field label="Category"><select value={animal && defaultLivestockCategory && !existing ? 'livestock-default' : draft.categoryId} onChange={event => {
           const categoryId = event.target.value
           setDefaultLivestockCategory(categoryId === 'livestock-default')
@@ -104,14 +106,16 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
             <input required value={newSubcategory} onChange={event => setNewSubcategory(event.target.value)} />
           </Field>}
         </div>}
-        {!animal && <Field label="Ownership status"><select value={draft.status} onChange={event => set('status', event.target.value as Item['status'])}>{statuses.map(value => <option key={value}>{value}</option>)}</select></Field>}
+        {!animal && !individualCollection(draft) && !draft.collectionId && <Field label="Ownership status"><select value={draft.status} onChange={event => set('status', event.target.value as Item['status'])}>{statuses.filter(value => draft.trackingMode !== 'Quantity' || draft.quantity === null ||
+            value === 'Not Applicable' || value === draft.status || (draft.quantity > 0 ? value === 'Owned' : value !== 'Owned'))
+            .map(value => <option key={value}>{value}</option>)}</select></Field>}
         <Field label="Priority"><select value={draft.priority} onChange={event => set('priority', event.target.value as Item['priority'])}>{priorities.map(value => <option key={value}>{value}</option>)}</select></Field>
         {animal && draft.livestock ? <>
           <LivestockFields value={draft.livestock} current={existing && item.type === 'Livestock'} change={value => {
             set('livestock', value)
           }} />
           {draft.livestock.lifeStatus === 'Active' && number('quantity', 'Current animal quantity')}
-        </> : number('quantity', 'Quantity owned')}
+        </> : !draft.trackingMode && !draft.collectionId && number('quantity', 'Quantity owned')}
         {number('desired', 'Desired quantity')}
         {text('location', animal ? 'Pasture, pen or housing' : 'Storage location')}
         {equipment && <>{text('condition', 'Condition')}{text('brand', 'Brand')}{text('model', 'Model')}
