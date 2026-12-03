@@ -23,3 +23,13 @@ Desired quantity stays separate from actual quantity. A shortfall offers a separ
 Phase 4C retains responsibility for livestock quantity-group conversion, batch creation, and origin and management groups. Phase 4D covers batch sale, treatment and lifecycle workflows. Phase 4E covers advanced member search, locations and merge previews. Existing livestock profiles and group population calculations continue to use their own domain model. The basic conversion here does not assign origin, management, lineage or purchase allocation to any new individual.
 
 Physical iPhone testing remains pending. The existing Phase 4A checklist applies, with additional checks for count input, preview confirmation, individual navigation, backup restore and an offline reload on a narrow screen.
+
+## Verification
+
+- Clean Node 24.22.3 and npm 11.19.1 installation. Baseline passed 56 unit tests, 52 Chromium Playwright tests and the production build.
+- Final implementation passed 58 unit tests and all 53 Chromium Playwright tests, including offline conversion and reload, Phase 1 cross-tab safeguards, backup validation and restoration, and service worker activation from actual Phase 4A production artifacts.
+- Production build, strict TypeScript, unused-code checks and Git whitespace checks passed. Workbox generated 15 precache entries totaling 739.16 KiB. The prior main-chunk advisory remains.
+- The unchanged lockfile reports four Moderate build-chain findings, zero High or Critical findings and zero production findings.
+- Chromium separately confirmed that a count of two and a target of five prefill a purchase plan for three. WebKit was blocked by missing host libraries. No physical iPhone verification was performed.
+
+[Mobile conversion preview](phase-4b/tracking-conversion-mobile.png) and [desired quantity and shortfall in dark mode](phase-4b/quantity-shortfall-dark.png).
