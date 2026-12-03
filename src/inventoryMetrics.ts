@@ -1,21 +1,29 @@
 import { activeLivestock, livestockTotals } from './livestock'
-import { applicable, coverage, type Item } from './model'
+import { applicable, collectionBalances, coverage, equipmentStatus, individualCollection, type Item } from './model'
 
-export const ownedInventoryEntry = (item: Item) => item.type === 'Livestock'
+export const ownedInventoryEntry = (item: Item, balances: ReadonlyMap<string, number> = new Map()) => item.type === 'Livestock'
   ? activeLivestock(item)
-  : item.status === 'Owned'
+  : equipmentStatus(item, balances) === 'Owned'
 
 export function inventoryMetrics(items: Item[]) {
-  const entries = applicable(items)
-  const equipment = coverage(entries)
+  const entries = applicable(items).filter(item => !item.collectionId)
+  const balances = collectionBalances(items)
+  const equipment = coverage(items, balances)
   const checklist = entries.filter(item => item.type !== 'Livestock')
-  const unreviewed = checklist.filter(item => item.status === 'Unreviewed')
+  const unreviewed = checklist.filter(item => equipmentStatus(item, balances) === 'Unreviewed')
   const livestock = livestockTotals(entries)
+  const physicalUnits = new Map<string, number>()
+  for (const item of applicable(items)) {
+    if (item.type !== 'Livestock' && !individualCollection(item) && item.status === 'Owned' && item.quantity !== null) {
+      physicalUnits.set(item.unit, (physicalUnits.get(item.unit) ?? 0) + item.quantity)
+    }
+  }
   return {
+    physicalUnits,
     activeEntries: entries.length,
     ownedEntries: equipment.owned + livestock.records,
     equipment,
-    neededEntries: checklist.filter(item => item.status === 'Needed').length,
+    neededEntries: checklist.filter(item => equipmentStatus(item, balances) === 'Needed').length,
     unreviewedEntries: unreviewed.length,
     essentialReview: unreviewed.filter(item => item.priority === 'Essential').length,
     livestock,

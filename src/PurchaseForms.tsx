@@ -1,7 +1,7 @@
 import { allowDiscard, useFormDraft } from './unsaved'
 import { useState } from 'react'
 import { useInventory } from './context'
-import { localDate, newItem, priorities, unitsNeeded, type Item, type Priority, type PurchaseTransaction } from './model'
+import { collectionBalances, currentQuantity, individualCollection, localDate, newItem, priorities, unitsNeeded, type Item, type Priority, type PurchaseTransaction } from './model'
 import { db } from './storage'
 import { extendedCents, MAX_PURCHASE_VALUE, moneyCents } from './purchaseLedger'
 import { Empty, Field } from './ui'
@@ -37,8 +37,11 @@ function PurchaseEquipment({ item, pick, create, setCreate, historical }: {
 export function PurchasePlanForm({ item: initial, fixed = false, close }: {
   item?: Item; fixed?: boolean; close: (saved?: boolean) => void
 }) {
-  const { run } = useInventory()
+  const { data, run } = useInventory()
   const [item, pick] = useState(initial)
+  const balanceOf = (selected?: Item) => selected ? currentQuantity(selected, collectionBalances(data.items)) : null
+  const [balance, setBalance] = useState(() => balanceOf(initial))
+  const pickItem = (selected?: Item) => { pick(selected); setBalance(balanceOf(selected)) }
   const [create, setCreate] = useState(false)
   const [busy, setBusy] = useState(false)
   const draft = useFormDraft(item?.id, busy)
@@ -50,14 +53,14 @@ export function PurchasePlanForm({ item: initial, fixed = false, close }: {
     setBusy(true)
     try {
       if (await run(() => db.planPurchase({ item: selected, create }, Number(fields.get('remaining')),
-        optionalNumber(fields.get('estimate')), fields.get('priority') as Priority), 'Purchase plan saved.')) { draft.commit(); close(true) }
+        optionalNumber(fields.get('estimate')), fields.get('priority') as Priority, item ? balance : undefined), 'Purchase plan saved.')) { draft.commit(); close(true) }
     } finally { setBusy(false) }
   }}>
     <h2>{fixed ? 'Edit estimate' : 'Plan a purchase'}</h2>
-    {fixed ? <p>{item?.name}</p> : <PurchaseEquipment item={item} pick={pick} create={create} setCreate={setCreate} historical={false} />}
+    {fixed ? <p>{item?.name}</p> : <PurchaseEquipment item={item} pick={pickItem} create={create} setCreate={setCreate} historical={false} />}
     <div className="form-grid" key={item?.id ?? 'none'}>
       <Field label="Quantity to purchase"><input name="remaining" type="number" min="1" max={MAX_PURCHASE_VALUE} required
-        defaultValue={item?.plannedPurchase ? Math.max(1, unitsNeeded(item)) : 1} /></Field>
+        defaultValue={item?.desired != null ? Math.max(1, unitsNeeded(item, balance)) : 1} /></Field>
       <Field label="Estimated purchase unit cost (USD)"><input name="estimate" type="number" min="0" max={MAX_PURCHASE_VALUE} step="0.01" defaultValue={item?.estimatedCost ?? ''} /></Field>
       <Field label="Priority"><select name="priority" defaultValue={item?.priority ?? 'Recommended'}>{priorities.map(priority => <option key={priority}>{priority}</option>)}</select></Field>
     </div>
@@ -67,7 +70,7 @@ export function PurchasePlanForm({ item: initial, fixed = false, close }: {
 }
 
 export function StockReconciliation({ item, enabled, setEnabled }: { item?: Item; enabled: boolean; setEnabled: (value: boolean) => void }) {
-  if (!item) return null
+  if (!item || individualCollection(item) || item.trackingMode === 'Ownership') return null
   return <>
     <label className="switch"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Reconcile current inventory quantity</label>
     {enabled && <Field label="Current total quantity owned"><input name="stock" type="number" required min="0" max={MAX_PURCHASE_VALUE} defaultValue={item.quantity ?? ''} /></Field>}
@@ -87,7 +90,8 @@ export function PurchaseRecordForm({ item: initial, transaction: currentTransact
   const [price, setPrice] = useState(String(transaction?.price ?? ''))
   const [busy, setBusy] = useState(false)
   const inactive = item?.archived || item?.status === 'Not Applicable'
-  const added = create || (!!item && !inactive && add)
+  const spendingOnly = !!item && (individualCollection(item) || item.trackingMode === 'Ownership')
+  const added = create || (!!item && !inactive && !spendingOnly && add)
   const pickItem = (next?: Item) => { pick(next); setAdd(next?.status !== 'Owned' && !next?.quantity) }
   const draft = useFormDraft(item?.id, busy)
   return <form ref={draft.form} className="inset purchase-form" onSubmit={async event => {
@@ -115,12 +119,13 @@ export function PurchaseRecordForm({ item: initial, transaction: currentTransact
       <Field label="Actual unit price (USD)"><input type="number" min="0" max={MAX_PURCHASE_VALUE} step="0.01" value={price} onChange={event => setPrice(event.target.value)} /></Field>
     </div>
     <p>Transaction total <strong>{moneyCents(extendedCents(optionalNumber(price), optionalNumber(quantity)))}</strong></p>
-    {!transaction && item && !inactive && <Field label="Inventory effect"><select value={add ? 'add' : 'keep'} onChange={event => setAdd(event.target.value === 'add')}>
+    {!transaction && item && !inactive && !spendingOnly && <Field label="Inventory effect"><select value={add ? 'add' : 'keep'} onChange={event => setAdd(event.target.value === 'add')}>
       <option value="keep">Record spending only</option><option value="add">Add purchased units to inventory</option>
     </select></Field>}
     {!transaction && added && item?.status === 'Owned' && item.quantity === null &&
       <Field label="Quantity owned before this purchase"><input name="priorStock" type="number" min="0" max={MAX_PURCHASE_VALUE} required /></Field>}
     {!transaction && inactive && <p className="muted">Spending only for archived or Not Applicable equipment.</p>}
+    {!transaction && !inactive && spendingOnly && <p className="muted">Spending only. Adjust quantity on a counted entry or an individual unit.</p>}
     {transaction && <StockReconciliation item={item} enabled={reconcile} setEnabled={setReconcile} />}
     <Field label="Retailer (optional)"><input name="retailer" defaultValue={transaction?.retailer} /></Field>
     <Field label="Purchase notes (optional)"><textarea name="notes" rows={2} defaultValue={transaction?.notes} /></Field>

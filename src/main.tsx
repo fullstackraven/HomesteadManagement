@@ -184,7 +184,7 @@ function App() {
   }
   if (loadingError) return <main><h1>Unable to open inventory</h1><p role="alert">{loadingError}</p><button className="primary" onClick={() => location.reload()}>Try again</button></main>
   if (!data || !page) return <main><p role="status">Opening inventory…</p></main>
-  const shownItem = item?.type === 'Livestock' ? data.items.find(value => value.id === item.id) ?? item : item
+  const shownItem = item ? data.items.find(value => value.id === item.id) ?? item : item
   const reminderDate = data.prefs.lastBackup ? Date.parse(data.prefs.lastBackup) : 0
   const remind = data.prefs.reminder > 0 && Date.now() - reminderDate >= data.prefs.reminder * 86400000
   const exportBackup = () => void run(async () => {

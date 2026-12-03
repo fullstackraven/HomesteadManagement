@@ -18,7 +18,15 @@ export type ItemType = typeof itemTypes[number]
 export const supplyUnits = ['Units', 'Bags', 'Pounds', 'Gallons', 'Bales', 'Boxes'] as const
 export const itemTypeDefaults = { type: itemTypes[0] as ItemType, unit: 'Units', reorderAt: null, warrantyUntil: '' }
 export type Subcategory = { id: string; parentId: string; name: string; order: number }
+export const trackingModes = ['Ownership', 'Quantity', 'Individual'] as const
+export type TrackingMode = typeof trackingModes[number]
+export const stockReasons = ['Count correction', 'Consumption', 'Loss', 'Disposal'] as const
+export type StockReason = typeof stockReasons[number]
+export type StockAdjustment = { id: string; at: string; before: number | null; after: number; reason: StockReason }
 export type Item = {
+  trackingMode?: TrackingMode
+  collectionId?: string
+  stockAdjustments?: StockAdjustment[]
   subcategoryId?: string | null
   livestock: LivestockProfile | null
   type: ItemType; unit: string; reorderAt: number | null; warrantyUntil: string
@@ -92,11 +100,29 @@ export function initialData(): Data {
     subcategories: sports.subcategories, items: [...items, ...sports.items], services: [], events: [], purchases: [], sales: [], livestockRecords: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
-export const shopping = (items: Item[]) => applicable(items).filter(item => item.plannedPurchase && unitsNeeded(item) > 0 && (item.type !== 'Livestock' || item.livestock?.lifeStatus === 'Active'))
+export const trackingMode = (item: Item): TrackingMode => item.collectionId ? 'Individual' :
+  item.type === 'Livestock' ? (item.livestock?.tracking === 'Individual' ? 'Individual' : 'Quantity') :
+    item.trackingMode ?? (item.quantity !== null || item.type === 'Consumables & supplies' ? 'Quantity' : 'Ownership')
+export const individualCollection = (item: Item) => item.trackingMode === 'Individual'
+export function collectionBalances(items: Item[]) {
+  const counts = new Map<string, number>()
+  for (const item of items) if (item.collectionId && !item.archived && item.status === 'Owned' && item.quantity === 1) {
+    counts.set(item.collectionId, (counts.get(item.collectionId) ?? 0) + 1)
+  }
+  return counts
+}
+export const currentQuantity = (item: Item, balances: ReadonlyMap<string, number>) =>
+  individualCollection(item) ? balances.get(item.id) ?? 0 : item.quantity
+export const equipmentStatus = (item: Item, balances: ReadonlyMap<string, number>): Status =>
+  individualCollection(item) && item.status !== 'Not Applicable' ? (balances.get(item.id) ? 'Owned' : 'Needed') : item.status
+export function shopping(items: Item[], balances = collectionBalances(items)) {
+  return applicable(items).filter(item => item.plannedPurchase && unitsNeeded(item, currentQuantity(item, balances)) > 0 &&
+    (item.type !== 'Livestock' || item.livestock?.lifeStatus === 'Active'))
+}
 export const normalizePurchaseIntent = <T extends object>(item: T) => ({ ...item, plannedPurchase: false })
-export function coverage(items: Item[]) {
-  const active = applicable(items).filter(item => item.type !== 'Livestock')
-  const owned = active.filter(item => item.status === 'Owned').length
+export function coverage(items: Item[], balances = collectionBalances(items)) {
+  const active = applicable(items).filter(item => item.type !== 'Livestock' && !item.collectionId)
+  const owned = active.filter(item => equipmentStatus(item, balances) === 'Owned').length
   return { owned, total: active.length, percent: active.length ? Math.round(owned / active.length * 100) : 0 }
 }
 export function sortItems(items: Item[], sort: Sort, categories: Category[]) {
@@ -122,7 +148,7 @@ export function addDays(date: string, days: number) {
   return localDate(value)
 }
 export const dueStatus = (date: string, today = localDate()) => date < today ? 'Overdue' : date === today ? 'Due today' : 'Upcoming'
-export const unitsNeeded = (item: Item) => item.desired === null ? 1 : Math.max(0, item.desired - (item.quantity ?? 0))
+export const unitsNeeded = (item: Item, quantity = item.quantity) => item.desired === null ? 1 : Math.max(0, item.desired - (quantity ?? 0))
 export function knownTotal(items: Item[], unitCost: (i: Item) => number | null, units: (i: Item) => number | null) {
   let cents = 0
   let unknown = 0

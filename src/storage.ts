@@ -9,7 +9,7 @@ import { backup, deletionConflicts, prepareDeletionRecovery, validatedBackup, va
 import { applyService } from './calendar'
 import { eventFields, migrateEvent, occurrenceAt, occurrences, reviseSeries } from './recurrence'
 import { currentPurchase, legacyLedger, MAX_PURCHASE_VALUE, synchronizePurchaseSummaries } from './purchaseLedger'
-import { itemTypeDefaults, newItem, initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Subcategory, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, defaultPrefs } from './model'
+import { itemTypeDefaults, newItem, initialData, localDate, normalizePurchaseIntent, type Data, type Item, type Category, type Subcategory, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, collectionBalances, currentQuantity, individualCollection, stockReasons, type StockReason, type TrackingMode, defaultPrefs } from './model'
 
 export type PurchaseFields = Pick<PurchaseTransaction, 'date' | 'quantity' | 'price' | 'retailer' | 'notes'>
 type PurchaseTarget = { item: Item; create: boolean }
@@ -214,17 +214,18 @@ export class InventoryDatabase extends Dexie {
 
   private async updateItemFields(id: string, patch: Partial<Pick<Item,
     'status' | 'archived' | 'pinned' | 'plannedPurchase' | 'nextService' | 'quantity' | 'livestock' |
-    'desired' | 'estimatedCost' | 'priority' | 'subcategoryId'>>) {
+    'desired' | 'estimatedCost' | 'priority' | 'subcategoryId' | 'trackingMode' | 'stockAdjustments'>>) {
     if (!await this.items.update(id, { ...patch, modified: new Date().toISOString() })) throw new Error('This equipment record was removed.')
   }
 
   async changeItem(expected: Item, action: 'toggle-owned' | 'toggle-archived' | 'toggle-pin' | 'remove-plan' | 'exclude') {
     return this.transaction('rw', [this.items, this.meta], async () => {
       const item = await this.requireItem(expected)
-      if (action === 'toggle-owned' && (item.type === 'Livestock' || item.archived || item.status === 'Not Applicable')) {
+      if (action === 'toggle-owned' && (item.type === 'Livestock' || individualCollection(item) || (item.trackingMode === 'Quantity' && item.quantity !== null) || item.archived || item.status === 'Not Applicable')) {
         throw new Error('Choose active, applicable non-livestock inventory to change ownership here.')
       }
-      const patch = action === 'toggle-owned' ? { status: item.status === 'Owned' ? 'Needed' as const : 'Owned' as const }
+      const patch = action === 'toggle-owned' ? { status: item.status === 'Owned' ? 'Needed' as const : 'Owned' as const,
+        ...(item.collectionId && { quantity: item.status === 'Owned' ? 0 : 1 }) }
         : action === 'toggle-archived' ? { archived: !item.archived }
         : action === 'toggle-pin' ? { pinned: !item.pinned }
         : action === 'exclude' ? { status: 'Not Applicable' as const, plannedPurchase: false }
@@ -234,6 +235,53 @@ export class InventoryDatabase extends Dexie {
       const updated = (await this.items.get(item.id))!
       this.itemTokens.set(updated, this.itemTokens.get(expected) ?? ((await this.meta.get('inventory'))?.replacementToken ?? ''))
       return updated
+    })
+  }
+
+  async adjustQuantity(expected: Item, quantity: number, reason: StockReason) {
+    await this.transaction('rw', [this.items, this.meta], async () => {
+      const item = await this.requireItem(expected)
+      if (item.type === 'Livestock' || item.collectionId || individualCollection(item) || item.trackingMode === 'Ownership' ||
+          item.archived || item.status === 'Not Applicable' || !stockReasons.includes(reason) ||
+          (reason !== 'Count correction' && (item.quantity === null || quantity >= item.quantity))) {
+        throw new Error('Choose active quantity-tracked inventory and an applicable adjustment.')
+      }
+      if (quantity === item.quantity) return
+      await this.reconcileStock(item, quantity)
+      await this.updateItemFields(item.id, { trackingMode: 'Quantity', stockAdjustments: [...(item.stockAdjustments ?? []),
+        { id: crypto.randomUUID(), at: new Date().toISOString(), before: item.quantity, after: quantity, reason }] })
+    })
+  }
+
+  async changeTracking(expected: Item, mode: TrackingMode, quantity: number | null) {
+    await this.transaction('rw', [this.items, this.meta], async () => {
+      const item = await this.requireItem(expected)
+      if (item.type === 'Livestock' || item.collectionId || individualCollection(item) || item.archived || item.status === 'Not Applicable') {
+        throw new Error('Tracking conversion requires an active equipment or supply entry without individual history.')
+      }
+      const now = new Date().toISOString()
+      let units: Item[] = []
+      if (mode === 'Individual') {
+        if (quantity === null || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100 ||
+            (item.quantity !== null && quantity !== item.quantity) || (item.quantity === null && item.status !== 'Owned')) {
+          throw new Error('Convert an owned balance of 1–100 units. Correct any known quantity before converting.')
+        }
+        const total = quantity
+        units = Array.from({ length: total }, (_, index): Item => ({
+          ...newItem(item.categoryId, crypto.randomUUID(), now), name: item.name + ' ' + String(index + 1).padStart(2, '0'),
+          collectionId: item.id, subcategoryId: item.subcategoryId, type: item.type, unit: item.unit, status: 'Owned', quantity: 1,
+          priority: item.priority, location: item.location, brand: item.brand, model: item.model,
+        }))
+      } else if (mode === 'Ownership' && item.quantity !== null) {
+        throw new Error('Keep the quantity mode for an entry with a known stock balance.')
+      } else if (mode === 'Quantity' && item.quantity !== null && quantity !== item.quantity) {
+        throw new Error('Use the stock adjustment controls to correct the known quantity.')
+      }
+      const next: Item = { ...item, trackingMode: mode, quantity: mode === 'Quantity' ? quantity : null,
+        status: quantity === null || mode === 'Ownership' ? item.status : quantity > 0 ? 'Owned' : 'Needed' }
+      if (!validItem(next)) throw new Error('Enter valid tracking details.')
+      await this.items.bulkAdd(units)
+      await this.updateItemFields(item.id, { trackingMode: mode, quantity: next.quantity, status: next.status })
     })
   }
 
@@ -266,6 +314,12 @@ export class InventoryDatabase extends Dexie {
       }
       if (baseline && item.id !== baseline.id) throw new Error('The inventory item ID cannot be changed.')
       const current = baseline ? await this.requireItem(baseline) : await this.items.get(item.id)
+      if (item.trackingMode !== current?.trackingMode || item.collectionId !== current?.collectionId ||
+          JSON.stringify(item.stockAdjustments) !== JSON.stringify(current?.stockAdjustments) ||
+          ((current?.collectionId || (current?.trackingMode === 'Quantity' && item.type !== 'Livestock')) && item.quantity !== current.quantity) ||
+          ((current?.trackingMode || current?.collectionId) && item.type !== current.type)) {
+        throw new Error('Use the tracking and stock actions to change this inventory balance.')
+      }
       if (!baseline && (current || (await this.meta.get('inventory'))?.deletedDefaults.includes(item.id))) {
         throw new Error('This inventory ID is already in use or belongs to a deleted default.')
       }
@@ -536,15 +590,15 @@ export class InventoryDatabase extends Dexie {
     await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales], async () => {
       const [source, target] = await this.items.bulkGet([sourceId, targetId])
       if (!source || !target || sourceId === targetId || source.archived || target.archived ||
-          source.status === 'Not Applicable' || target.status === 'Not Applicable' || source.type !== target.type || source.type === 'Livestock') {
-        throw new Error('Choose two different active, applicable equipment records.')
+          source.status === 'Not Applicable' || target.status === 'Not Applicable' || source.type !== target.type || source.type === 'Livestock' || source.trackingMode || target.trackingMode || source.collectionId || target.collectionId) {
+        throw new Error('Choose two different active equipment records with original tracking settings.')
       }
       const merged: Item = { ...target, modified: new Date().toISOString() }
       for (const key of ['location', 'brand', 'model', 'serial', 'condition', 'lastService', 'nextService', 'serviceNotes'] as const) {
         if (!merged[key]) merged[key] = source[key]
       }
       for (const key of ['quantity', 'desired', 'replacementCost', 'estimatedCost', 'interval'] as const) {
-        if (merged[key] === null) merged[key] = source[key]
+        if (merged[key] === null && (key !== 'quantity' || merged.trackingMode !== 'Ownership')) merged[key] = source[key]
       }
       if (source.status === 'Owned' || target.status === 'Unreviewed') merged.status = source.status
       merged.plannedPurchase = target.plannedPurchase || source.plannedPurchase
@@ -570,6 +624,9 @@ export class InventoryDatabase extends Dexie {
   async removeItem(item: Item) {
     await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.subcategories, this.meta], async () => {
       const current = await this.requireItem(item)
+      if (individualCollection(current) || current.collectionId) {
+        throw new Error('Archive individually tracked inventory to preserve its unit history.')
+      }
       if (current.catalog) {
         const meta = await this.meta.get('inventory')
         if (meta) await this.meta.put({ ...meta, deletedDefaults: [...new Set([...meta.deletedDefaults, item.id])] })
@@ -639,7 +696,7 @@ export class InventoryDatabase extends Dexie {
       throw new Error('Restore the linked item and enter its current quantity before adjusting stock. Historical sales can be edited without changing stock.')
     }
     const quantity = item.quantity + delta
-    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > MAX_PURCHASE_VALUE) {
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > (item.collectionId ? 1 : MAX_PURCHASE_VALUE)) {
       throw new Error('This adjustment exceeds the available stock or quantity limit.')
     }
     if (item.type === 'Livestock') {
@@ -857,6 +914,7 @@ export class InventoryDatabase extends Dexie {
     const category = await this.categories.get(item.categoryId)
     if (!category || (!existing && category.archived)) throw new Error('Choose an active category for new equipment.')
     if (!existing) {
+      if (item.trackingMode || item.collectionId || item.stockAdjustments) throw new Error('Set tracking on the saved inventory item.')
       await this.validateSubcategory(item)
       await this.items.add(item)
     }
@@ -870,7 +928,12 @@ export class InventoryDatabase extends Dexie {
   }
 
   private async reconcileStock(item: Item, quantity: number) {
-    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > MAX_PURCHASE_VALUE) throw new Error('Enter a valid current stock quantity.')
+    if (individualCollection(item) || item.trackingMode === 'Ownership') {
+      throw new Error('Record spending only or choose a quantity-tracked item or individual unit.')
+    }
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > (item.collectionId ? 1 : MAX_PURCHASE_VALUE)) {
+      throw new Error('Enter a valid current stock quantity for this record.')
+    }
     if (item.type === 'Livestock' && item.livestock?.tracking === 'Individual' && quantity > 1) throw new Error('An individual animal can only have one unit.')
     if (item.type === 'Livestock' && quantity > 0 && item.livestock?.lifeStatus !== 'Active') throw new Error('Create a new animal or reverse its departure before adding stock.')
     const status = item.archived || item.status === 'Not Applicable' ? item.status : quantity > 0 ? 'Owned' : item.type === 'Livestock' ? 'Unreviewed' : 'Needed'
@@ -880,11 +943,13 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async planPurchase(target: PurchaseTarget, remaining: number, estimate: number | null, priority: Priority) {
+  async planPurchase(target: PurchaseTarget, remaining: number, estimate: number | null, priority: Priority, expectedBalance?: number | null) {
     await this.transaction('rw', [this.items, this.categories, this.subcategories, this.meta], async () => {
       if (!target.create) await this.requireItem(target.item)
       const { item } = await this.purchaseTarget(target)
-      const next = { ...item, desired: (item.quantity ?? 0) + remaining, estimatedCost: estimate, priority, plannedPurchase: true }
+      const balance = individualCollection(item) ? currentQuantity(item, collectionBalances(await this.items.toArray())) : item.quantity
+      if (expectedBalance !== undefined && expectedBalance !== balance) throw new Error('Inventory quantity changed. Reopen the purchase plan.')
+      const next = { ...item, desired: (balance ?? 0) + remaining, estimatedCost: estimate, priority, plannedPurchase: true }
       if (item.archived || item.status === 'Not Applicable' || (item.type === 'Livestock' && item.livestock?.lifeStatus !== 'Active') ||
           !Number.isSafeInteger(remaining) || remaining < 1 || !validItem(next)) {
         throw new Error('Choose active equipment and enter a valid outstanding quantity and estimate.')
@@ -899,6 +964,9 @@ export class InventoryDatabase extends Dexie {
       const record = await this.newTransaction(item, categoryName, fields)
       this.validateTransaction(record)
       if (fields.quantity === null) throw new Error('Enter the quantity purchased in this transaction.')
+      if (addStock && (individualCollection(item) || item.trackingMode === 'Ownership')) {
+        throw new Error('Record spending only or choose a quantity-tracked item or individual unit.')
+      }
       if (addStock && (item.archived || item.status === 'Not Applicable')) throw new Error('Restore this equipment before adding inventory units.')
       await this.purchases.add(record)
       if (addStock) {

@@ -6,7 +6,7 @@ import { ArrowLeftRight, ChevronRight, Pin, Plus, Receipt, ShoppingCart } from '
 import { ContextMenu } from './ContextMenu'
 import { useInventory } from './context'
 import { download, plannedCsv, purchaseCsv, salesCsv } from './backup'
-import { localDate, priorities, unitsNeeded, type Item, type PurchaseTransaction } from './model'
+import { collectionBalances, currentQuantity, localDate, priorities, unitsNeeded, type Item, type PurchaseTransaction } from './model'
 import { moneyCents, plannedCents, matchesPurchasePeriod, spending } from './purchaseLedger'
 import { PurchasePlanForm, PurchaseRecordForm } from './PurchaseForms'
 import { historySorts, PurchaseHistoryList, PurchaseTransactionDetails, type HistorySort } from './PurchaseHistory'
@@ -46,13 +46,15 @@ export function Transactions({ focus }: { focus?: TransactionFocus }) {
     [record.itemName, record.categoryName, record.buyer].join(' ').toLowerCase().includes(saleQuery.trim().toLowerCase()))
   const visibleHistory = linked ? filtered.filter(record => record.itemId === linked) : filtered
   const categories = new Map(data.categories.map(category => [category.id, category.name]))
+  const balances = collectionBalances(data.items)
+  const quantity = (item: Item) => currentQuantity(item, balances)
   const grouped = priorities.map(priority => ({ priority, items: planned.filter(item => item.priority === priority).sort((a, b) => {
     const pinned = Number(b.pinned) - Number(a.pinned)
     const byName = a.name.localeCompare(b.name)
     if (pinned) return pinned
     if (plannedSort === 'Category') return (categories.get(a.categoryId) ?? '').localeCompare(categories.get(b.categoryId) ?? '') || byName
     if (plannedSort === 'Estimated remaining cost') {
-      const left = plannedCents(a), right = plannedCents(b)
+      const left = plannedCents(a, quantity(a)), right = plannedCents(b, quantity(b))
       return left === right ? byName : left === null ? 1 : right === null || left > right ? -1 : 1
     }
     return plannedSort === 'Equipment name' ? byName : 0
@@ -182,8 +184,8 @@ export function Transactions({ focus }: { focus?: TransactionFocus }) {
             <div><button className="text-button item-link" onClick={() => openItem(item)}>{item.name}
               {item.pinned && <Pin size={14} aria-label="Pinned" />}</button>
               <small className="muted purchase-category">{categories.get(item.categoryId)}</small>
-              <small className="muted">{unitsNeeded(item)} remaining</small></div>
-            <div className="purchase-row-end"><strong>{moneyCents(plannedCents(item))}</strong>
+              <small className="muted">{unitsNeeded(item, quantity(item))} remaining</small></div>
+            <div className="purchase-row-end"><strong>{moneyCents(plannedCents(item, quantity(item)))}</strong>
               <ContextMenu label={'Actions for ' + item.name} open={menu === item.id} change={open => setMenu(open ? item.id : '')}>
                 <button role="menuitem" onClick={() => { setPanel({ mode: 'record', id: item.id }); setAdding(false); window.scrollTo(0, 0) }}>Record purchase</button>
                 <button role="menuitem" onClick={() => { setPanel({ mode: 'estimate', id: item.id }); setAdding(false); window.scrollTo(0, 0) }}>Edit estimate</button>
