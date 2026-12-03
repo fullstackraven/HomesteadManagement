@@ -6,7 +6,7 @@ import { db } from './storage'
 import { Field } from './ui'
 import { allowDiscard, useFormDraft } from './unsaved'
 
-export function InventoryTracking({ item, blocked }: { item: Item; blocked: boolean }) {
+export function InventoryTracking({ item, blocked, onEditing }: { item: Item; blocked: boolean; onEditing: (open: boolean) => void }) {
   const { data, openItem, openTransactions } = useInventory()
   const [editor, setEditor] = useState<'tracking' | 'stock'>()
   const collection = individualCollection(item)
@@ -15,11 +15,16 @@ export function InventoryTracking({ item, blocked }: { item: Item; blocked: bool
   const parent = data.items.find(row => row.id === item.collectionId)
   const mode = trackingMode(item)
   const available = !item.archived && item.status !== 'Not Applicable'
-  const open = (next: 'tracking' | 'stock') => { if (allowDiscard()) setEditor(next) }
+  const open = (next: 'tracking' | 'stock') => {
+    if (!allowDiscard()) return
+    setEditor(next)
+    onEditing(true)
+  }
+  const close = () => { setEditor(undefined); onEditing(false) }
   return <details className="panel" open={collection || undefined}>
     <summary>Inventory tracking · {mode}</summary>
-    {quantity !== null && <p>Current quantity <strong>{quantity}</strong>{item.unit !== 'Units' && ' ' + item.unit}</p>}
-    {item.desired !== null && <p>Desired quantity {item.desired} · Shortfall {unitsNeeded(item, quantity)}</p>}
+    {mode !== 'Ownership' && <p>Current quantity <strong>{quantity ?? 'Unknown'}</strong>{quantity !== null && item.unit !== 'Units' && ' ' + item.unit}</p>}
+    {item.desired !== null && <p>Desired quantity {item.desired} · Shortfall {mode === 'Quantity' && quantity === null ? 'unknown' : unitsNeeded(item, quantity)}</p>}
     {parent && <button type="button" className="text-button" onClick={() => openItem(parent)}>View {parent.name} collection</button>}
     {collection && <details>
       <summary>Individual records · {units.length}</summary>
@@ -31,10 +36,10 @@ export function InventoryTracking({ item, blocked }: { item: Item; blocked: bool
     {!editor && available && <div className="actions">
       {!collection && !item.collectionId && <button className="secondary" disabled={blocked} onClick={() => open('tracking')}>Change tracking mode</button>}
       {!collection && !item.collectionId && mode === 'Quantity' && <button className="secondary" disabled={blocked} onClick={() => open('stock')}>Adjust quantity</button>}
-      {item.desired !== null && unitsNeeded(item, quantity) > 0 && <button className="secondary"
+      {!item.collectionId && item.desired !== null && (mode !== 'Quantity' || quantity !== null) && unitsNeeded(item, quantity) > 0 && <button className="secondary"
         onClick={() => openTransactions({ mode: 'plan', itemId: item.id })}>Plan purchase for shortfall</button>}
     </div>}
-    {editor && <TrackingEditor item={item} editor={editor} close={() => setEditor(undefined)} />}
+    {editor && <TrackingEditor item={item} editor={editor} close={close} />}
     {!!item.stockAdjustments?.length && <details>
       <summary>Quantity adjustments</summary>
       <ul className="plain-list">{[...item.stockAdjustments].reverse().map(row => <li key={row.id}>

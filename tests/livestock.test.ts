@@ -425,7 +425,7 @@ it('counts a known quantity independently from ownership and preserves separate 
     const data = await db.read()
     const item = { ...newItem(data.categories[0].id), name: 'Test bedding', type: 'Consumables & supplies' as const, unit: 'Bags' }
     await db.createItem(item)
-    await db.changeTracking(item, 'Ownership', null)
+    await db.changeTracking((await db.read()).items.find(row => row.id === item.id)!, 'Ownership', null)
     const ownership = (await db.read()).items.find(row => row.id === item.id)!
     const owned = await db.changeItem(ownership, 'toggle-owned')
     expect(owned.quantity).toBeNull()

@@ -590,8 +590,8 @@ export class InventoryDatabase extends Dexie {
     await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales], async () => {
       const [source, target] = await this.items.bulkGet([sourceId, targetId])
       if (!source || !target || sourceId === targetId || source.archived || target.archived ||
-          source.status === 'Not Applicable' || target.status === 'Not Applicable' || source.type !== target.type || source.type === 'Livestock' || individualCollection(source) || individualCollection(target) || source.collectionId || target.collectionId) {
-        throw new Error('Choose two different active, applicable equipment records.')
+          source.status === 'Not Applicable' || target.status === 'Not Applicable' || source.type !== target.type || source.type === 'Livestock' || source.trackingMode || target.trackingMode || source.collectionId || target.collectionId) {
+        throw new Error('Choose two different active equipment records with original tracking settings.')
       }
       const merged: Item = { ...target, modified: new Date().toISOString() }
       for (const key of ['location', 'brand', 'model', 'serial', 'condition', 'lastService', 'nextService', 'serviceNotes'] as const) {
@@ -914,6 +914,7 @@ export class InventoryDatabase extends Dexie {
     const category = await this.categories.get(item.categoryId)
     if (!category || (!existing && category.archived)) throw new Error('Choose an active category for new equipment.')
     if (!existing) {
+      if (item.trackingMode || item.collectionId || item.stockAdjustments) throw new Error('Set tracking on the saved inventory item.')
       await this.validateSubcategory(item)
       await this.items.add(item)
     }
