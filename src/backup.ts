@@ -320,7 +320,11 @@ export function csv(items: Item[], data: Data) {
   const fields = [...Object.keys(newItem('', 'fields', '')), 'trackingMode', 'collectionId', 'acquiredOn'] as (keyof Item)[]
   const names = new Map(data.categories.map(category => [category.id, category.name]))
   const groups = new Map(data.subcategories.map(group => [group.id, group.name]))
-  return [['Category', 'Subcategory', ...fields], ...items.map(item => [names.get(item.categoryId), groups.get(item.subcategoryId ?? ''), ...fields.map(field => field === 'livestock' ? item.livestock && JSON.stringify(item.livestock) : item[field])])]
+  const itemNames = new Map(data.items.map(item => [item.id, item.name]))
+  return [['Category', 'Subcategory', 'Management group', 'Origin group', 'Origin type', ...fields], ...items.map(item =>
+    [names.get(item.categoryId), groups.get(item.subcategoryId ?? ''), itemNames.get(item.collectionId ?? ''),
+      itemNames.get(item.origin?.groupId ?? ''), item.origin?.kind,
+      ...fields.map(field => field === 'livestock' ? item.livestock && JSON.stringify(item.livestock) : item[field])])]
     .map(row => row.map(csvCell).join(',')).join('\r\n')
 }
 export function listText(items: Item[], data: Data, format?: 'purchases') {

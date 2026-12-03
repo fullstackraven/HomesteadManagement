@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { useInventory } from './context'
 import { numberedNames } from './inventoryGroups'
-import { activeLivestock } from './livestock'
+import { activeLivestock, livestockTitle } from './livestock'
 import { previewLivestockConversion } from './livestockConversion'
 import { individualCollection, localDate, originKinds, type GroupOrigin, type Item } from './model'
 import { db } from './storage'
@@ -35,6 +35,8 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
   const eligible = members.filter(unit => unit.collectionId === item.id && active(unit))
   const destinations = data.items.filter(group =>
     group.id !== item.id && !group.archived && group.status !== 'Not Applicable' && individualCollection(group) && compatible(item, group))
+  const groupRecords = data.livestockRecords.filter(record => record.itemId === item.id)
+  const groupServices = data.services.filter(record => record.itemId === item.id)
   const editable = !item.archived && item.status !== 'Not Applicable' && (!item.livestock || item.livestock.lifeStatus === 'Active')
   const leave = () => {
     if (!allowDiscard()) return
@@ -52,6 +54,14 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
         {converted && item.type === 'Livestock' && <p className="muted">{[...new Set(historical.map(unit => unit.livestock?.lifeStatus))]
           .map(status => historical.filter(unit => unit.livestock?.lifeStatus === status).length + ' ' + status?.toLowerCase()).join(' · ')}</p>}
         {converted && item.location && <p>{item.location}</p>}
+        {!!(groupRecords.length || groupServices.length) && <details>
+          <summary>Group history · {groupRecords.length + groupServices.length} records</summary>
+          <ul className="plain-list">{groupRecords.slice(0, 10).map(record => <li key={record.id}>
+            {record.date} · {livestockTitle(record)}
+          </li>)}
+          {groupServices.slice(0, 10).map(service => <li key={service.id}>{service.date} · {service.notes || 'Equipment service'}</li>)}</ul>
+          <button className="text-button" onClick={leave}>View full group history in profile</button>
+        </details>}
         {!converted && editable && (item.type === 'Livestock'
           ? <button className="primary" disabled={item.quantity === null || item.quantity > 100} onClick={() => setPanel('convert')}>Enable individual tracking</button>
           : <button className="primary" onClick={() => void run(() => db.enableEmptyEquipmentGroup(item), 'Equipment group enabled.')}>Enable individual tracking</button>)}
@@ -60,7 +70,7 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
         {converted && <>
           <div className="actions">
             {editable && <button className="primary" disabled={busy} onClick={() => { setSelecting(false); setSelection([]); setPanel('batch') }}>Add individuals</button>}
-            {editable && <button className="secondary" disabled={busy} onClick={() => { setSelecting(!selecting); setSelection([]) }}>{selecting ? 'Exit selection' : 'Select members'}</button>}
+            {editable && <button className="secondary" disabled={busy} onClick={() => { setSelecting(!selecting); setSelection([]); setDestination('') }}>{selecting ? 'Exit selection' : 'Select members'}</button>}
             <button className="secondary" disabled={busy} aria-pressed={history} onClick={() => { showHistory(!history); setSelection([]) }}>Include former members</button>
           </div>
           <Field label="Search members"><input type="search" disabled={busy} value={search} onChange={event => { setSearch(event.target.value); setSelection([]); setLimit(50) }} /></Field>
