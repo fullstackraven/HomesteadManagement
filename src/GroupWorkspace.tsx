@@ -1,14 +1,15 @@
+import { TrackingEditor } from './InventoryTracking'
 import { InventoryRowActions } from './InventoryRowActions'
 import { DisclosureSummary } from './DisclosureSummary'
 import { LocationInput } from './Locations'
 import { inventorySearchText } from './inventorySearch'
 import { BatchAction } from './BatchAction'
 import { useState } from 'react'
-import { ArrowLeft, ChevronRight, Layers, PawPrint, Plus } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Layers, PawPrint, Plus, Search } from 'lucide-react'
 import { useInventory } from './context'
-import { numberedNames } from './inventoryGroups'
+import { MemberNames } from './MemberNames'
+import { nextMemberNumber, numberedNames, suggestedMemberName } from './inventoryGroups'
 import { activeLivestock, activePurposeCounts, intendedPurposes, livestockTitle, type IntendedPurpose } from './livestock'
-import { previewLivestockConversion } from './livestockConversion'
 import { individualCollection, localDate, originKinds, type GroupOrigin, type Item } from './model'
 import { db } from './storage'
 import { Field } from './ui'
@@ -22,7 +23,7 @@ const active = (item: Item) => item.type === 'Livestock' ? activeLivestock(item)
 
 export function GroupWorkspace({ item, back, edit, direct, openMember }: { item: Item; back: () => void; edit?: () => void; direct?: boolean; openMember?: (item: Item) => void }) {
   const { data, run, openItem } = useInventory()
-  const [panel, setPanel] = useState<'batch' | 'convert' | 'purpose' | 'lifecycle'>()
+  const [panel, setPanel] = useState<'stock' | 'add' | 'existing' | 'batch' | 'convert' | 'purpose' | 'lifecycle'>()
   const [swipedMember, setSwipedMember] = useState('')
   const [search, setSearch] = useState('')
   const [history, showHistory] = useState(false)
@@ -37,7 +38,8 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
   const purposes = activePurposeCounts(managed)
   const historical = data.items.filter(unit => unit.collectionId === item.id || unit.origin?.groupId === item.id ||
     unit.groupTransfers?.some(change => change.from === item.id || change.to === item.id))
-  const members = (history ? historical : managed.filter(active)).filter(unit =>
+  const former = historical.filter(unit => unit.collectionId !== item.id || !active(unit))
+  const members = (history ? former : managed.filter(active)).filter(unit =>
     (inventorySearchText(unit, data).includes(normalized(search)) || unit.id.toLowerCase() === normalized(search))).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id))
   const activeCount = converted ? managed.filter(active).length : item.quantity
   const eligible = members.filter(unit => unit.collectionId === item.id && active(unit))
@@ -53,19 +55,26 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
   }
   return <>
     <button className="text-button" onClick={leave}><ArrowLeft size={18} /> {panel ? 'Back to group' : direct ? 'Back to Inventory' : 'Back to profile'}</button>
-    <div className="title-line"><h1>{panel === 'convert' ? 'Convert livestock group' : panel === 'batch' ? 'Add individuals' : panel === 'purpose' ? 'Assign intended purpose' : item.name}</h1>{!panel && edit && <button className="secondary" onClick={edit}>Edit</button>}</div>
+    <div className="title-line"><h1>{panel === 'stock' ? 'Adjust quantity' : panel === 'convert' ? 'Track individually' : (panel === 'batch' || panel === 'add') ? 'Add members' : panel === 'existing' ? 'Add existing' : panel === 'purpose' ? 'Assign intended purpose' : item.name}</h1>{!panel && edit && <button className="secondary" onClick={edit}>Edit</button>}</div>
     {panel === 'lifecycle' ? <BatchAction group={item} members={selection} close={() => { setPanel(undefined); setSelection([]); setSelecting(false) }} /> : panel === 'purpose' ? <PurposeEditor members={selection} close={() => setPanel(undefined)} done={() => {
       setSelection([]); setSelecting(false); setDestination(''); setPanel(undefined)
-    }} /> : panel ? <BatchEditor item={item} convert={panel === 'convert'} close={() => setPanel(undefined)} /> :
+    }} /> : panel === 'stock' ? <div className="overview-card"><TrackingEditor item={item} editor="stock" close={() => setPanel(undefined)} /></div> : panel === 'add' ? <div className="overview-card group-add-options">
+      <button className="text-button" onClick={() => setPanel('batch')}>Create new <ChevronRight size={18} /></button>
+      <button className="text-button" onClick={() => setPanel('existing')}>Add existing <ChevronRight size={18} /></button>
+    </div> : panel === 'existing' ? <AddExisting item={item} close={() => setPanel(undefined)} /> : panel ? <BatchEditor item={item} convert={panel === 'convert'} close={() => setPanel(undefined)} /> :
       <section className="panel group-workspace">
-        <p className="muted">{converted ? 'Individual tracking' : item.type === 'Livestock' ? 'Quantity tracking' : 'Equipment collection'} · {
-          converted ? managed.filter(active).length : item.quantity ?? 'Unknown'} active</p>
-        {converted && <div className="group-counts">
-          <div><strong>{activeCount}</strong><small>Active</small></div>
-          {intendedPurposes.filter(purpose => purposes.has(purpose) && purpose !== 'Unassigned').map(purpose =>
-            <div key={purpose}><strong>{purposes.get(purpose)}</strong><small>{purpose}</small><span className="sr-only">{purpose} {purposes.get(purpose)}</span></div>)}
+        <p className="muted">{[item.livestock?.breed, converted ? `${activeCount} active ${item.type === 'Livestock' ? 'animals' : 'members'}` : 'Quantity tracking'].filter(Boolean).join(' · ')}</p>
+        {converted && item.type === 'Livestock' && <div className="overview-card group-counts">
+          {(['For sale', 'Breeding', 'Processing'] as const).map(purpose =>
+            <div key={purpose}><strong>{purposes.get(purpose) ?? 0}</strong><small>{purpose}</small><span className="sr-only">{purpose} {purposes.get(purpose) ?? 0}</span></div>)}
+          {!!purposes.get('Unassigned') && <p>{purposes.get('Unassigned')} unassigned</p>}
         </div>}
-        {history && <p className="muted">{historical.length} current or historical members</p>}
+        {!converted && <div className="overview-card"><small>{item.type === 'Livestock' ? 'Current population' : 'Quantity owned'}</small>
+          <p className="group-quantity">{activeCount ?? 'Unknown'}</p>{item.location && <p>Location · {item.location}</p>}
+          {editable && <button className="text-button" onClick={item.type === 'Livestock' ? edit : () => setPanel('stock')}>Adjust quantity</button>}
+          {!!item.stockAdjustments?.length && <details><DisclosureSummary>Quantity history</DisclosureSummary><ul className="plain-list">
+            {[...item.stockAdjustments].reverse().map(row => <li key={row.id}>{row.reason} · {row.before ?? 'Unknown'} → {row.after}</li>)}
+          </ul></details>}</div>}
         {converted && item.location && <p>{item.location}</p>}
         {!!(groupRecords.length || groupServices.length) && <details>
           <DisclosureSummary>Group history · {groupRecords.length + groupServices.length} records</DisclosureSummary>
@@ -75,18 +84,21 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
           {groupServices.slice(0, 10).map(service => <li key={service.id}>{service.date} · {service.notes || 'Equipment service'}</li>)}</ul>
           <button className="text-button" onClick={edit ?? leave}>View full group history in profile</button>
         </details>}
-        {!converted && editable && (item.type === 'Livestock'
-          ? <button className="primary" disabled={item.quantity === null || item.quantity > 100} onClick={() => setPanel('convert')}>Enable individual tracking</button>
-          : <button className="primary" onClick={() => void run(() => db.enableEmptyEquipmentGroup(item), 'Equipment group enabled.')}>Enable individual tracking</button>)}
-        {!converted && item.type === 'Livestock' && (item.quantity === null || item.quantity > 100) &&
-          <p className="muted">Conversion supports groups with a recorded count of up to 100 animals.</p>}
+        {!converted && editable && item.quantity !== null && item.quantity <= 100 &&
+          <button className="text-button" onClick={() => setPanel('convert')}>Track individually <ChevronRight size={17} /></button>}
+        {!converted && editable && item.type !== 'Livestock' && item.quantity === null && item.status !== 'Owned' &&
+          <button className="text-button" onClick={() => void run(() => db.enableEmptyEquipmentGroup(item), 'Equipment group enabled.')}>Track individually</button>}
+        {!converted && (item.quantity === null || item.quantity > 100) && <p className="muted">Individual tracking requires a recorded count of up to 100.</p>}
         {converted && <>
-          <div className="actions">
-            {editable && <button className="primary" disabled={busy} onClick={() => { setSelecting(false); setSelection([]); setPanel('batch') }}><Plus size={16} aria-hidden="true" /> Add members</button>}
-            {editable && <button className="secondary" disabled={busy} onClick={() => { setSelecting(!selecting); setSelection([]); setDestination('') }}>{selecting ? 'Done' : 'Select members'}</button>}
-            <button className="secondary" disabled={busy} aria-pressed={history} onClick={() => { showHistory(!history); setSelection([]) }}>Include former members</button>
+          <div className="title-line members-heading"><h2>Members</h2><div className="actions">
+            {editable && <button className="primary member-add" aria-label="Add members" disabled={busy} onClick={() => { setSelecting(false); setSelection([]); setPanel('add') }}><Plus size={18} aria-hidden="true" /></button>}
+            {editable && !history && <button className="secondary" disabled={busy} onClick={() => { setSelecting(!selecting); setSelection([]); setDestination('') }}>{selecting ? 'Done' : 'Select'}</button>}
+          </div></div>
+          <div className="tracking-choice" aria-label="Member view">
+            {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={history === value} disabled={busy}
+              onClick={() => { showHistory(value); setSelection([]); setSelecting(false); setLimit(50) }}>{value ? `History (${former.length})` : 'Active'}</button>)}
           </div>
-          <Field label="Search members"><input type="search" disabled={busy} value={search} onChange={event => { setSearch(event.target.value); setSelection([]); setLimit(50) }} /></Field>
+          <label className="search"><Search size={18} aria-hidden="true" /><input type="search" aria-label="Search members" placeholder="Search members" disabled={busy} value={search} onChange={event => { setSearch(event.target.value); setSelection([]); setLimit(50) }} /></label>
           {selecting && <>
             <p aria-live="polite">{selection.length} selected</p>
             <div className="actions">
@@ -117,14 +129,12 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
             </select></Field>
             <button className="primary" disabled={busy || !destination}>Move selected members</button>
           </form></details>}
-          <h2>Members</h2>
           {!members.length && <p className="muted">No members match.</p>}
-          <ul className="plain-list">{members.slice(0, limit).map(member => <li key={member.id}><InventoryRowActions item={member} open={swipedMember === member.id} setOpen={open => setSwipedMember(open ? member.id : '')}><div className="line group-member-row">
+          <ul className="plain-list overview-card member-list">{members.slice(0, limit).map(member => <li key={member.id}><InventoryRowActions item={member} open={swipedMember === member.id} setOpen={open => setSwipedMember(open ? member.id : '')}><div className="line group-member-row">
             <button className="group-member-link" aria-label={member.name} onClick={() => (openMember ?? openItem)(member)}>
               {member.type === 'Livestock' ? <PawPrint size={18} aria-hidden="true" /> : <Layers size={18} aria-hidden="true" />}
-              <span>{member.name}</span><ChevronRight size={16} aria-hidden="true" />
+              <span>{member.name}{(history || (member.livestock?.purpose && member.livestock.purpose !== 'Unassigned')) && <small>{[history && (member.archived ? 'Archived' : member.collectionId !== item.id ? 'Former member' : member.livestock?.lifeStatus ?? member.status), member.livestock?.purpose !== 'Unassigned' && member.livestock?.purpose].filter(Boolean).join(' · ')}</small>}</span><ChevronRight size={16} aria-hidden="true" />
             </button>
-            <small>{member.archived ? 'Archived' : member.livestock?.lifeStatus ?? member.status}{member.collectionId !== item.id && ' · Former member'}{member.livestock?.purpose && ' · ' + member.livestock.purpose}</small>
             {selecting && <input type="checkbox" aria-label={'Select ' + member.name}
               checked={selection.some(unit => unit.id === member.id)} disabled={busy || member.collectionId !== item.id || !active(member)}
               onChange={event => setSelection(event.target.checked ? [...selection, member] : selection.filter(unit => unit.id !== member.id))} />}
@@ -134,6 +144,37 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
         </>}
       </section>}
   </>
+}
+
+function AddExisting({ item, close }: { item: Item; close: () => void }) {
+  const { data, run } = useInventory()
+  const [destination] = useState(item)
+  const [selected, setSelected] = useState<Item[]>([])
+  const [search, setSearch] = useState('')
+  const [busy, setBusy] = useState(false)
+  const draft = useFormDraft(JSON.stringify(selected.map(row => row.id)), busy)
+  const matches = data.items.filter(row => row.id !== item.id && row.collectionId !== item.id && !row.catalog &&
+    !individualCollection(row) && active(row) && row.quantity === 1 && compatible(row, item) &&
+    (row.type !== 'Livestock' || row.livestock?.tracking === 'Individual') && inventorySearchText(row, data).includes(normalized(search)))
+  return <form className="overview-card" ref={draft.form} onSubmit={async event => {
+    event.preventDefault()
+    if (busy || !selected.length) return
+    if (selected.some(row => row.collectionId) && !window.confirm('Move selected members from their current groups? Their origin and history will be preserved.')) return
+    setBusy(true)
+    try {
+      if (await run(() => db.transferGroupMembers(selected, destination), 'Members added.')) { draft.commit(); close() }
+    } finally { setBusy(false) }
+  }}>
+    <input type="search" aria-label="Find compatible members" placeholder="Find compatible members" value={search} onChange={event => setSearch(event.target.value)} />
+    {!matches.length && <p className="muted">No compatible members found.</p>}
+    <ul className="plain-list">{matches.slice(0, 50).map(row => <li key={row.id}><label className="switch">
+      <input type="checkbox" checked={selected.some(member => member.id === row.id)} onChange={event =>
+        setSelected(event.target.checked ? [...selected, row] : selected.filter(member => member.id !== row.id))} />
+      {row.name}{row.collectionId && ' · ' + (data.items.find(group => group.id === row.collectionId)?.name ?? 'Another group')}
+    </label></li>)}</ul>
+    {matches.length > 50 && <p className="muted">Search to narrow the list.</p>}
+    <button className="primary" disabled={busy || !selected.length}>Add selected ({selected.length})</button>
+  </form>
 }
 
 function PurposeEditor({ members, close, done }: { members: Item[]; close: () => void; done: () => void }) {
@@ -210,10 +251,8 @@ export function MemberManagement({ item, blocked, onEditing }: { item: Item; blo
 function BatchEditor({ item, convert, close }: { item: Item; convert: boolean; close: () => void }) {
   const { data, run } = useInventory()
   const [group] = useState(item)
-  const [base, setBase] = useState(item.name)
+  const [base, setBase] = useState(suggestedMemberName(item.livestock?.species))
   const [count, setCount] = useState(convert ? item.quantity ?? 0 : 1)
-  const [start, setStart] = useState(1)
-  const [width, setWidth] = useState(2)
   const [originId, setOrigin] = useState('')
   const [kind, setKind] = useState<GroupOrigin['kind']>('Acquisition batch')
   const [categoryId, setCategory] = useState(group.categoryId)
@@ -223,25 +262,20 @@ function BatchEditor({ item, convert, close }: { item: Item; convert: boolean; c
   const [notes, setNotes] = useState('')
   const [birth, setBirth] = useState('')
   const [acquired, setAcquired] = useState('')
-  const [members, setMembers] = useState<{ id: string; name: string }[]>()
+  const [overrides, setOverrides] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
-  const draft = useFormDraft(members ? JSON.stringify(members) : '', busy)
-  const clear = () => setMembers(undefined)
-  return <form ref={draft.form} className="panel" onSubmit={async event => {
+  const draft = useFormDraft(JSON.stringify(overrides), busy)
+  const related = data.items.filter(unit => unit.collectionId === group.id || unit.origin?.groupId === group.id ||
+    unit.groupTransfers?.some(change => change.from === group.id || change.to === group.id))
+  const names = numberedNames(base, count, convert ? 1 : Math.max(related.length + 1, nextMemberNumber(base, related.map(unit => unit.name))), 2)
+  return <form ref={draft.form} className="panel group-create" onSubmit={async event => {
     event.preventDefault()
-    if (busy) return
-    if (!members) {
-      await run(() => {
-        if (convert && count) previewLivestockConversion(group, base)
-        const names = numberedNames(base, count, start, width)
-        if (!names.length && !(convert && count === 0)) throw new Error('Enter a name and a valid numbering range for up to 100 individuals.')
-        setMembers(names.map(name => ({ id: crypto.randomUUID(), name })))
-      })
-      return
-    }
+    if (busy || (!names.length && !(convert && count === 0))) return
+    const members = names.map((name, index) => ({ id: crypto.randomUUID(), name: overrides[index] ?? name }))
     setBusy(true)
     try {
-      if (await run(() => convert ? db.convertLivestockGroup(group, members) : db.addInventoryUnits({
+      if (await run(() => convert ? (group.type === 'Livestock' ? db.convertLivestockGroup(group, members) :
+        count === 0 ? db.enableEmptyEquipmentGroup(group) : db.changeTracking(group, 'Individual', count, members)) : db.addInventoryUnits({
         group, members, origin: originId ? { groupId: originId, kind } : undefined, birth, acquired, location, notes, categoryId, subcategoryId: subcategoryId || null, breed,
       }), convert ? 'Group converted.' : 'Individuals added.')) { draft.commit(); close() }
     } finally { setBusy(false) }
@@ -251,15 +285,11 @@ function BatchEditor({ item, convert, close }: { item: Item; convert: boolean; c
       data.categories.find(category => category.id === group.categoryId)?.name,
       data.subcategories.find(category => category.id === group.subcategoryId)?.name].filter(Boolean).join(' · ')}</p>
     <div className="form-grid">
-      <Field label="Base name"><input required value={base} onChange={event => { setBase(event.target.value); clear() }} /></Field>
-      <Field label="Number of individuals"><input type="number" required min={convert ? 0 : 1} max={100} value={count || (convert ? 0 : '')} readOnly={convert}
-        onChange={event => { setCount(event.target.valueAsNumber); clear() }} /></Field>
-      <Field label="First number"><input type="number" required min={1} max={9999} value={start || ''} onChange={event => { setStart(event.target.valueAsNumber); clear() }} /></Field>
-      <Field label="Numbering"><select value={width} onChange={event => { setWidth(Number(event.target.value)); clear() }}>
-        <option value={0}>Unpadded</option><option value={2}>01, 02, 03</option><option value={3}>001, 002, 003</option><option value={4}>0001, 0002, 0003</option>
-      </select></Field>
+      <Field label="Quantity"><input type="number" required min={convert ? 0 : 1} max={100} value={count || (convert ? 0 : '')} readOnly={convert}
+        onChange={event => setCount(event.target.valueAsNumber)} /></Field>
     </div>
-    {!convert && <>
+    {(!convert || count > 0) && <MemberNames base={base} change={setBase} names={names} overrides={overrides} customize={setOverrides} />}
+    {!convert && <details><DisclosureSummary>Additional details</DisclosureSummary>
       <Field label="Shared category"><select value={categoryId} onChange={event => { setCategory(event.target.value); setSubcategory('') }}>
         {data.categories.filter(category => !category.archived).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
       </select></Field>
@@ -279,14 +309,9 @@ function BatchEditor({ item, convert, close }: { item: Item; convert: boolean; c
       {originId && group.type === 'Livestock' && <Field label="Origin type"><select value={kind} onChange={event => setKind(event.target.value as GroupOrigin['kind'])}>
         {originKinds.map(value => <option key={value}>{value}</option>)}
       </select></Field>}
-    </>}
-    {members && <fieldset><legend>Preview {members.length} individuals</legend>
-      {members.map((member, index) => <Field key={member.id} label={'Member ' + (index + 1) + ' name'}>
-        <input required value={member.name} onChange={event => setMembers(members.map(unit => unit.id === member.id ? { ...unit, name: event.target.value } : unit))} />
-      </Field>)}
-    </fieldset>}
+    </details>}
     <div className="actions">
-      <button className="primary" disabled={busy}>{members ? convert ? 'Confirm conversion' : 'Create individuals' : 'Preview individuals'}</button>
+      <button className="primary" disabled={busy || (!names.length && !(convert && count === 0))}>{convert ? 'Track individually' : 'Create members'}</button>
       <button type="button" className="secondary" onClick={() => { if (allowDiscard()) close() }}>Cancel</button>
     </div>
   </form>

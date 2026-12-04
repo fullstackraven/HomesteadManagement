@@ -50,7 +50,7 @@ export function InventoryTracking({ item, blocked, onEditing }: { item: Item; bl
   </details>
 }
 
-function TrackingEditor({ item: initial, editor, close }: { item: Item; editor: 'stock' | 'tracking'; close: () => void }) {
+export function TrackingEditor({ item: initial, editor, close }: { item: Item; editor: 'stock' | 'tracking'; close: () => void }) {
   const { run } = useInventory()
   const [item] = useState(initial)
   const [mode, setMode] = useState<TrackingMode>(trackingMode(item))

@@ -257,20 +257,22 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async changeTracking(expected: Item, mode: TrackingMode, quantity: number | null) {
-    await this.transaction('rw', [this.items, this.meta], async () => {
+  async changeTracking(expected: Item, mode: TrackingMode, quantity: number | null, namedMembers?: UnitBatch['members']) {
+    await this.transaction('rw', [this.items, this.meta, this.categories, this.subcategories], async () => {
       const item = await this.requireItem(expected)
       if (item.type === 'Livestock' || groupMember(item) || individualCollection(item) || item.archived || item.status === 'Not Applicable') {
         throw new Error('Tracking conversion requires an active equipment or supply entry without individual history.')
       }
       const now = new Date().toISOString()
       let units: Item[] = []
+      if (namedMembers && mode !== 'Individual') throw new Error('Choose individual tracking for named members.')
       if (mode === 'Individual') {
         if (quantity === null || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100 ||
             (item.quantity !== null && quantity !== item.quantity) || (item.quantity === null && item.status !== 'Owned')) {
           throw new Error('Convert an owned balance of 1–100 units. Correct any known quantity before converting.')
         }
-        const total = quantity
+        if (namedMembers && namedMembers.length !== quantity) throw new Error('Preserve the recorded quantity during conversion.')
+        const total = namedMembers ? 0 : quantity
         units = Array.from({ length: total }, (_, index): Item => ({
           ...newItem(item.categoryId, crypto.randomUUID(), now), name: item.name + ' ' + String(index + 1).padStart(2, '0'),
           collectionId: item.id, subcategoryId: item.subcategoryId, type: item.type, unit: item.unit, status: 'Owned', quantity: 1,
@@ -284,7 +286,8 @@ export class InventoryDatabase extends Dexie {
       const next: Item = { ...item, trackingMode: mode, quantity: mode === 'Quantity' ? quantity : null,
         status: quantity === null || mode === 'Ownership' ? item.status : quantity > 0 ? 'Owned' : 'Needed' }
       if (!validItem(next)) throw new Error('Enter valid tracking details.')
-      await this.items.bulkAdd(units)
+      if (namedMembers) await this.writeUnitBatch({ group: next, members: namedMembers })
+      else await this.items.bulkAdd(units)
       await this.updateItemFields(item.id, { trackingMode: mode, quantity: next.quantity, status: next.status })
     })
   }
@@ -414,13 +417,14 @@ export class InventoryDatabase extends Dexie {
     return current
   }
 
-  async createInventoryGroup(batch: UnitBatch, individual: boolean) {
+  async createInventoryGroup(batch: UnitBatch, individual: boolean, useLivestockCategory = false) {
     await this.transaction('rw', [this.items, this.meta, this.categories, this.subcategories, this.services, this.purchases], async () => {
       const { group } = batch
       if (group.catalog || group.archived || group.trackingMode || groupMember(group) ||
           (group.type === 'Livestock' && group.livestock?.tracking !== 'Group')) throw new Error('Choose a new inventory group.')
+      if (!useLivestockCategory && (await this.categories.get(group.categoryId))?.archived !== false) throw new Error('Choose an active category.')
       const initial = { ...group, quantity: individual ? (group.type === 'Livestock' ? 0 : null) : group.quantity }
-      await this.createItem(initial)
+      await this.createItem(initial, undefined, useLivestockCategory)
       const saved = (await this.items.get(group.id))!
       if (!individual) {
         if (saved.type !== 'Livestock') await this.updateItemFields(saved.id, { trackingMode: 'Quantity' })
