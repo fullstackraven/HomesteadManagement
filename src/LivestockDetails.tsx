@@ -58,7 +58,7 @@ export function LivestockDetails({ item, focus }: { item: Item; focus?: string }
       id: record.id, date: record.date, label: 'Purchase', amount: actualCents(record), quantity: record.quantity,
     })),
     ...data.sales.filter(record => record.itemId === item.id || record.batch?.members.some(member => member.itemId === item.id)).map(record => ({
-      id: record.id, date: record.date, label: 'Sale', amount: saleCents(record), quantity: record.quantity,
+      id: record.id, date: record.date, label: record.batch ? 'Batch sale total' : 'Sale', amount: saleCents(record), quantity: record.quantity,
     })),
   ].sort((a, b) => b.date.localeCompare(a.date))
   const livestock = item.livestock!

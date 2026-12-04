@@ -632,3 +632,75 @@ it('executes the twelve-piglet lifecycle with one sale, explicit recipients, pro
     expect(() => parseBackup(JSON.stringify(backup(state)))).not.toThrow()
   } finally { await restored.delete(); await db.delete() }
 })
+
+it('rejects stale batch selections and invalid allocations without partial livestock or ledger changes', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const group = { ...newItem((await db.read()).categories[0].id), name: 'Atomic litter', type: 'Livestock' as const,
+      quantity: 0, livestock: { ...livestockDefaults, tracking: 'Group' as const } }
+    await db.createItem(group)
+    await db.convertLivestockGroup((await db.items.get(group.id))!, [])
+    const parent = (await db.items.get(group.id))!
+    const ids = [randomUUID(), randomUUID()]
+    await db.addInventoryUnits({ group: parent, members: ids.map((id, i) => ({ id, name: 'Animal ' + i })) })
+    const animals = (await db.items.bulkGet(ids)).map(item => item!)
+    const facts = { date, buyer: '', notes: '', totalCents: 101, allocations: [50, 50] }
+    await expect(db.sellLivestockBatch('bad-allocation', parent, animals, facts)).rejects.toThrow(/allocations/)
+    expect(await db.sales.count()).toBe(0)
+    expect(livestockTotals((await db.read()).items).animals).toBe(2)
+    await db.editItem({ ...animals[1], notes: 'Other tab' }, animals[1])
+    await expect(db.departLivestockBatch('stale-departure', animals, 'Death', date, '')).rejects.toThrow(/changed elsewhere/)
+    expect(await db.livestockRecords.count()).toBe(0)
+    expect(livestockTotals((await db.read()).items).animals).toBe(2)
+    const current = (await db.items.bulkGet(ids)).map(item => item!)
+    const sale = await db.sellLivestockBatch('valid-sale', parent, current, { ...facts, allocations: [50, 51] })
+    await db.correctBatchSale(sale, { date, buyer: 'Correction', notes: '', totalCents: 103 })
+    await expect(db.reverseBatchSale(sale)).rejects.toThrow(/changed elsewhere/)
+    const corrected = (await db.sales.get(sale.id))!
+    expect(corrected.batch?.totalCents).toBe(103)
+    expect(corrected.batch?.members.every(member => member.cents === undefined)).toBe(true)
+    expect(livestockTotals((await db.read()).items).animals).toBe(0)
+    await db.reverseBatchSale(corrected)
+    await expect(db.reverseBatchSale(corrected)).rejects.toThrow()
+    expect(livestockTotals((await db.read()).items).animals).toBe(2)
+    const state = await db.read()
+    expect(parseBackup(JSON.stringify(backup(state)))).toEqual(state)
+  } finally { await db.delete() }
+})
+
+it('rolls back an equipment service batch on a duplicate history ID and records actual disposal history', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const group = { ...newItem((await db.read()).categories[0].id), name: 'Service units' }
+    await db.createItem(group)
+    await db.enableEmptyEquipmentGroup((await db.items.get(group.id))!)
+    const parent = (await db.items.get(group.id))!
+    const ids = [randomUUID(), randomUUID()]
+    await db.addInventoryUnits({ group: parent, members: ids.map((id, i) => ({ id, name: 'Generator ' + i })) })
+    const members = (await db.items.bulkGet(ids)).map(item => item!)
+    const facts = { date, value: '', notes: 'Synthetic service', cost: 15 }
+    await db.services.add({ id: 'service-batch:' + ids[1], itemId: ids[1], date, notes: 'Existing record', cost: 1, hours: null })
+    await expect(db.equipmentBatch('service-batch', members, 'Service', facts)).rejects.toThrow()
+    expect(await db.services.count()).toBe(1)
+    expect(await db.items.bulkGet(ids)).toEqual(members)
+    await db.equipmentBatch('new-service', members, 'Service', facts)
+    expect(await db.services.count()).toBe(3)
+    expect(await db.purchases.count()).toBe(0)
+    const service = (await db.services.get('new-service:' + ids[0]))!
+    const unit = (await db.items.get(ids[0]))!
+    await db.correctService(service, unit, { date, cost: 12, hours: 3, notes: 'Corrected actual service' })
+    await expect(db.correctService(service, unit, { date, cost: 99, hours: null, notes: '' })).rejects.toThrow(/changed elsewhere/)
+    expect((await db.services.get(service.id))?.cost).toBe(12)
+    expect(await db.services.count()).toBe(3)
+    const serviced = (await db.items.bulkGet(ids)).map(item => item!)
+    await expect(db.equipmentBatch('stale', members, 'Disposal', facts)).rejects.toThrow(/changed elsewhere/)
+    await db.equipmentBatch('disposal', serviced, 'Disposal', facts)
+    const disposed = (await db.items.bulkGet(ids)).map(item => item!)
+    expect(disposed.every(item => item.quantity === 0 && item.stockAdjustments?.at(-1)?.reason === 'Disposal')).toBe(true)
+    expect(await db.services.count()).toBe(3)
+    const state = await db.read()
+    expect(parseBackup(JSON.stringify(backup(state)))).toEqual(state)
+  } finally { await db.delete() }
+})

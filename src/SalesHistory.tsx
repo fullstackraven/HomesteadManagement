@@ -100,7 +100,10 @@ export function SaleDetails({ record, close }: { record: Sale; close: (saved?: S
   if (record.batch && editing) return <BatchSaleCorrection record={record} close={() => edit(false)} />
   if (record.batch) return <section className="panel">
     <h2>{record.itemName}</h2><p>{record.quantity} animals · {record.batch.voided ? 'Reversed' : moneyCents(saleCents(record))}</p>
-    <ul className="plain-list">{record.batch.members.map(member => <li key={member.itemId}>{member.name}</li>)}</ul>
+    <ul className="plain-list">{record.batch.members.map(member => <li key={member.itemId}>
+      <button className="text-button" onClick={() => { const animal = data.items.find(value => value.id === member.itemId); if (animal) openItem(animal) }}>{member.name}</button>
+      <span className="muted"> · {member.cents === undefined ? 'Individual price unknown' : moneyCents(BigInt(member.cents))}</span>
+    </li>)}</ul>
     {!record.batch.voided && <button className="secondary" onClick={() => edit(true)}>Correct batch sale details</button>}
     {!record.batch.voided && <button className="danger" onClick={() => {
       if (confirm('Reverse this sale and restore its animals?')) void run(() => db.reverseBatchSale(record), 'Batch reversed.').then(ok => { if (ok) close() })

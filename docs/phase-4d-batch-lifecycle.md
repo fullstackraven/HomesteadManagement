@@ -1,37 +1,62 @@
-# Phase 4D batch lifecycle
+# Phase 4D: Batch operations and lifecycle management
 
-This first implementation slice starts from `dc28ae7`, the Phase 4C merge. It deliberately separates intended use from actual lifecycle status. Individual animals can remain Unassigned or receive a purpose in their profile or through an explicit group selection. Group summaries count active members. The operation requires a current snapshot of every selected animal before changing any member. It writes only the livestock profile and preserves population, origin, group membership, history and ledger records. Old data is interpreted as Unassigned. No IndexedDB migration is required. Backup schema 15 stores and validates the optional purpose, and schema 14 and earlier supported backups remain readable.
+## Baseline and scope
 
-## Remaining Phase 4D contract
+The purpose-assignment milestone was merged in PR #23. This completion release starts at `3eb0b70`, incorporates Phases 1–3 and 4A–4C, and finishes selected livestock and equipment operations. The preceding purpose milestone passed 65 unit and 54 Chromium tests. Dependencies, lockfile, CI permissions and the five-destination navigation are unchanged.
 
-- Batch sales should extend the existing sales ledger with one actual transaction, explicit member references and an integer-cent total. Individual allocations remain absent unless entered or explicitly requested. Sale reversal must validate the original stock effects and the current members before changing anything.
-- Nonfinancial departures should reuse the livestock movement record and its validation. A durable shared operation identity should link members while preserving individual histories and supporting all-or-nothing correction. A managed group transfer is already supported and preserves permanent origin.
-- Selected-recipient treatment should reuse the Phase 3 health model and occurrence snapshot. It needs stable recipient identities and explicit individual amounts where applicable. The app must preserve the user-entered record and perform linked completion atomically.
-- Equipment batches should reuse individually tracked unit records, existing service history and the validated stock operations. Shared metadata changes, shared acquisition, disposal and maintenance need distinct domain effects.
-- The full twelve-piglet scenario will extend the initial assignment fixture through treatment, sale, transfer, processing, reversal and restoration.
+## Architecture and safeguards
 
-## First slice verification
+Individually tracked units remain inventory records with stable IDs. Current management membership and permanent origin membership remain independent. Group containers do not add physical units or animals. Intended purpose does not alter active status or financial totals.
 
-Clean lockfile installation, the Phase 4C baseline build, 64 baseline unit tests and 54 baseline Chromium tests passed. This slice passed 65 unit tests and all 54 Chromium Playwright tests, strict TypeScript and unused-code checks, the production build and whitespace checks. Coverage includes the initial twelve-piglet allocation, rollback on stale selection, backup validation and restoration, explicit confirmation when selected animals have mixed purposes, offline assignment and management transfer, and worker activation from the actual Phase 4C production build.
+The group workspace provides explicit active-member selection and a standalone batch form. Every selected record is checked against its committed snapshot inside the transaction. A missing, inactive or stale member rejects the entire operation. Stable operation IDs prevent repeated submission from creating duplicate sale, departure, service or treatment histories. New explicit-save forms use shared unsaved-change protection.
 
-The unchanged lockfile reports four Moderate build-chain findings, zero High or Critical findings, and zero production findings. Workbox precached 15 entries totaling 764.63 KiB. A separate Chromium smoke check exercised a narrow dark-mode viewport. Physical iPhone verification remains pending.
+### Livestock sales and departures
 
-[Batch purpose editor on mobile](phase-4d/batch-intended-purpose-mobile.png) and [active group counts in dark mode](phase-4d/intended-purpose-dark-mobile.png).
+One sale creates one ledger record with an exact integer-cent total and stable member references. Allocations remain unknown unless the user chooses equal or explicit allocation. Equal allocations require whole-cent divisibility; explicit allocations must sum exactly. Individual histories label the shared amount as the batch sale total. The sale detail page shows known individual allocations and links to recipients. CSV exports include members and reversal status.
 
-## Completion release
+Processing, death, transfer out and gifting reuse movement records linked by a shared batch ID. They do not create financial transactions. Internal management transfers retain transfer history without changing population or permanent origin.
 
-The follow-up release starts at the purpose-assignment merge on main. Group selection opens a standalone batch action form. Livestock actions include one sale, processing, death, transfer out, gifting and selected-recipient treatment. Equipment actions include location, condition, acquisition date, disposal and a service record for each explicitly selected serviced unit. Existing management transfers continue to append group history.
+Sale corrections retain identity and recipients and clear allocations for review. Reversal retains the sale as reversed, contributes zero revenue and restores eligible animals. Departure reversal retains its movement records with stock effects reversed. Both reject incompatible subsequent stock or lifecycle history before restoring any member. Correct an erroneous departure by reversing it and recording the corrected action. Genuine later health records remain intact.
 
-Batch sales store one ledger record with an exact integer-cent total and stable member IDs. Individual prices remain unknown until the user chooses equal or explicit allocation. An equal allocation requires a total divisible into whole cents. Corrections retain the sale identity and recipients and clear allocations when a total changes. Reversal retains the original record as reversed and contributes zero revenue. Each departure uses existing movement records linked by a batch identifier. Reversal validates all affected stock and refuses conflicting later departures or sales before restoring any member. The correction route for an incorrect departure is reversal followed by a corrected entry.
+### Selected treatments
 
-Treatment records retain stable recipient IDs and individually recorded amounts, units and notes. A shared record appears in recipient histories. The Calendar recording form can select individual recipients, and its existing occurrence completion and health record write remain atomic. Corrections preserve recipient identities while allowing recorded details to change. Group-level treatment stays available when individual details are unknown.
+One shared health record stores explicit recipient IDs, recorded names, individual administered amounts, units and notes. No dosage, veterinary instruction or identical amount is inferred. Recipient histories display the same record even after group changes. Corrections protect recipient identities while allowing recorded details to change. Phase 3 historical treatment safeguards remain in force.
 
-Backup schema 16 stores batch sale totals, recipients and movement batch IDs. Older supported formats remain importable. There is no IndexedDB structural migration. New exports preserve one financial sale and individual histories. Inventory lifecycle and intended-purpose fields continue to be independent.
+The Calendar documented-treatment form supports explicit individual selection and reuses occurrence-identity validation and the atomic health-record/completion transaction. Group-level documentation remains available when individual details are unknown.
 
-The twelve-piglet unit fixture covers conversion, purpose allocation, selected-recipient treatment, one $800 sale, management transfer, processing, restoration and reversal. Browser verification covers batch sale entry from group selection. Native iPhone verification remains pending.
+### Equipment actions and correction
 
-### Correction and verification limits
+Selected equipment supports location, condition, acquisition date, disposal and service. Acquisition records known dates without fabricating spending; actual transactions use the existing purchase workflow. Service creates one history entry per selected serviced unit. Costs are per unit and do not create purchase or sale entries. Disposal retains stock-adjustment history, identity and service records.
 
-Equipment location and condition can be corrected through another selected update or the individual profile. An erroneous disposal uses the individual unit's ownership control to restore that specific unit. Service costs continue to live in service history and do not contribute sale or purchase ledger entries. Shared acquisition records the known date on the selected units. Record the actual spending separately through the established purchase workflow when applicable.
+Metadata and acquisition dates can be corrected through another selected update or individual profile. An erroneous disposal uses the individual ownership control to restore that unit; the original disposal history remains. A standalone service correction form updates the existing record with snapshot protection. Other service entries remain intact. Interval-derived dates are recalculated while separately scheduled reminders are preserved. Group-transfer correction uses the existing selected transfer workflow and retains previous membership history.
 
-The final implementation passed 66 unit tests, including the twelve-piglet lifecycle and backup restoration fixture. Strict TypeScript and unused-code checking pass in the production build. The existing Vite size advisory remains, and the production worker precaches 15 assets. The existing four Moderate dependency findings remain visible and production dependency auditing is clean. Browser verification and the existing service worker, backup and concurrency regressions are recorded in the pull request. Native iPhone verification remains pending.
+## Database and backup compatibility
+
+No IndexedDB structural migration is required. Backup schema 16 adds optional batch sale data, selected health recipients and movement batch IDs. Previously supported valid formats remain importable. New backups validate individual livestock references, exact allocations, unique IDs and reversed-sale stock flags. Older application releases are not claimed to import schema 16.
+
+Exports retain Phase 1 committed snapshots and validation. Purchases, deletion markers, recovery snapshots, histories and occurrence identities are preserved. No historical group records are automatically converted or reinterpreted.
+
+## Regression evidence
+
+The twelve-piglet fixture covers conversion, twelve stable origin identities, purpose allocation of 8/2/2, explicit treatment recipients, one $800 sale, a two-member breeding transfer, processing, two remaining active animals, backup restoration and reversal. Added tests cover invalid allocations, stale selections, duplicate reversal, correction conflicts, financial and population preservation, and atomic rollback when a later equipment service has a conflicting history ID.
+
+The mobile browser sale scenario records the transaction offline and verifies the one $800 ledger total. Existing tests cover offline group management, documented Calendar treatment, backup recovery, concurrent tabs, stale occurrences, unsaved changes and production worker updates. Service correction is exercised through the equipment profile.
+
+- [Batch sale on mobile](phase-4d/batch-sale-mobile.png)
+- [Batch sale in dark mode](phase-4d/batch-sale-dark-mobile.png)
+- [Purpose assignment on mobile](phase-4d/batch-intended-purpose-mobile.png)
+- [Purpose counts in dark mode](phase-4d/intended-purpose-dark-mobile.png)
+
+## Verification
+
+Final verification: 68 unit tests and all 55 Chromium Playwright tests passed. Strict TypeScript (including unused-code checks), production build and git whitespace checks passed. A final targeted browser rerun covers service correction and sales presentation. The production worker precaches 15 assets totaling 785.37 KiB. Local verification uses Node 24.22.3 and npm 11.19.1; CI retains Node 22. Clean installation succeeded with the committed lockfile and a temporary writable npm cache after the environment's default cache failed. No force or peer-dependency bypass flags were used.
+
+Dependency auditing reports four unchanged Moderate build-chain findings, zero High or Critical findings and zero production findings. Strict TypeScript includes unused-local and unused-parameter checks; no separate lint script exists. The Vite chunk-size advisory remains. No merge or deployment is performed.
+
+## Limitations and native verification
+
+Physical installed-iPhone verification remains pending. Chromium emulation does not establish native compatibility; WebKit system libraries are unavailable in this environment. The complete lifecycle is a database regression fixture; browser tests cover representative workflows rather than every batch permutation. Actual prior Phase 4C production artifacts (`dc28ae7fdc79`) are used for update verification.
+
+Native checks should cover offline launch, group/member selection, batch sale and treatment, date inputs, keyboard and safe areas, swipe controls, draft warnings, backup download/restore and update activation. Acquisition records known dates without allocating unknown historical costs. Genuine treatment history is corrected through the existing explicit health-record workflow, not erased by Calendar status changes.
+
+Phase 4E reconciliation, merge previews, reusable locations and catalog restoration are outside this pull request.

@@ -480,6 +480,31 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
+  async correctService(expected: Service, item: Item, fields: Pick<Service, 'date' | 'cost' | 'hours' | 'notes'>) {
+    await this.transaction('rw', [this.items, this.meta, this.services], async () => {
+      const current = await this.requireItem(item)
+      const service = await this.services.get(expected.id)
+      if (!service || service.itemId !== current.id || JSON.stringify(service) !== JSON.stringify(expected)) {
+        throw new Error('This service record changed elsewhere. Reopen it before correcting it.')
+      }
+      if (!validDate(fields.date) || fields.date > localDate() ||
+          [fields.cost, fields.hours].some(value => value !== null && (!Number.isFinite(value) || value < 0 || value > MAX_PURCHASE_VALUE))) {
+        throw new Error('Enter a valid service date, cost and operating hours.')
+      }
+      await this.services.put({ ...service, ...fields })
+      if (current.lastService === service.date || fields.date > current.lastService) {
+        const history = await this.services.where('itemId').equals(current.id).toArray()
+        const latest = history.sort((a, b) => b.date.localeCompare(a.date))[0]
+        const next = applyService({ ...current, lastService: '' }, latest)
+        // Preserve an explicitly scheduled reminder that differs from the interval-derived date.
+        const derived = applyService({ ...current, lastService: '' }, { ...service, date: current.lastService }).nextService
+        await this.items.put({ ...current, lastService: next.lastService,
+          nextService: current.nextService === derived ? next.nextService : current.nextService,
+          modified: new Date().toISOString() })
+      }
+    })
+  }
+
   async scheduleService(id: string, date: string, expected?: Item) {
     if (date && !validDate(date)) throw new Error('Enter a valid service date.')
     await this.transaction('rw', [this.items, this.meta], async () => {
@@ -833,7 +858,7 @@ export class InventoryDatabase extends Dexie {
     await this.transaction('rw', this.sales, async () => {
       const current = await this.sales.get(expected.id)
       if (!current?.batch || current.batch.voided || JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('This sale changed elsewhere.')
-      const next: Sale = { ...current, ...facts, batch: { ...current.batch, totalCents: facts.totalCents,
+      const next: Sale = { ...current, date: facts.date, buyer: facts.buyer, notes: facts.notes, batch: { ...current.batch, totalCents: facts.totalCents,
         members: current.batch.members.map(({ itemId, name }) => ({ itemId, name })) }, modified: new Date().toISOString() }
       if (!validSale(next) || facts.date > localDate()) throw new Error('Enter valid sale details.')
       await this.sales.put(next)
@@ -901,7 +926,7 @@ export class InventoryDatabase extends Dexie {
 
   private async treatmentRecipients(group: Item, selection: readonly SelectedRecipient[]) {
     const members = await this.requireBatchMembers(selection.map(row => row.item), 'livestock')
-    if (!individualCollection(group) || members.some(item => item.collectionId !== group.id)) {
+    if (group.archived || !individualCollection(group) || members.some(item => item.collectionId !== group.id)) {
       throw new Error('All recipients must be active members of the selected group.')
     }
     return members.map((item, index) => ({ itemId: item.id, name: item.name,
@@ -918,7 +943,9 @@ export class InventoryDatabase extends Dexie {
           id: id + ':' + member.id, itemId: member.id, date: facts.date, notes: facts.notes, cost: facts.cost, hours: null,
         })
         else if (action === 'Acquisition') await this.items.update(member.id, { acquiredOn: facts.date, modified: new Date().toISOString() })
-        else if (action === 'Disposal') await this.updateItemFields(member.id, { quantity: 0, status: 'Needed' })
+        else if (action === 'Disposal') await this.updateItemFields(member.id, { quantity: 0, status: 'Needed',
+          stockAdjustments: [...(member.stockAdjustments ?? []), { id: id + ':' + member.id,
+            at: facts.date + 'T12:00:00.000Z', before: 1, after: 0, reason: 'Disposal' }] })
         else await this.items.put({ ...member, ...(action === 'Location' ? { location: facts.value } : { condition: facts.value }), modified: new Date().toISOString() })
       }
     })

@@ -247,7 +247,7 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await expect(page.getByRole('button', { name: 'Livestock · 4 animals · 1 species' })).toBeVisible()
 })
 
-test('records a batch sale from selected individual livestock', async ({ page }) => {
+test('records a batch sale from selected individual livestock', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(base)
   await create(page, 'Sale group', 'Pig', 2, 'Group')
@@ -259,6 +259,11 @@ test('records a batch sale from selected individual livestock', async ({ page })
   await button(page, 'Select all active matching members').click()
   await button(page, 'Record sale, departure or treatment').click()
   await page.getByLabel('Total sale amount (USD)').fill('800')
+  await page.screenshot({ path: 'docs/phase-4d/batch-sale-mobile.png', fullPage: true })
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+  await page.screenshot({ path: 'docs/phase-4d/batch-sale-dark-mobile.png', fullPage: true })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await context.setOffline(true)
   page.once('dialog', dialog => dialog.accept())
   await button(page, 'Record batch').click()
   await expect(page.getByText('Individual tracking · 0 active')).toBeVisible()

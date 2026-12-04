@@ -112,7 +112,8 @@ export function validSale(value: unknown): value is Sale {
   return object(value) && text(value.id) && (value.itemId === null || text(value.itemId)) &&
     text(value.itemName) && string(value.categoryName) && string(value.itemType) && validDate(value.date) &&
     boundedInteger(value.quantity, 1, MAX_PURCHASE_VALUE) && amount(value.price) && string(value.buyer) &&
-    (value.batch === undefined || validSaleBatch(value.batch, value.quantity, value.price, value.itemType)) &&
+    (value.batch === undefined || (validSaleBatch(value.batch, value.quantity, value.price, value.itemType) &&
+      (!object(value.batch) || value.batch.voided !== true || value.adjusted === false))) &&
     string(value.notes) && typeof value.adjusted === 'boolean' && (value.stockTracking === undefined || members(['Individual', 'Group'], value.stockTracking)) && iso(value.created) && iso(value.modified)
 }
 
@@ -259,6 +260,14 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
   if (!validAncestry(inventoryById, items)) throw new Error('The backup contains invalid livestock ancestry references.')
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
+  const individualAnimal = (id: string) => {
+    const animal = inventoryById.get(id)
+    return animal?.type === 'Livestock' && animal.livestock?.tracking === 'Individual'
+  }
+  if (livestockRecords.some(record => record.kind === 'health' && record.recipients?.some(row => !individualAnimal(row.itemId))) ||
+      sales.some(sale => sale.batch?.members.some(row => !individualAnimal(row.itemId)))) {
+    throw new Error('Batch recipients must reference individual livestock records.')
+  }
   if (!livestockRecords.every(record => validLink(record.itemId) && (record.kind !== 'breeding' || validLink(record.partnerId)) &&
       (record.kind !== 'health' || [...(record.additionalAnimals ?? []), ...(record.recipients ?? [])].every(link => validLink(link.itemId)))) ||
       !unique(livestockRecords.map(record => record.id)) || !events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || !exception.event || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) || !sales.every(s => validLink(s.itemId) && (s.batch?.members ?? []).every(member => validLink(member.itemId))) || !unique(sales.map(s => s.id)) ||
