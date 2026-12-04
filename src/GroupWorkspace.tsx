@@ -63,7 +63,7 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
       <button className="text-button" onClick={() => setPanel('existing')}>Add existing <ChevronRight size={18} /></button>
     </div> : panel === 'existing' ? <AddExisting item={item} close={() => setPanel(undefined)} /> : panel ? <BatchEditor item={item} convert={panel === 'convert'} close={() => setPanel(undefined)} /> :
       <section className="panel group-workspace">
-        <p className="muted">{[item.livestock?.breed, converted ? `${activeCount} active ${item.type === 'Livestock' ? 'animals' : 'members'}` : 'Quantity tracking'].filter(Boolean).join(' · ')}</p>
+        <p className="muted">{[item.livestock?.breed, converted ? `${activeCount} active ${item.type === 'Livestock' ? (activeCount === 1 ? 'animal' : 'animals') : (activeCount === 1 ? 'member' : 'members')}` : 'Quantity tracking'].filter(Boolean).join(' · ')}</p>
         {converted && item.type === 'Livestock' && <div className="overview-card group-counts">
           {(['For sale', 'Breeding', 'Processing'] as const).map(purpose =>
             <div key={purpose}><strong>{purposes.get(purpose) ?? 0}</strong><small>{purpose}</small><span className="sr-only">{purpose} {purposes.get(purpose) ?? 0}</span></div>)}
@@ -91,7 +91,7 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
         {!converted && (item.quantity === null || item.quantity > 100) && <p className="muted">Individual tracking requires a recorded count of up to 100.</p>}
         {converted && <>
           <div className="title-line members-heading"><h2>Members</h2><div className="actions">
-            {editable && <button className="primary member-add" aria-label="Add members" disabled={busy} onClick={() => { setSelecting(false); setSelection([]); setPanel('add') }}><Plus size={18} aria-hidden="true" /></button>}
+            {editable && <button className="primary member-add" aria-label="Add members" disabled={busy} onClick={() => { setSelecting(false); setSelection([]); showHistory(false); setPanel('add') }}><Plus size={18} aria-hidden="true" /></button>}
             {editable && !history && <button className="secondary" disabled={busy} onClick={() => { setSelecting(!selecting); setSelection([]); setDestination('') }}>{selecting ? 'Done' : 'Select'}</button>}
           </div></div>
           <div className="tracking-choice" aria-label="Member view">
@@ -152,7 +152,7 @@ function AddExisting({ item, close }: { item: Item; close: () => void }) {
   const [selected, setSelected] = useState<Item[]>([])
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
-  const draft = useFormDraft(JSON.stringify(selected.map(row => row.id)), busy)
+  const draft = useFormDraft(undefined, busy, selected.length > 0)
   const matches = data.items.filter(row => row.id !== item.id && row.collectionId !== item.id && !row.catalog &&
     !individualCollection(row) && active(row) && row.quantity === 1 && compatible(row, item) &&
     (row.type !== 'Livestock' || row.livestock?.tracking === 'Individual') && inventorySearchText(row, data).includes(normalized(search)))

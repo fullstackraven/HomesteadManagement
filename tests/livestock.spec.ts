@@ -243,7 +243,7 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   if (!await page.getByLabel('Destination management group').isVisible()) await page.getByText('Actions', { exact: true }).click()
   await page.getByLabel('Destination management group').selectOption({ label: 'Original group' })
   await button(page, 'Move selected members').click()
-  await expect(page.getByText('1 active animals')).toBeVisible()
+  await expect(page.getByText('1 active animal')).toBeVisible()
   await button(page, 'History (1)').click()
   await button(page, 'New pig 02').click()
   await expect(page.getByRole('heading', { name: 'Group relationships' })).toBeVisible()

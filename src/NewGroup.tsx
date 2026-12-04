@@ -18,7 +18,9 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
   const [id] = useState(() => crypto.randomUUID())
   const [category, setCategory] = useState(categoryId)
   const [subcategory, setSubcategory] = useState(subcategoryId ?? '')
-  const animal = category === newLivestockCategory || data.categories.some(row => row.id === category && livestockParent(row))
+  const livestockList = category === newLivestockCategory || data.categories.some(row => row.id === category && livestockParent(row))
+  const [livestockOverride, setLivestockOverride] = useState(false)
+  const animal = livestockList || livestockOverride
   const [name, setName] = useState('')
   const [base, setBase] = useState<string>()
   const [species, setSpecies] = useState(data.subcategories.find(row => row.id === subcategoryId)?.name ?? '')
@@ -41,7 +43,9 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
       const group = { ...newItem(category, id), name: name.trim(), subcategoryId: subcategory || undefined,
         quantity: individual ? null : Number(count), status: (individual || Number(count) > 0 ? 'Owned' : 'Needed') as 'Owned' | 'Needed',
         location: text('location'),
-        ...(animal ? { type: 'Livestock' as const, livestock: { ...livestockDefaults, tracking: 'Group' as const, species: text('species'), breed: text('breed'), birth: text('birth'), acquired: text('acquired') } } : {}),
+        ...(animal ? { type: 'Livestock' as const, livestock: { ...livestockDefaults, tracking: 'Group' as const,
+          species: text('species'), breed: text('breed'), birth: text('birth'), acquired: text('acquired') } } :
+          text('acquired') ? { acquiredOn: text('acquired') } : {}),
       }
       setBusy(true)
       try {
@@ -56,7 +60,7 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
       <section className="panel group-basics">
         <Field label="Group name"><input value={name} onChange={event => setName(event.target.value)} required /></Field>
         <Field label="Category"><select value={category} required onChange={event => {
-          setCategory(event.target.value); setSubcategory(''); setSpecies('')
+          setCategory(event.target.value); setSubcategory(''); setSpecies(''); setLivestockOverride(false)
         }}><option value="">Choose a category</option>{!data.categories.some(livestockParent) && <option value={newLivestockCategory}>Livestock</option>}{data.categories.filter(row => !row.archived).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
         {data.subcategories.some(row => row.parentId === category) && <Field label="Subcategory"><select value={subcategory} onChange={event => { setSubcategory(event.target.value); setSpecies(data.subcategories.find(row => row.id === event.target.value)?.name ?? '') }}><option value="">None</option>{data.subcategories.filter(row => row.parentId === category).map(row => <option value={row.id} key={row.id}>{row.name}</option>)}</select></Field>}
         {animal && <><Field label="Species"><input name="species" value={species} onChange={event => setSpecies(event.target.value)} /></Field>
@@ -76,8 +80,10 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
         {individual && <MemberNames base={base ?? suggestedMemberName(animal ? species : undefined)} change={setBase} names={names} overrides={overrides} customize={setOverrides} />}
       </section>
       <details className="panel"><DisclosureSummary>Additional details</DisclosureSummary>
+          {!livestockList && <label className="switch"><input type="checkbox" checked={livestockOverride}
+            onChange={event => setLivestockOverride(event.target.checked)} /> Livestock group</label>}
           {animal && <Field label="Birth date"><input name="birth" type="date" max={localDate()} /></Field>}
-          {(animal || individual) && <Field label="Acquisition date"><input name="acquired" type="date" max={localDate()} /></Field>}
+          <Field label="Acquisition date"><input name="acquired" type="date" max={localDate()} /></Field>
           <LocationInput label="Location" name="location" />
       </details>
       <button className="primary" disabled={busy || !name.trim() || !category || (individual && !names.length)}>Create Group</button>
