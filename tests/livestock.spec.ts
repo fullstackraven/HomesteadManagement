@@ -250,6 +250,8 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await expect(page.getByText('Birth litter', { exact: false })).toBeVisible()
   await expect(page.getByLabel('Intended purpose')).toHaveValue('For sale')
   await button(page, 'Back').click()
+  await expect(page.getByRole('heading', { name: 'Grow-out shelter', exact: true })).toBeVisible()
+  await button(page, 'Back to Inventory').click()
   await page.getByRole('link', { name: 'Overview', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Livestock · 4 animals · 1 species' })).toBeVisible()
 })
