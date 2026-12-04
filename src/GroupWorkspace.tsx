@@ -1,3 +1,5 @@
+import { LocationInput } from './Locations'
+import { inventorySearchText } from './inventorySearch'
 import { BatchAction } from './BatchAction'
 import { useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
@@ -33,7 +35,7 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
   const historical = data.items.filter(unit => unit.collectionId === item.id || unit.origin?.groupId === item.id ||
     unit.groupTransfers?.some(change => change.from === item.id || change.to === item.id))
   const members = (history ? historical : managed).filter(unit =>
-    [unit.name, unit.serial, unit.livestock?.tag].some(value => normalized(value).includes(normalized(search))))
+    (inventorySearchText(unit, data).includes(normalized(search)) || unit.id.toLowerCase() === normalized(search)))
   const eligible = members.filter(unit => unit.collectionId === item.id && active(unit))
   const destinations = data.items.filter(group =>
     group.id !== item.id && !group.archived && group.status !== 'Not Applicable' && individualCollection(group) && compatible(item, group))
@@ -257,7 +259,7 @@ function BatchEditor({ item, convert, close }: { item: Item; convert: boolean; c
           .map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select></Field>
       {group.type === 'Livestock' && <Field label="Shared breed"><input value={breed} onChange={event => setBreed(event.target.value)} /></Field>}
-      <Field label="Location"><input value={location} onChange={event => setLocation(event.target.value)} /></Field>
+      <LocationInput label="Location" value={location} change={setLocation} />
       <Field label="Shared notes"><textarea value={notes} onChange={event => setNotes(event.target.value)} /></Field>
       {group.type === 'Livestock' && <Field label="Shared birth or hatch date"><input type="date" max={localDate()} value={birth} onChange={event => setBirth(event.target.value)} /></Field>}
       <Field label="Shared acquisition date"><input type="date" max={localDate()} value={acquired} onChange={event => setAcquired(event.target.value)} /></Field>

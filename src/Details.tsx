@@ -1,3 +1,6 @@
+import { MergePreview } from './MergePreview'
+import { LocationInput } from './Locations'
+import { mergeable } from './organization'
 import { allowDiscard, useFormDraft } from './unsaved'
 import { SubcategorySelect } from './InventorySubcategories'
 import { LivestockDetails, LivestockFields } from './LivestockDetails'
@@ -27,7 +30,6 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
   const [groupOpen, showGroup] = useState(false)
   const [trackingEditing, setTrackingEditing] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
-  const [mergeTarget, setMergeTarget] = useState('')
   const [existing] = useState(() => data.items.some(value => value.id === item.id))
   const [baseline, setBaseline] = useState(item)
   const equipment = draft.type === 'Equipment & assets'
@@ -49,7 +51,7 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
   const set = <K extends keyof Item>(key: K, value: Item[K]) => setDraft(previous => ({ ...previous, [key]: value }))
   const protection = useFormDraft(JSON.stringify([draft, service, newSubcategory, defaultLivestockCategory]), busy, dirty)
   const leave = () => { if (allowDiscard()) close() }
-  const text = (key: TextKey, label: string, type = 'text') => <Field label={label}>
+  const text = (key: TextKey, label: string, type = 'text') => key === 'location' ? <LocationInput value={draft.location} change={value => set('location', value)} /> : <Field label={label}>
     {key === 'notes' || key === 'serviceNotes' ? <textarea value={draft[key]} onChange={event => set(key, event.target.value)} rows={3} /> :
       <input type={type} required={key === 'name'} value={draft[key]} onChange={event => set(key, event.target.value)} />}
   </Field>
@@ -79,6 +81,7 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
       if (saved) { protection.commit(); close() }
     } finally { setBusy(false) }
   }
+  if (mergeOpen) return <MergePreview source={baseline} close={() => setMergeOpen(false)} done={close} />
   if (groupOpen) return <GroupWorkspace item={item} back={() => showGroup(false)} />
   if (correctingService) return <ServiceCorrection item={baseline} record={correctingService} close={() => correctService(null)} />
   const management = data.items.find(record => record.id === item.collectionId)
@@ -203,23 +206,9 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
         id: crypto.randomUUID(), name: item.name + ' (copy)', catalog: false, archived: false, plannedPurchase: false, purchaseDate: '', purchasePrice: null, lastService: '', nextService: '',
         created: new Date().toISOString(), modified: new Date().toISOString(),
       }) }}>Duplicate item</button>}
-      {!item.archived && !item.trackingMode && !item.collectionId && item.type !== 'Livestock' && item.status !== 'Not Applicable' && <button className="secondary" onClick={() => setMergeOpen(!mergeOpen)}>Merge equipment</button>}
+      {mergeable(item) && <button className="secondary" disabled={dirty} onClick={() => setMergeOpen(true)}>Merge equipment</button>}
       {!individualCollection(item) && !related && <button className="danger" onClick={() => { if (allowDiscard() && confirm('Delete this equipment? Calendar history stays available and manual events keep their dates without an equipment link.')) void run(() => db.removeItem(baseline), 'Equipment deleted.').then(ok => { if (ok) close() }) }}>Delete item</button>}
     </section>}
-    {mergeOpen && <section className="inset">
-      <h2>Merge into another record</h2>
-      <p>The destination keeps its existing values and receives missing information, notes and service history. This record is archived. Check the destination quantity after merging.</p>
-      <Field label="Destination equipment"><select value={mergeTarget} onChange={e => setMergeTarget(e.target.value)}>
-        <option value="">Choose equipment</option>
-        {data.items.filter(value => value.id !== item.id && value.type === item.type && !value.trackingMode && !value.collectionId && !value.archived && value.status !== 'Not Applicable').map(value =>
-          <option value={value.id} key={value.id}>{value.name} · {data.categories.find(category => category.id === value.categoryId)?.name}</option>)}
-      </select></Field>
-      <div className="actions"><button className="primary" disabled={!mergeTarget || dirty || busy} onClick={async () => {
-        setBusy(true)
-        try { if (await run(() => db.mergeItems(item.id, mergeTarget), 'Equipment merged.')) close() }
-        finally { setBusy(false) }
-      }}>Merge and archive</button><button className="secondary" onClick={() => setMergeOpen(false)}>Cancel merge</button></div>
-      {dirty && <p className="muted">Save pending changes before merging.</p>}
-    </section>}
+
   </>
 }

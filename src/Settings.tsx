@@ -1,3 +1,5 @@
+import { Locations } from './Locations'
+import { CatalogRestore, DuplicateReview } from './CatalogReview'
 import { SeasonalPreferencesForm } from './seasonal/Preferences'
 import { useEffect, useState } from 'react'
 import { deletionConflicts, downloadBackup, parseBackup, prepareDeletionRecovery } from './backup'
@@ -18,6 +20,7 @@ export function Settings({ offlineReady, updateReady }: { offlineReady: boolean;
   const [reset, setReset] = useState(false)
   const [resetText, setResetText] = useState('')
   const [busy, setBusy] = useState(false)
+  const [organization, organize] = useState<'locations' | 'catalog' | 'duplicates'>()
   useEffect(() => {
     void db.recovery.get('latest').then(value => setRecovery(!!value)).catch(() => undefined)
     void db.recovery.get('integrity').then(value => setIntegritySnapshot(!!value)).catch(() => undefined)
@@ -45,6 +48,9 @@ export function Settings({ offlineReady, updateReady }: { offlineReady: boolean;
       }
     } finally { setBusy(false) }
   }
+  if (organization === 'locations') return <Locations close={() => organize(undefined)} />
+  if (organization === 'catalog') return <CatalogRestore close={() => organize(undefined)} />
+  if (organization === 'duplicates') return <DuplicateReview close={() => organize(undefined)} />
   return <>
     <h1>Settings</h1>
     <SeasonalPreferencesForm />
@@ -122,9 +128,8 @@ export function Settings({ offlineReady, updateReady }: { offlineReady: boolean;
       <Field label="Backup reminder"><select value={prefs.reminder} onChange={e => void preferences({ reminder: Number(e.target.value) })}>
         <option value="0">Off</option><option value="7">After 7 days</option><option value="30">After 30 days</option><option value="90">After 90 days</option>
       </select></Field>
-      <div className="actions"><button className="secondary" onClick={() => {
-        if (confirm('Restore missing original default equipment? Existing records and edits will be kept. Previously deleted original defaults will be added as unreviewed.')) void run(() => db.restoreCatalog(), 'Missing default equipment restored.')
-      }}>Restore default catalog</button><button className="danger" onClick={() => setReset(true)}>Reset application data</button></div>
+      <div className="actions"><button className="secondary" onClick={() => organize('catalog')}>Restore default catalog</button>
+        <button className="secondary" onClick={() => organize('locations')}>Manage locations</button><button className="secondary" onClick={() => organize('duplicates')}>Review possible duplicates</button><button className="danger" onClick={() => setReset(true)}>Reset application data</button></div>
       {reset && <div className="inset"><p>Reset replaces your inventory, calendar, history and preferences with a fresh catalog. Type RESET to continue.</p>
         <Field label="Reset confirmation"><input value={resetText} onChange={e => setResetText(e.target.value)} /></Field>
         <div className="actions"><button className="danger" disabled={busy || resetText !== 'RESET'} onClick={() => void replace(initialData(), 'Application data reset.')}>Reset inventory</button><button className="secondary" onClick={() => { setReset(false); setResetText('') }}>Cancel reset</button></div></div>}

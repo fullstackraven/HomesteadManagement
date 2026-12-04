@@ -1,0 +1,31 @@
+Phase 4E verification — 2026-12-04
+Starting main: 7c78f97 (Phase 4D PR #24 merged)
+Local Node: v24.22.3; npm: 11.19.1. CI remains Node 22.
+
+Baseline: 68 unit tests, 55 Chromium tests, strict TypeScript and production build passed.
+Clean committed-lockfile npm ci succeeded using a temporary writable npm cache.
+No dependency, lockfile or workflow changes.
+
+Final checks:
+- npm test: 76 passed, 6 test files.
+- npm run build: passed (includes strict TypeScript, noUnusedLocals and noUnusedParameters).
+- Production Playwright: 59 passed, 2.3 minutes, Chromium /usr/bin/chromium.
+- Prior Phase 4D production artifacts used by service-worker update regression.
+- git diff --check: passed.
+- No separate lint script exists.
+- Full npm audit: 0 Critical, 0 High, 4 Moderate, 0 Low; exit 1 reflects the visible Moderate findings.
+- Production npm audit: zero findings, exit 0.
+
+Production main bundle: 697.00 kB; gzip 208.92 kB.
+Precache: 15 assets, 812.86 KiB. Existing Vite large-chunk advisory remains.
+Catalog audit: 674 defaults, 146 sports defaults, zero collisions under conservative implemented name/synonym rules.
+Synthetic selector benchmark: 5,674 records, 111 matches, 8–18 ms across two first-pass runs.
+
+Browser flows include light/dark mobile merge preview, offline reusable locations and reload,
+explicit deleted sports-default restoration, stale merge preview in two tabs, quantity/group/livestock
+regressions, backup recovery, Calendar treatment, Planner, unsaved changes and offline updates.
+New domain tests include a custom sports parent, exact quantity/retained-field choices, invalid unit
+summing, historical associations, stale rollback, and old/new backup round trips.
+
+WebKit launch attempted: executable not installed. No native iPhone verification performed.
+No merge or deployment performed.

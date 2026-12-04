@@ -9,7 +9,7 @@ import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 16
+const schemaVersion = 17
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -28,7 +28,7 @@ const shape = (value: Record<string, unknown>, template: Record<string, unknown>
   Object.entries(template).every(([key, sample]) => sample === undefined || (sample === null ? amount(value[key]) : typeof sample === typeof value[key]))
 
 export function validItem(value: unknown): value is Item {
-  return object(value) && shape(value, { ...newItem('', 'validation', ''), livestock: undefined }) &&
+  return object(value) && (value.locationId === undefined || text(value.locationId)) && shape(value, { ...newItem('', 'validation', ''), livestock: undefined }) &&
     (value.trackingMode === undefined || (members(trackingModes, value.trackingMode) &&
       (value.type !== 'Livestock' || (value.trackingMode === 'Individual' && object(value.livestock) && value.livestock.tracking === 'Group' &&
         value.livestock.lifeStatus === 'Active')) &&
@@ -166,8 +166,13 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
 
 export function parseBackup(source: string, report?: (repairs: number) => void): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt, sportsCatalogApplied } = data
+  const locations = data.locations
+  if (locations !== undefined && (!Array.isArray(locations) || !locations.every(row => object(row) && text(row.id) && text(row.name)) ||
+      !unique(locations.map(row => row.id)) || !unique(locations.map(row => row.name.trim().toLowerCase())))) {
+    throw new Error('The backup contains invalid or duplicate locations.')
+  }
   if (sportsCatalogApplied !== undefined && typeof sportsCatalogApplied !== 'boolean') throw new Error('Invalid catalog reconciliation state.')
   const prefs = object(data.prefs) ? {
     ...(data.schemaVersion < 9 ? { expandedSubcategories: [], showInactiveLivestock: false } : {}),
@@ -258,6 +263,9 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
     }
   }
   if (!validAncestry(inventoryById, items)) throw new Error('The backup contains invalid livestock ancestry references.')
+  if (items.some(item => item.locationId && !(locations as { id: string; name: string }[] | undefined)?.some(row => row.id === item.locationId && row.name === item.location))) {
+    throw new Error('The backup contains an invalid location reference.')
+  }
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
   const individualAnimal = (id: string) => {
@@ -286,7 +294,7 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
     throw new Error('The backup contains invalid preferences.')
   }
   report?.(repairs)
-  return { ...(sportsCatalogApplied !== undefined && { sportsCatalogApplied }), planner: { ...planner, custom: planner.custom.map(task => task.itemId && !itemIds.has(task.itemId) ? { ...task, itemId: null } : task) }, items: synchronizePurchaseSummaries(repairedItems, purchases), categories, subcategories: validGroups, services, events, purchases, sales, livestockRecords, deletedDefaults, prefs } as Data
+  return { ...(locations !== undefined && { locations }), ...(sportsCatalogApplied !== undefined && { sportsCatalogApplied }), planner: { ...planner, custom: planner.custom.map(task => task.itemId && !itemIds.has(task.itemId) ? { ...task, itemId: null } : task) }, items: synchronizePurchaseSummaries(repairedItems, purchases), categories, subcategories: validGroups, services, events, purchases, sales, livestockRecords, deletedDefaults, prefs } as Data
 }
 
 export function deletionConflicts(data: Pick<Data, 'items' | 'deletedDefaults'>) {
