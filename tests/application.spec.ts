@@ -260,6 +260,7 @@ test('plans, exports, partially fulfills and removes intentional purchases witho
   await page.getByRole('menuitem', { name: 'Edit estimate' }).click()
   await page.getByLabel('Estimated purchase unit cost (USD)').fill('25')
   await page.getByRole('button', { name: 'Save plan' }).click()
+  await expect(page.getByRole('button', { name: 'Save plan', exact: true })).toBeHidden()
   await expect(page.getByRole('region', { name: 'Planned spending' })).toContainText('$75.00')
   await actions.click()
   await page.getByRole('menuitem', { name: 'Record purchase' }).click()
