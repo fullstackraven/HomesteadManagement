@@ -372,8 +372,8 @@ export function plannedCsv(items: Item[], data: Data) {
 }
 
 export function salesCsv(records: Sale[]) {
-  const headings = ['Date', 'Item', 'Category', 'Item type', 'Quantity', 'Unit price', 'Total proceeds', 'Buyer', 'Notes', 'Adjusted inventory']
+  const headings = ['Date', 'Item', 'Category', 'Item type', 'Quantity', 'Unit price', 'Total proceeds', 'Buyer', 'Notes', 'Adjusted inventory', 'Batch members', 'Reversed']
   const rows = records.map(record => [record.date, record.itemName, record.categoryName, record.itemType, record.quantity,
-    record.price, decimalCents(saleCents(record)), record.buyer, record.notes, record.adjusted ? 'Yes' : 'No'])
+    record.price, decimalCents(saleCents(record)), record.buyer, record.notes, record.adjusted ? 'Yes' : 'No', record.batch?.members.map(member => member.name).join('; '), record.batch?.voided ? 'Yes' : 'No'])
   return [headings, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')
 }

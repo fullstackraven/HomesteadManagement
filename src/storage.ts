@@ -829,6 +829,17 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
+  async correctBatchSale(expected: Sale, facts: { date: string; totalCents: number | null; buyer: string; notes: string }) {
+    await this.transaction('rw', this.sales, async () => {
+      const current = await this.sales.get(expected.id)
+      if (!current?.batch || current.batch.voided || JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('This sale changed elsewhere.')
+      const next: Sale = { ...current, ...facts, batch: { ...current.batch, totalCents: facts.totalCents,
+        members: current.batch.members.map(({ itemId, name }) => ({ itemId, name })) }, modified: new Date().toISOString() }
+      if (!validSale(next) || facts.date > localDate()) throw new Error('Enter valid sale details.')
+      await this.sales.put(next)
+    })
+  }
+
   async reverseBatchSale(expected: Sale) {
     await this.transaction('rw', [this.items, this.sales, this.livestockRecords], async () => {
       const sale = await this.sales.get(expected.id)
@@ -901,14 +912,14 @@ export class InventoryDatabase extends Dexie {
     facts: { date: string; value: string; notes: string; cost: number | null }) {
     await this.transaction('rw', [this.items, this.meta, this.services, this.categories, this.purchases, this.subcategories], async () => {
       const members = await this.requireBatchMembers(expected, 'equipment')
-      if (!validDate(facts.date) || facts.date > localDate()) throw new Error('Enter a valid historical date.')
+      if (!['Location', 'Condition', 'Disposal', 'Service', 'Acquisition'].includes(action) || !validDate(facts.date) || facts.date > localDate()) throw new Error('Enter a valid historical date.')
       for (const member of members) {
         if (action === 'Service') await this.editItem(member, member, {
           id: id + ':' + member.id, itemId: member.id, date: facts.date, notes: facts.notes, cost: facts.cost, hours: null,
         })
         else if (action === 'Acquisition') await this.items.update(member.id, { acquiredOn: facts.date, modified: new Date().toISOString() })
         else if (action === 'Disposal') await this.updateItemFields(member.id, { quantity: 0, status: 'Needed' })
-        else await this.items.update(member.id, { [action === 'Location' ? 'location' : 'condition']: facts.value, modified: new Date().toISOString() })
+        else await this.items.put({ ...member, ...(action === 'Location' ? { location: facts.value } : { condition: facts.value }), modified: new Date().toISOString() })
       }
     })
   }
