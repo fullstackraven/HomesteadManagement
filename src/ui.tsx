@@ -1,7 +1,9 @@
+import { InventoryRowActions } from './InventoryRowActions'
+import { Layers } from 'lucide-react'
 import { livestockTotals } from './livestock'
 import { ChevronDown, ChevronRight, Check, PawPrint } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { coverage, type Item } from './model'
+import { coverage, individualCollection, type Item } from './model'
 
 export function Progress({ percent, label }: { percent: number; label: string }) {
   return <div className="progress" role="progressbar" aria-label={label} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
@@ -37,15 +39,19 @@ export function CategoryHead({ name, items, open, onClick, actions, livestockRoo
     {!livestockOnly && <Progress percent={percent} label={name + ' coverage'} />}
   </div>
 }
-export function Row({ item, onOpen, onToggle, actions, pending, owned = item.status === 'Owned', units, quantityLocked }: { item: Item; quantityLocked?: boolean; pending: boolean; owned?: boolean; units?: number; onOpen: () => void; onToggle: () => void; actions?: ReactNode }) {
-  if (item.type === 'Livestock') return <li id={'equipment-' + item.id} className="equipment-row livestock-row">
+export function Row({ item, onOpen, onToggle, actions, pending, owned = item.status === 'Owned', units, quantityLocked, swipe }: { item: Item; quantityLocked?: boolean; pending: boolean; owned?: boolean; units?: number; onOpen: () => void; onToggle: () => void; actions?: ReactNode; swipe?: { open: boolean; setOpen: (open: boolean) => void } }) {
+  const group = individualCollection(item) || item.livestock?.tracking === 'Group'
+  const wrap = (body: ReactNode) => <li id={'equipment-' + item.id}>{swipe ?
+    <InventoryRowActions item={item} {...swipe}>{body}</InventoryRowActions> : body}</li>
+  if (item.type === 'Livestock' || group) return wrap(<div className={'equipment-row livestock-row' + (group ? ' inventory-group-row' : '')}>
+    {group && <Layers className="group-row-icon" size={18} aria-hidden="true" />}
     <button className="equipment-name" aria-label={item.name} aria-describedby={'animal-summary-' + item.id} onClick={onOpen}>{item.name}
-      <small id={'animal-summary-' + item.id}>{[item.livestock?.species, item.livestock?.tracking === 'Group' ? (units ?? item.quantity ?? 'Unknown') + ' animals' : item.livestock?.sex,
+      <small id={'animal-summary-' + item.id}>{[group ? 'Group' : item.livestock?.species, group ? (units ?? item.quantity ?? 'Unknown') + ' active members' : item.livestock?.sex,
         item.archived ? 'Archived' : item.livestock?.lifeStatus].filter(Boolean).join(' · ')}</small>
     </button>
     {actions ?? <button className="icon row-detail" aria-label={'Details for ' + item.name} onClick={onOpen}><ChevronRight size={17} /></button>}
-  </li>
-  return <li id={'equipment-' + item.id} className={'equipment-row' + (owned ? ' owned' : '')}>
+  </div>)
+  return wrap(<div className={'equipment-row' + (owned ? ' owned' : '')}>
     <label className="check-hit">
       <input type="checkbox" aria-label={'Own ' + item.name} checked={owned} disabled={quantityLocked || units !== undefined || pending || item.archived || item.status === 'Not Applicable'} onChange={onToggle} />
       <span className="check-box"><Check size={15} /></span>
@@ -53,7 +59,7 @@ export function Row({ item, onOpen, onToggle, actions, pending, owned = item.sta
     <button className="equipment-name" onClick={onOpen}>{item.name}{units !== undefined && <small>{units} individual units</small>}{item.archived && <small>Archived</small>}{item.status === 'Not Applicable' && <small>Not applicable</small>}</button>
     <span className={'priority priority-' + item.priority[0]} aria-label={item.priority} title={item.priority}>{item.priority[0]}</span>
     {actions ?? <button className="icon row-detail" aria-label={'Details for ' + item.name} onClick={onOpen}><ChevronRight size={17} /></button>}
-  </li>
+  </div>)
 }
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="field"><span>{label}</span>{children}</label>

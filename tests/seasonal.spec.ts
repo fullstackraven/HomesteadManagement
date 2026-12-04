@@ -55,6 +55,7 @@ test('seasonal preferences hide disabled areas and permit temporary all-area bro
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/HomesteadManagement/#settings')
+  await page.getByRole('button', { name: 'Preferences', exact: true }).click()
   await page.getByText('Seasonal Preferences', { exact: true }).click()
   await page.getByLabel('Growing region').selectOption('Northeast')
   await page.getByLabel('Typical last spring frost').fill('05-20')

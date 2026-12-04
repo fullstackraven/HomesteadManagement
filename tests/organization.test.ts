@@ -194,3 +194,22 @@ it('preserves both legacy maintenance dates when the merge keeps the source date
   expect(committed.services).toEqual([expect.objectContaining({ itemId: b.id, date: '2025-02-01', cost: null })])
   expect(parseBackup(validatedBackup(committed))).toEqual(committed)
 })
+
+it('creates a group and members together and rolls back invalid or duplicate creation', async () => {
+  const db = await setup()
+  const categoryId = (await db.read()).categories[0].id
+  const group = { ...newItem(categoryId), name: 'Spring litter', type: 'Livestock' as const, status: 'Owned' as const,
+    livestock: { ...livestockDefaults, tracking: 'Group' as const, species: 'Pig' } }
+  const member = { id: randomUUID(), name: 'Piglet 01' }
+  await expect(db.createInventoryGroup({ group, members: [member, { ...member, name: 'Piglet 02' }] }, true)).rejects.toThrow()
+  expect(await db.items.get(group.id)).toBeUndefined()
+  expect(await db.items.get(member.id)).toBeUndefined()
+  const batch = { group, members: [member] }
+  await db.createInventoryGroup(batch, true)
+  await expect(db.createInventoryGroup(batch, true)).rejects.toThrow()
+  const saved = await db.read()
+  expect(saved.items.find(item => item.id === group.id)?.trackingMode).toBe('Individual')
+  expect(saved.items.filter(item => item.collectionId === group.id)).toHaveLength(1)
+  expect(livestockTotals(saved.items).animals).toBe(1)
+  expect(parseBackup(validatedBackup(saved)).items).toEqual(saved.items)
+})

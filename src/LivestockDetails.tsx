@@ -1,3 +1,4 @@
+import { DisclosureSummary } from './DisclosureSummary'
 import { allowDiscard, useFormDraft } from './unsaved'
 import { EventForm } from './CalendarForms'
 import { useState } from 'react'
@@ -80,7 +81,7 @@ export function LivestockDetails({ item, focus }: { item: Item; focus?: string }
     {(Object.keys(kinds) as LivestockRecord['kind'][]).map(key => {
       const group = records.filter(record => record.kind === key)
       return group.length > 0 && <details key={key} className="livestock-history">
-        <summary>{kinds[key]} history · {group.length}</summary>
+        <DisclosureSummary>{kinds[key]} history · {group.length}</DisclosureSummary>
         <ul className="plain-list">{group.map(record => <li key={record.id}>
           <button className="text-button" onClick={() => edit({ kind: key, record })}>
             {record.kind === 'weight' ? record.weight + ' ' + record.unit : livestockTitle(record)} · {dateLabel(record.date, { dateStyle: 'medium' })}
@@ -93,7 +94,7 @@ export function LivestockDetails({ item, focus }: { item: Item; focus?: string }
         </li>)}</ul>
       </details>
     })}
-    {financial.length > 0 && <details className="livestock-history"><summary>Financial history · {financial.length}</summary>
+    {financial.length > 0 && <details className="livestock-history"><DisclosureSummary>Financial history · {financial.length}</DisclosureSummary>
       <ul className="plain-list">{financial.map(record => <li key={record.id}>
         <strong>{record.label} · {moneyCents(record.amount)}</strong><small className="muted">{dateLabel(record.date, { dateStyle: 'medium' })}{record.quantity && ' · ' + record.quantity}</small>
       </li>)}</ul>
@@ -101,7 +102,7 @@ export function LivestockDetails({ item, focus }: { item: Item; focus?: string }
         <button className="text-button" onClick={() => openTransactions({ mode: 'sales', itemId: item.id })}>Open sales history</button></div>
     </details>}
     {livestock.lifeStatus !== 'Active' && pending.length > 0 && <details className="livestock-history">
-      <summary>Review livestock schedules</summary>
+      <DisclosureSummary>Review livestock schedules</DisclosureSummary>
       <ul className="plain-list">{pending.map(event => <li key={event.id}>
         <span>{event.title}</span> <button className="text-button" onClick={() => {
           if (confirm('Cancel future occurrences of this schedule and keep completed history?')) void run(() => db.cancelAnimalSchedule(item.id, event.id), 'Schedule canceled.')
@@ -170,7 +171,7 @@ function AnimalRecordForm({ item, kind, record, close }: {
     if (await run(() => db.saveLivestockRecord(next, record?.modified, destination), 'Livestock record saved.')) { draft.commit(); close() }
     else setBusy(false)
   }}>
-    {recipientDraft && <details><summary>Recorded recipients</summary><ul className="plain-list">{recipientDraft.map((row, index) =>
+    {recipientDraft && <details><DisclosureSummary>Recorded recipients</DisclosureSummary><ul className="plain-list">{recipientDraft.map((row, index) =>
       <li key={row.itemId}>{row.name}
         {(['dose', 'doseUnit', 'notes'] as const).map(key => <Field key={key} label={row.name + ' ' + key}>
           <input value={row[key]} onChange={event => setRecipientDraft(recipientDraft.map((recipient, at) => at === index ? { ...recipient, [key]: event.target.value } : recipient))} />
@@ -188,7 +189,7 @@ function AnimalRecordForm({ item, kind, record, close }: {
         {input('Meat withdrawal ends', 'meatUntil', health?.meatUntil, 'date')}{input('Milk or egg withdrawal ends', 'milkUntil', health?.milkUntil, 'date')}
         {input('Schedule Calendar follow-up date', 'followUp', health?.followUp, 'date')}
       </>}
-      {kind === 'health' && <details className="livestock-history"><summary>Additional animals{additional.length ? ' · ' + additional.length : ''}</summary>
+      {kind === 'health' && <details className="livestock-history"><DisclosureSummary>Additional animals{additional.length ? ' · ' + additional.length : ''}</DisclosureSummary>
         <Field label="Search livestock"><input type="search" value={search} onChange={event => setSearch(event.target.value)} /></Field>
         {search.trim() && data.items.filter(value => value.type === 'Livestock' && !value.archived &&
           value.id !== (record ? record.itemId : item.id) && !additional.some(link => link.itemId === value.id) &&

@@ -1,3 +1,4 @@
+import { DisclosureSummary } from './DisclosureSummary'
 import { useState } from 'react'
 import { useInventory } from './context'
 import { mergeable, mergeFields, mergeConflicts, mergeEvidence, mergedItem, type MergeChoices, type MergeField } from './organization'
@@ -64,7 +65,7 @@ export function MergePreview({ source: sourceInput, close, done }: { source: Ite
           <p>Notes: {item.notes || 'None'}</p>
           <ul><li>Purchases: {snapshot.purchases.filter(row => row.itemId === item.id).length}</li><li>Sales: {snapshot.sales.filter(row => row.itemId === item.id).length}</li>
             <li>Service records: {snapshot.services.filter(row => row.itemId === item.id).length}</li><li>Calendar series: {snapshot.events.filter(row => row.itemId === item.id || row.exceptions.some(ex => 'event' in ex && ex.event?.itemId === item.id)).length}</li></ul>
-          <details><summary>Review history values</summary><ul>
+          <details><DisclosureSummary>Review history values</DisclosureSummary><ul>
             {snapshot.purchases.filter(row => row.itemId === item.id).map(row => <li key={'p'+row.id}>Purchase {row.date} · Quantity {row.quantity ?? 'Unknown'} · Unit price {row.price ?? 'Unknown'} · {row.notes}</li>)}
             {snapshot.sales.filter(row => row.itemId === item.id).map(row => <li key={'s'+row.id}>Sale {row.date} · Quantity {row.quantity} · Unit price {row.price ?? 'Unknown'} · {row.notes}</li>)}
             {snapshot.services.filter(row => row.itemId === item.id).map(row => <li key={'m'+row.id}>Service {row.date} · Cost {row.cost ?? 'Unknown'} · {row.notes}</li>)}
@@ -74,7 +75,7 @@ export function MergePreview({ source: sourceInput, close, done }: { source: Ite
         <p>Known quantity determines ownership for quantity-tracked inventory. Notes are retained together. Purchases, services and Calendar associations move to the destination. Existing stock-adjusted sales retain their history but are detached to prevent replaying their stock effect against the destination. Source stays archived with its stable ID. Financial totals do not change.</p>
         {result && <section className="subsection"><h2>Result</h2><p>{result.name} · Quantity {result.quantity ?? 'Unknown'} · {result.status}</p>
           <p>Active entries: {before.activeEntries} → {after?.activeEntries}. Equipment coverage: {before.equipment.percent}% → {after?.equipment.percent}%.</p>
-          <p>Notes: {result.notes || 'None'}</p><details><summary>All retained values</summary><dl>{mergeFields.map(key => <div key={key}><dt>{label(key)}</dt><dd>{value(result!, key) || 'Unknown'}</dd></div>)}</dl></details></section>}
+          <p>Notes: {result.notes || 'None'}</p><details><DisclosureSummary>All retained values</DisclosureSummary><dl>{mergeFields.map(key => <div key={key}><dt>{label(key)}</dt><dd>{value(result!, key) || 'Unknown'}</dd></div>)}</dl></details></section>}
         {!!problem && <p role="status">{problem}</p>}
       </>}
       <div className="actions"><button className="primary" disabled={busy || !result || (quantity === 'sum' && !separate)}>Merge and archive</button><button type="button" className="secondary" onClick={cancel}>Cancel merge</button></div>

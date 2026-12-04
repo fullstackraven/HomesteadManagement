@@ -33,8 +33,8 @@ export function MoveInventoryForm({ item, groups, close }: { item: Item; groups:
   </form>
 }
 
-export function InventorySubcategories({ category, livestock, groups, all, matches, query, filtering, renderRows, expanded, toggle, expandNew, balances }: {
-  category: Category; livestock: boolean; groups: Subcategory[]; all: Item[]; matches: Item[]; query: string; filtering: boolean
+export function InventorySubcategories({ newGroup, category, livestock, groups, all, matches, query, filtering, renderRows, expanded, toggle, expandNew, balances }: {
+  newGroup: (subcategoryId: string) => void; category: Category; livestock: boolean; groups: Subcategory[]; all: Item[]; matches: Item[]; query: string; filtering: boolean
   renderRows: (items: Item[]) => ReactNode
   expanded: (key: string) => boolean; toggle: (key: string) => void; expandNew: (key: string) => void; balances: Map<string, number>
 }) {
@@ -95,6 +95,7 @@ export function InventorySubcategories({ category, livestock, groups, all, match
       return <section className="livestock-group" key={group.id}>
         {groupHeading(group.id, group.name, assigned, !category.archived && <ContextMenu
           label={'Subcategory actions for ' + group.name} open={menu === group.id} change={open => setMenu(open ? group.id : '')}>
+          <button role="menuitem" onClick={() => { setMenu(''); newGroup(group.id) }}>New Group</button>
           <button role="menuitem" onClick={() => addItem(group)}>{livestock ? 'Add livestock' : 'Add item'}</button>
           <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'rename', expectedName: group.name })}>Rename subcategory</button>
           <button role="menuitem" onClick={() => setAction({ id: group.id, kind: 'order' })}>Reorder subcategories</button>

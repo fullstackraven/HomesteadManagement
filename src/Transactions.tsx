@@ -39,9 +39,9 @@ export function Transactions({ focus }: { focus?: TransactionFocus }) {
   const [recent, setRecent] = useState('')
   const today = localDate()
   const year = today.slice(0, 4)
-  const years = [...new Set([...[...data.purchases, ...data.sales, ...data.services].map(record => record.date.slice(0, 4)), period]
+  const years = [...new Set([...[...data.purchases, ...data.sales].map(record => record.date.slice(0, 4)), period]
     .filter(value => /^\d{4}$/.test(value) && value < year))].sort().reverse()
-  const { purchases: filtered, sales, planned, actual, maintenance, services, estimate, revenue, net, incomplete } = finance(data, period, today)
+  const { purchases: filtered, sales, planned, actual, estimate, revenue, net, incomplete } = finance(data, period, today)
   const visibleSales = sales.filter(record => (!linked || (record.itemId === linked || record.batch?.members.some(member => member.itemId === linked))) &&
     [record.itemName, record.categoryName, record.buyer].join(' ').toLowerCase().includes(saleQuery.trim().toLowerCase()))
   const visibleHistory = linked ? filtered.filter(record => record.itemId === linked) : filtered
@@ -160,11 +160,6 @@ export function Transactions({ focus }: { focus?: TransactionFocus }) {
         {!!revenue.incomplete && <small>{revenue.incomplete} incomplete · known totals only</small>}</section>
       <section className="purchase-summary" aria-label="Net expenditure"><h2>Purchases less sales</h2>
         <strong>{moneyCents(net)}</strong>{!!incomplete && <small>{incomplete} incomplete transactions</small>}</section>
-      <section className="purchase-summary" aria-label="Maintenance spending"><h2>Maintenance spending</h2>
-        <strong>{moneyCents(maintenance.total)}</strong><small>{services.length} {services.length === 1 ? 'service record' : 'service records'}</small>
-        {!!maintenance.incomplete && <small>{maintenance.incomplete} without a recorded cost</small>}
-        <small>Shown separately because service costs may already be included in purchases.</small>
-      </section>
       <section className="purchase-summary" aria-label="Planned spending"><h2>Planned spending</h2>
         <strong>{moneyCents(estimate.total)}</strong><small>{planned.length} planned {planned.length === 1 ? 'item' : 'items'}</small>
         {!!estimate.incomplete && <small>{estimate.incomplete} without an estimate</small>}</section>

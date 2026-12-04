@@ -1,3 +1,4 @@
+import { DisclosureSummary } from './DisclosureSummary'
 import { CalendarEventRow } from './CalendarEventRow'
 import { saleCents } from './sales'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -200,7 +201,7 @@ export function Calendar({ agendaMode, navigateAgenda, active, date, select, eve
       {panel.mode === 'edit' && (entry?.source === 'manual' ? <>
         <EventForm date={entry.date} series={entry.series} occurrence={entry.occurrence} close={() => close()} standalone />
         <details className="subsection">
-          <summary>Event actions</summary>
+          <DisclosureSummary>Event actions</DisclosureSummary>
           <div className="actions">
             {entry.occurrence.status === 'scheduled' && <button className="secondary" onClick={() => {
               if (!allowDiscard()) return
@@ -327,13 +328,13 @@ export function Calendar({ agendaMode, navigateAgenda, active, date, select, eve
         {agenda.length ? <ul className="plain-list">{agenda.map(value => row(value))}</ul> : <Empty>No events on this date.</Empty>}
       </section>
       {!!attention.overdue && <details className="panel">
-        <summary>Overdue · {attention.overdue}</summary>
+        <DisclosureSummary>Overdue · {attention.overdue}</DisclosureSummary>
         <ul className="plain-list">{attention.overduePreview.map(value => row(value, true))}</ul>
         <button className="secondary" onClick={() => navigateAgenda('overdue')}>View overdue agenda</button>
       </details>}
       <section className="panel"><h2>Upcoming</h2>
         {upcoming.length ? <ul className="plain-list">{upcoming.slice(0, 5).map(value => row(value, true))}</ul> : <Empty>No upcoming events.</Empty>}
-        {upcoming.length > 5 && <details><summary>Show {upcoming.length - 5} more upcoming events</summary>
+        {upcoming.length > 5 && <details><DisclosureSummary>Show {upcoming.length - 5} more upcoming events</DisclosureSummary>
           <ul className="plain-list">{upcoming.slice(5).map(value => row(value, true))}</ul></details>}
         <button className="secondary" onClick={() => navigateAgenda('upcoming')}>View all upcoming</button>
       </section>

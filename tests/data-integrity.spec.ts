@@ -43,6 +43,7 @@ test('offers a deliberate restore for a backup with a conflicting deletion marke
   const data = initialData()
   const first = data.items[0]
   const source = JSON.stringify(backup({ ...data, deletedDefaults: [first.id] }))
+  await page.getByRole('button', { name: 'Restore backup', exact: true }).click()
   await page.getByLabel('Import JSON backup').setInputFiles({
     name: 'diagnostic.json', mimeType: 'application/json', buffer: Buffer.from(source),
   })

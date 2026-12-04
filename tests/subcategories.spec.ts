@@ -5,6 +5,7 @@ import { reportedInventory } from './inventoryMetrics.fixture'
 test('organizes livestock on mobile, restores expansion after search, and keeps inactive preferences on reload', async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/HomesteadManagement/#settings')
+  await page.getByRole('button', { name: 'Restore backup', exact: true }).click()
   await page.getByLabel('Import JSON backup', { exact: true }).setInputFiles({
     name: 'inventory.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup(reportedInventory()))),
   })
@@ -37,6 +38,7 @@ test('organizes livestock on mobile, restores expansion after search, and keeps 
   })
   await byButton('Cancel').click()
   await byButton('Test flock').click()
+  await byButton('Edit').click()
   const subcategory = page.getByRole('combobox', { name: 'Subcategory', exact: true })
   await subcategory.selectOption({ label: 'Create new subcategory' })
   await page.getByLabel('Subcategory name').fill('Winter shelter')
@@ -84,7 +86,7 @@ test('organizes livestock on mobile, restores expansion after search, and keeps 
   await expect(byButton('Test animal')).toBeVisible()
   await expect(byButton('Test flock')).toBeVisible()
   await byButton('Livestock · 14 animals · 4 species').click()
-  await byButton('Clear livestock filter').click()
+  await byButton('Livestock ×').click()
   await page.reload()
   await expect(page.getByLabel('Show inactive livestock')).toBeChecked()
   await expect(byButton('Former sheep')).toBeVisible()

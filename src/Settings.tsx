@@ -1,3 +1,6 @@
+import { ArrowLeft, ChevronRight, Palette, SlidersHorizontal, MapPin, ClipboardList, Download, Upload, Shield, Info, Search, RefreshCw } from 'lucide-react'
+import { allowDiscard } from './unsaved'
+import { DisclosureSummary } from './DisclosureSummary'
 import { Locations } from './Locations'
 import { CatalogRestore, DuplicateReview } from './CatalogReview'
 import { SeasonalPreferencesForm } from './seasonal/Preferences'
@@ -9,7 +12,7 @@ import { db } from './storage'
 import { Field } from './ui'
 import packageInfo from '../package.json'
 
-export function Settings({ offlineReady, updateReady }: { offlineReady: boolean; updateReady: boolean }) {
+export function Settings({ offlineReady, updateReady, applyUpdate }: { offlineReady: boolean; updateReady: boolean; applyUpdate: () => void }) {
   const { data, preferences, run, copy, exportCsv, exportBackup } = useInventory()
   const { prefs } = data
   const [preview, setPreview] = useState<{ data: Data; name: string; repairs: number; conflicts?: { id: string; name: string }[] } | null>(null)
@@ -20,7 +23,7 @@ export function Settings({ offlineReady, updateReady }: { offlineReady: boolean;
   const [reset, setReset] = useState(false)
   const [resetText, setResetText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [organization, organize] = useState<'locations' | 'catalog' | 'duplicates'>()
+  const [organization, organize] = useState<'locations' | 'catalog' | 'duplicates' | 'preferences' | 'appearance' | 'backup' | 'recovery' | 'updates' | 'about'>()
   useEffect(() => {
     void db.recovery.get('latest').then(value => setRecovery(!!value)).catch(() => undefined)
     void db.recovery.get('integrity').then(value => setIntegritySnapshot(!!value)).catch(() => undefined)
@@ -51,18 +54,42 @@ export function Settings({ offlineReady, updateReady }: { offlineReady: boolean;
   if (organization === 'locations') return <Locations close={() => organize(undefined)} />
   if (organization === 'catalog') return <CatalogRestore close={() => organize(undefined)} />
   if (organization === 'duplicates') return <DuplicateReview close={() => organize(undefined)} />
+  if (!organization) {
+    const row = (title: string, Icon: typeof Palette, action: () => void, value?: string) =>
+      <button className="settings-row" onClick={action}><Icon size={19} aria-hidden="true" /><span>{title}</span>{value && <small>{value}</small>}<ChevronRight size={17} aria-hidden="true" /></button>
+    return <><h1>Settings</h1>
+      <h2 className="section-label">General</h2><div className="settings-list">
+        {row('Appearance', Palette, () => organize('appearance'), prefs.appearance)}
+        {row('Preferences', SlidersHorizontal, () => organize('preferences'))}
+      </div>
+      <h2 className="section-label">Inventory</h2><div className="settings-list">
+        {row('Locations', MapPin, () => organize('locations'))}
+        {row('Catalog', ClipboardList, () => organize('catalog'))}
+        {row('Review possible duplicates', Search, () => organize('duplicates'))}
+      </div>
+      <h2 className="section-label">Data &amp; Backup</h2><div className="settings-list">
+        {row('Export JSON backup', Download, exportBackup)}
+        {row('Restore backup', Upload, () => organize('backup'))}
+        {row('Data recovery', Shield, () => organize('recovery'))}
+      </div>
+      <h2 className="section-label">Application</h2><div className="settings-list">
+        {row('App updates', RefreshCw, () => organize('updates'), updateReady ? 'Ready' : undefined)}
+        {row('About', Info, () => organize('about'))}
+      </div>
+    </>
+  }
   return <>
-    <h1>Settings</h1>
-    <SeasonalPreferencesForm />
-    <section className="panel"><h2>Appearance</h2><div className="segmented" role="group" aria-label="Appearance">{(['Light', 'Dark', 'System'] as const).map(value =>
-      <button key={value} aria-pressed={prefs.appearance === value} onClick={() => void preferences({ appearance: value })}>{value}</button>)}</div></section>
-    <section className="panel"><h2>Inventory preferences</h2><div className="form-grid">
+    <button className="text-button" onClick={() => { if (busy || !allowDiscard()) return; setPreview(null); setReset(false); setResetText(''); organize(undefined) }}><ArrowLeft size={18} /> Settings</button>
+    <h1>{{ appearance: 'Appearance', preferences: 'Preferences', backup: 'Restore backup', recovery: 'Data recovery', updates: 'App updates', about: 'About' }[organization]}</h1>
+    {organization === 'appearance' &&     <section className="panel"><div className="segmented" role="group" aria-label="Appearance">{(['Light', 'Dark', 'System'] as const).map(value =>
+      <button key={value} aria-pressed={prefs.appearance === value} onClick={() => void preferences({ appearance: value })}>{value}</button>)}</div></section>}
+    {organization === 'preferences' && <><SeasonalPreferencesForm /><section className="panel"><h2>Inventory preferences</h2><div className="form-grid">
       <Field label="Default sorting"><select value={prefs.sort} onChange={e => void preferences({ sort: e.target.value as Preferences['sort'] })}>{sorts.map(s => <option key={s}>{s}</option>)}</select></Field>
       <Field label="Default priority filter"><select value={prefs.priority} onChange={e => void preferences({ priority: e.target.value as Preferences['priority'] })}>{['All', ...priorities].map(p => <option key={p}>{p}</option>)}</select></Field>
       {toggle('showExcluded', 'Show Not Applicable equipment')}{toggle('showArchived', 'Show archived equipment and categories')}
       {toggle('rememberExpanded', 'Remember expanded categories')}
-    </div></section>
-    <section className="panel"><h2>Data management</h2>
+    </div></section></>}
+    {organization === 'backup' && <section className="panel"><h2>Data management</h2>
       <p className="muted">Last backup download started {prefs.lastBackup ? new Date(prefs.lastBackup).toLocaleString() : '— never'}. Check that the file was saved externally.</p>
       <div className="actions"><button className="primary" onClick={exportBackup}>Export JSON backup</button>
         <label className="file-button secondary">Import JSON backup<input aria-label="Import JSON backup" type="file" accept=".json,application/json" onChange={e => {
@@ -93,7 +120,9 @@ export function Settings({ offlineReady, updateReady }: { offlineReady: boolean;
         {!preview.data.sportsCatalogApplied && <p>The new default catalog category will be reconciled during import.</p>}
         <p>Replacing inventory saves a local recovery snapshot before importing the backup. This snapshot replaces any previous recovery snapshot.</p>
         <div className="actions"><button className="danger" disabled={busy} onClick={() => void replace(preview.data, 'Backup restored.')}>{preview.conflicts ? 'Recover backup and replace current inventory' : 'Replace current inventory'}</button><button className="secondary" onClick={() => setPreview(null)}>Cancel import</button></div></div>}
-      <details className="subsection"><summary>Backup diagnostics and repair</summary>
+      </section>}
+    {organization === 'recovery' && <section className="panel">
+      <details className="subsection"><DisclosureSummary>Backup diagnostics and repair</DisclosureSummary>
         <p>Diagnostic files preserve the source as-is and may require repair before import.</p>
         <div className="actions">
           <button className="secondary" onClick={() => void run(async () => downloadBackup(await db.read(), 'Diagnostic'), 'Diagnostic download started.')}>Export current diagnostic JSON</button>
@@ -128,13 +157,17 @@ export function Settings({ offlineReady, updateReady }: { offlineReady: boolean;
       <Field label="Backup reminder"><select value={prefs.reminder} onChange={e => void preferences({ reminder: Number(e.target.value) })}>
         <option value="0">Off</option><option value="7">After 7 days</option><option value="30">After 30 days</option><option value="90">After 90 days</option>
       </select></Field>
-      <div className="actions"><button className="secondary" onClick={() => organize('catalog')}>Restore default catalog</button>
-        <button className="secondary" onClick={() => organize('locations')}>Manage locations</button><button className="secondary" onClick={() => organize('duplicates')}>Review possible duplicates</button><button className="danger" onClick={() => setReset(true)}>Reset application data</button></div>
+      <div className="actions"><button className="danger" onClick={() => setReset(true)}>Reset application data</button></div>
       {reset && <div className="inset"><p>Reset replaces your inventory, calendar, history and preferences with a fresh catalog. Type RESET to continue.</p>
         <Field label="Reset confirmation"><input value={resetText} onChange={e => setResetText(e.target.value)} /></Field>
         <div className="actions"><button className="danger" disabled={busy || resetText !== 'RESET'} onClick={() => void replace(initialData(), 'Application data reset.')}>Reset inventory</button><button className="secondary" onClick={() => { setReset(false); setResetText('') }}>Cancel reset</button></div></div>}
-    </section>
-    <section className="panel"><h2>Application information</h2>
+    </section>}
+    {organization === 'updates' && <section className="panel">
+      <p>{updateReady ? 'An app update is ready.' : 'No update is ready to install.'}</p>
+      {updateReady && <button className="primary" onClick={() => { if (allowDiscard()) void run(applyUpdate) }}>Install update</button>}
+      <p className="muted">{offlineReady ? 'Available offline' : 'Offline cache is not ready'}</p>
+    </section>}
+    {organization === 'about' && <section className="panel"><h2>Application information</h2>
       <p>Homestead Management {packageInfo.version}</p>
       {import.meta.env.VITE_BUILD_DATE && <p className="muted">Build {import.meta.env.VITE_BUILD_COMMIT || 'unknown revision'} · {import.meta.env.VITE_BUILD_DATE}</p>}
       {updateReady && <p className="muted">An app update is ready.</p>}<p className="muted">{offlineReady ? 'Available offline' : 'Offline cache is not ready'}</p>{storage && <p className="muted">{storage}</p>}
@@ -143,6 +176,6 @@ export function Settings({ offlineReady, updateReady }: { offlineReady: boolean;
         await updateStorage()
         if (!granted) throw new Error('Your browser kept standard storage for this app.')
       }, 'Persistent storage granted.')}>Request persistent storage</button>}
-    </section>
+    </section>}
   </>
 }
