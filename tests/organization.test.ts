@@ -213,3 +213,31 @@ it('creates a group and members together and rolls back invalid or duplicate cre
   expect(livestockTotals(saved.items).animals).toBe(1)
   expect(parseBackup(validatedBackup(saved)).items).toEqual(saved.items)
 })
+
+it('keeps quantity group conversion atomic when the count is stale or a proposed name is invalid', async () => {
+  const db = await setup()
+  const categoryId = (await db.read()).categories[0].id
+  const group = { ...newItem(categoryId), name: 'Workshop hammers', quantity: 2, status: 'Owned' as const }
+  await db.createInventoryGroup({ group, members: [] }, false)
+  const original = (await db.read()).items.find(row => row.id === group.id)!
+  const members = ['Hammer 01', 'Hammer 02'].map(name => ({ name, id: randomUUID() }))
+  await db.adjustQuantity(original, 3, 'Count correction')
+  await expect(db.changeTracking(original, 'Individual', 2, members)).rejects.toThrow(/changed elsewhere/)
+  const current = (await db.read()).items.find(row => row.id === group.id)!
+  const third = { name: 'Hammer 03', id: randomUUID() }
+  await expect(db.changeTracking(current, 'Individual', 3, [...members, { ...third, name: members[0].name }]))
+    .rejects.toThrow(/different name/)
+  expect((await db.read()).items.filter(row => row.collectionId === group.id)).toHaveLength(0)
+  expect(await db.items.get(group.id)).toMatchObject({ quantity: 3, trackingMode: 'Quantity' })
+  await db.changeTracking(current, 'Individual', 3, [...members, third])
+  const saved = (await db.read()).items
+  expect(saved.filter(row => row.collectionId === group.id).map(row => row.id).sort()).toEqual([...members, third].map(row => row.id).sort())
+  const destination = saved.find(row => row.id === group.id)!
+  expect(destination).toMatchObject({ quantity: null, trackingMode: 'Individual' })
+  const stock = { ...newItem(categoryId), name: 'Counted stock', quantity: 1, status: 'Owned' as const }
+  await db.createInventoryGroup({ group: stock, members: [] }, false)
+  const countedStock = (await db.read()).items.find(row => row.id === stock.id)!
+  await expect(db.transferGroupMembers([countedStock], destination)).rejects.toThrow(/eligible/)
+  expect(await db.items.get(stock.id)).toEqual(countedStock)
+  expect(parseBackup(validatedBackup(await db.read())).items.find(row => row.id === stock.id)).toEqual(countedStock)
+})

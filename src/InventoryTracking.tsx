@@ -50,12 +50,17 @@ export function InventoryTracking({ item, blocked, onEditing }: { item: Item; bl
   </details>
 }
 
-function TrackingEditor({ item: initial, editor, close }: { item: Item; editor: 'stock' | 'tracking'; close: () => void }) {
+export function TrackingEditor({ item: initial, editor, close, initialOperation = 'count' }: {
+  item: Item
+  editor: 'stock' | 'tracking'
+  close: () => void
+  initialOperation?: 'count' | 'increase' | 'decrease'
+}) {
   const { run } = useInventory()
   const [item] = useState(initial)
   const [mode, setMode] = useState<TrackingMode>(trackingMode(item))
-  const [operation, setOperation] = useState<'count' | 'increase' | 'decrease'>('count')
-  const [raw, setRaw] = useState(item.quantity?.toString() ?? '')
+  const [operation, setOperation] = useState(initialOperation)
+  const [raw, setRaw] = useState(initialOperation === 'count' ? item.quantity?.toString() ?? '' : '1')
   const [reason, setReason] = useState<StockReason>('Count correction')
   const [busy, setBusy] = useState(false)
   const draft = useFormDraft(undefined, busy)
