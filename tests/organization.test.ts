@@ -177,3 +177,20 @@ it('restores a sports default into its established custom parent without creatin
   expect(restored.items.find(item => item.id === sports.id)?.categoryId).toBe('existing-sports-category')
   expect(parseBackup(validatedBackup(restored))).toEqual(restored)
 })
+
+it('preserves both legacy maintenance dates when the merge keeps the source date', async () => {
+  const db = await setup()
+  const [source, target] = (await db.read()).items
+  await db.editItem({ ...source, lastService: '2025-06-01' }, source)
+  await db.editItem({ ...target, lastService: '2025-02-01' }, target)
+  const snapshot = await db.read()
+  const a = snapshot.items.find(item => item.id === source.id)!
+  const b = snapshot.items.find(item => item.id === target.id)!
+  const decision = choices(a, b)
+  decision.fields.lastService = 'source'
+  await db.mergeItems(a, b, decision, mergeEvidence(snapshot, a, b))
+  const committed = await db.read()
+  expect(committed.items.find(item => item.id === b.id)?.lastService).toBe('2025-06-01')
+  expect(committed.services).toEqual([expect.objectContaining({ itemId: b.id, date: '2025-02-01', cost: null })])
+  expect(parseBackup(validatedBackup(committed))).toEqual(committed)
+})

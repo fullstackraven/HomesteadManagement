@@ -139,6 +139,11 @@ test('tracks purchase cost, quantities, custom equipment, search fields, and ser
   await page.getByRole('button', { name: 'Save changes' }).click()
   await page.getByRole('link', { name: 'Inventory' }).click()
   await expect(page.getByText('0 / 674')).toBeVisible()
+  await page.getByRole('link', { name: 'Transactions' }).click()
+  await page.getByRole('combobox', { name: 'Spending period' }).selectOption('2020')
+  await expect(page.getByRole('region', { name: 'Maintenance spending' })).toContainText('$9.25')
+  await expect(page.getByRole('region', { name: 'Actual spending' })).toContainText('$0.00')
+  await expect(page.getByRole('region', { name: 'Net expenditure' })).toContainText('$0.00')
 })
 
 test('backs up, rejects invalid imports, replaces explicitly, and preserves the pre-import snapshot', async ({ page, context }) => {

@@ -763,3 +763,22 @@ async function reviewedMerge(db: InventoryDatabase, sourceId: string, targetId: 
   await db.mergeItems(source, target, { quantity: 'target', fields: { ...Object.fromEntries(mergeConflicts(source, target).map(key => [key, 'target'])),
     ...(source.status === 'Owned' && { status: 'source' as const }), ...(source.plannedPurchase && { desired: 'source' as const }) } }, mergeEvidence(data, source, target))
 }
+
+it('reports maintenance cents separately, including detached records and unknown costs', () => {
+  const data = initialData()
+  const item = data.items[0]
+  data.services = [
+    { id: 'service-a', date: '2025-02-01', itemId: item.id, cost: 0.1, hours: null, notes: '' },
+    { id: 'service-b', date: '2025-02-02', itemId: null, equipmentName: item.name, cost: 0.2, hours: null, notes: '' },
+    { id: 'service-c', date: '2025-02-03', itemId: item.id, cost: null, hours: null, notes: '' },
+    { id: 'service-d', date: '2025-03-01', itemId: item.id, cost: null, hours: null, notes: '' },
+  ]
+  data.purchases = [{ id: 'parts', itemId: item.id, equipmentName: item.name, categoryName: '', date: '2025-02-01',
+    price: 0.3, quantity: 1, retailer: '', notes: '', recordedAt: item.created }]
+  const february = finance(data, 'month', '2025-02-15')
+  expect(february.maintenance).toEqual({ total: 30n, incomplete: 1 })
+  expect(february.actual.total).toBe(30n)
+  expect(february.net).toBe(30n)
+  expect(finance(data, 'month', '2025-03-03').maintenance).toEqual({ total: null, incomplete: 1 })
+  expect(finance(data, '2024', '2026-12-01').services).toEqual([])
+})

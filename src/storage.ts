@@ -754,7 +754,10 @@ export class InventoryDatabase extends Dexie {
       if (!destination || destination.archived) throw new Error('Choose an active destination category.')
       await this.validateSubcategory(merged)
       if (!validItem(merged)) throw new Error('The resulting inventory record is invalid.')
-      if (target.lastService) await this.preserveLegacyService(source, targetId, target)
+      // The selected date stays on the surviving item. Preserve any displaced legacy
+      // date as history, unless a service record already represents that date.
+      if (source.lastService !== merged.lastService) await this.preserveLegacyService(source, targetId, target)
+      if (target.lastService !== merged.lastService) await this.preserveLegacyService(target, targetId, source)
       await this.purchases.where('itemId').equals(sourceId).modify({ itemId: targetId })
       // Quantity follows the explicit preview choice. Prior sale adjustments must not be replayed against the target.
       await this.sales.where('itemId').equals(sourceId).filter(record => !record.adjusted).modify({ itemId: targetId })
