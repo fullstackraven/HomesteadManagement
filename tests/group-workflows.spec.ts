@@ -62,7 +62,8 @@ test('creates ten named piglets, records a sale and restores their identities', 
   await button('Spring Litter 2027 – Kunekune').click()
   await expect(button('Piglet Ten')).toBeVisible()
   await expect(button('Piglet 11')).toBeVisible()
-  await button('Open settings').click()
+  await button('Back to Inventory').click()
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
   const download = page.waitForEvent('download')
   await button('Export JSON backup').click()
   const payload = await readFile((await (await download).path())!)
@@ -70,6 +71,8 @@ test('creates ten named piglets, records a sale and restores their identities', 
   const group = snapshot.items.find((item: { name: string }) => item.name === 'Spring Litter 2027 – Kunekune')
   expect(snapshot.items.filter((item: { collectionId?: string }) => item.collectionId === group.id)).toHaveLength(11)
   expect(snapshot.sales).toHaveLength(1)
+  expect(snapshot.sales[0].batch.totalCents).toBe(60000)
+  expect(snapshot.sales[0].batch.members).toHaveLength(6)
   const isolated = await browser.newContext()
   try {
     const restored = await isolated.newPage()
