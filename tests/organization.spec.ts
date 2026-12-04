@@ -75,6 +75,7 @@ test('reviews intentionally deleted sports defaults before explicitly restoring 
   await page.getByLabel('Freshwater spinning rods', { exact: true }).check()
   await page.screenshot({ path: 'docs/phase-4e/catalog-restore.png', fullPage: true })
   page.once('dialog', dialog => dialog.accept()); await button(page, 'Restore selected defaults').click()
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await page.getByLabel('Search inventory').fill('Freshwater spinning rods')
   await expect(button(page, 'Freshwater spinning rods')).toBeVisible()
