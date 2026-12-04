@@ -138,6 +138,10 @@ export function EventCompletionForm({ series: currentSeries, occurrence: current
   const [{ series, occurrence }] = useState({ series: currentSeries, occurrence: currentOccurrence })
   const [busy, setBusy] = useState(false)
   const animal = data.items.find(item => item.id === occurrence.event.itemId && item.type === 'Livestock')
+  const [selectedRecipients, setRecipients] = useState<import('./batchLifecycle').SelectedRecipient[]>([])
+  const [individualTreatment, setIndividualTreatment] = useState(false)
+  const members = data.items.filter(item => item.collectionId === animal?.id && item.type === 'Livestock' &&
+    item.quantity === 1 && item.status === 'Owned' && !item.archived)
   const documented = !!occurrence.event.documentedTreatment
   const [associate, selectRecord] = useState<HealthRecord>()
   const candidates = documented ? data.livestockRecords.filter((record): record is HealthRecord =>
@@ -156,7 +160,7 @@ export function EventCompletionForm({ series: currentSeries, occurrence: current
           name: value('name'), treatment: fields.get('treatment') as HealthRecord['treatment'],
           dose: value('dose'), doseUnit: value('doseUnit'),
           ...(documented && { method: value('method'), meatUntil: value('meatUntil'), milkUntil: value('milkUntil') }),
-        } : undefined, series, associate), 'Completion saved.')) { draft.commit(); close() }
+        } : undefined, series, associate, undefined, individualTreatment ? selectedRecipients : undefined), 'Completion saved.')) { draft.commit(); close() }
     } finally { setBusy(false) }
   }}>
     {!documented && <h2>{occurrence.status === 'completed' ? 'Correct completion' : 'Complete event'}</h2>}
@@ -169,6 +173,20 @@ export function EventCompletionForm({ series: currentSeries, occurrence: current
     {associate ? <p>Recorded on {associate.date}</p> :
       <Field label="Actual completion date"><input name="date" type="date" required max={localDate()} defaultValue={occurrence.completedDate ?? localDate()} /></Field>}
     <Field label="Completion notes (optional)"><textarea name="notes" defaultValue={occurrence.completionNotes} rows={3} /></Field>
+    {documented && members.length > 0 && !associate && <>
+      <label className="switch"><input type="checkbox" checked={individualTreatment} onChange={event => setIndividualTreatment(event.target.checked)} /> Record selected individual recipients</label>
+      {individualTreatment && members.map(item => {
+        const selected = selectedRecipients.find(row => row.item.id === item.id)
+        return <fieldset key={item.id}><legend><label><input type="checkbox" checked={!!selected} onChange={event =>
+          setRecipients(event.target.checked ? [...selectedRecipients, { item, dose: '', doseUnit: '', notes: '' }] :
+            selectedRecipients.filter(row => row.item.id !== item.id))} /> {item.name}</label></legend>
+          {selected && (['dose', 'doseUnit', 'notes'] as const).map(key => <Field key={key} label={item.name + ' ' + key}>
+            <input value={selected[key]} onChange={event => setRecipients(selectedRecipients.map(row =>
+              row.item.id === item.id ? { ...row, [key]: event.target.value } : row))} />
+          </Field>)}
+        </fieldset>
+      })}
+    </>}
     {animal && !associate && <fieldset><legend>Treatment details</legend>
       {!documented && <label className="switch"><input type="checkbox" name="logCare" /> Save to livestock health history</label>}
       <Field label="Health activity"><select name="treatment">{healthTypes.filter(type => !documented || type !== 'Health observation').map(type => <option key={type}>{type}</option>)}</select></Field>

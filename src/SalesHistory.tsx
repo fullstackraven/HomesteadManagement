@@ -84,7 +84,7 @@ export function SalesList({ records, select }: { records: Sale[]; select: (recor
     <ul className="plain-list">{group.map(record => <li key={record.id} id={'sale-' + record.id}>
       <button className="history-row" onClick={() => select(record)}><span><strong>{record.itemName}</strong>
         <small>{dateLabel(record.date, { month: 'short', day: 'numeric' })} · {record.quantity} sold</small></span>
-        <strong className="sale-proceeds">{record.price === null ? 'Unknown' : '+' + moneyCents(saleCents(record))}</strong><ChevronRight size={16} />
+        <strong className="sale-proceeds">{saleCents(record) === null ? 'Unknown' : '+' + moneyCents(saleCents(record))}</strong><ChevronRight size={16} />
       </button>
     </li>)}</ul>
   </section>)}</>
@@ -96,6 +96,14 @@ export function SaleDetails({ record, close }: { record: Sale; close: (saved?: S
   const [editing, edit] = useState(false)
   const [removing, remove] = useState(false)
   const [reverse, setReverse] = useState(false)
+  if (record.batch) return <section className="panel">
+    <h2>{record.itemName}</h2><p>{record.quantity} animals · {record.batch.voided ? 'Reversed' : moneyCents(saleCents(record))}</p>
+    <ul className="plain-list">{record.batch.members.map(member => <li key={member.itemId}>{member.name}</li>)}</ul>
+    {!record.batch.voided && <button className="danger" onClick={() => {
+      if (confirm('Reverse this sale and restore its animals?')) void run(() => db.reverseBatchSale(record), 'Batch reversed.').then(ok => { if (ok) close() })
+    }}>Reverse batch sale</button>}
+    <button className="secondary" onClick={() => close()}>Close</button>
+  </section>
   if (editing) return <SaleForm record={record} close={saved => saved ? close(saved) : edit(false)} />
   return <section className="panel">
     <h2>{record.itemName}</h2>

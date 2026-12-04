@@ -576,3 +576,59 @@ it('assigns purpose to a twelve-member litter atomically without recording any d
     expect(() => parseBackup(JSON.stringify(backup(malformed as typeof data)))).toThrow(/invalid or incomplete/)
   } finally { await db.delete() }
 })
+
+it('executes the twelve-piglet lifecycle with one sale, explicit recipients, protected origin and correction', async () => {
+  const { saleCents } = await import('../src/sales')
+  const db = new InventoryDatabase(randomUUID())
+  const restored = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const categoryId = (await db.read()).categories[0].id
+    const group = { ...newItem(categoryId), name: 'Kunekune litter', type: 'Livestock' as const, quantity: 0,
+      livestock: { ...livestockDefaults, tracking: 'Group' as const, species: 'Pig', breed: 'Kunekune' } }
+    await db.createItem(group)
+    await db.convertLivestockGroup((await db.items.get(group.id))!, [])
+    const container = (await db.items.get(group.id))!
+    const batch = { group: container, origin: { groupId: group.id, kind: 'Birth litter' as const },
+      members: Array.from({ length: 12 }, (_, i) => ({ id: randomUUID(), name: 'Piglet ' + String(i + 1).padStart(2, '0') })) }
+    await db.addInventoryUnits(batch)
+    await expect(db.addInventoryUnits(batch)).rejects.toThrow()
+    const pigs = await db.items.bulkGet(batch.members.map(row => row.id))
+    const animals = pigs.map(pig => pig!)
+    await db.assignLivestockPurpose(animals.slice(0, 8), 'For sale')
+    await db.assignLivestockPurpose(animals.slice(8, 10), 'Breeding')
+    await db.assignLivestockPurpose(animals.slice(10), 'Processing')
+    const current = (await db.items.bulkGet(animals.map(row => row.id))).map(row => row!)
+    const treatment: HealthRecord = { id: 'selected-treatment', itemId: group.id, animalName: group.name, date, notes: '',
+      modified: timestamp, kind: 'health', treatment: 'Other treatment', name: 'Synthetic care', dose: '', doseUnit: '',
+      method: '', provider: '', meatUntil: '', milkUntil: '', followUp: '' }
+    await db.recordBatchTreatment(container, treatment, current.slice(0, 3).map((item, i) => ({ item, dose: String(i), doseUnit: 'recorded unit', notes: '' })))
+    await expect(db.recordBatchTreatment(container, treatment, current.slice(0, 3).map(item => ({ item, dose: '', doseUnit: '', notes: '' })))).rejects.toThrow()
+    const sale = await db.sellLivestockBatch('litter-sale', container, current.slice(0, 8), { date, notes: '', buyer: 'Synthetic buyer', totalCents: 80000 })
+    expect(saleCents(sale)).toBe(80000n)
+    expect(await db.sales.count()).toBe(1)
+    expect(livestockTotals((await db.read()).items).animals).toBe(4)
+    const breeding = { ...newItem(categoryId), name: 'Breeding pigs', type: 'Livestock' as const, quantity: 0,
+      livestock: { ...livestockDefaults, tracking: 'Group' as const, species: 'Pig' } }
+    await db.createItem(breeding)
+    await db.convertLivestockGroup((await db.items.get(breeding.id))!, [])
+    await db.transferGroupMembers(current.slice(8, 10), (await db.items.get(breeding.id))!)
+    await db.departLivestockBatch('processing', current.slice(10), 'Butchering', date, 'Synthetic processing')
+    const state = await db.read()
+    expect(livestockTotals(state.items).animals).toBe(2)
+    expect(state.items.filter(item => item.origin?.groupId === group.id)).toHaveLength(12)
+    expect(state.items.filter(item => item.livestock?.lifeStatus === 'Sold')).toHaveLength(8)
+    expect(state.items.filter(item => item.livestock?.lifeStatus === 'Butchered')).toHaveLength(2)
+    expect((state.livestockRecords.find(row => row.kind === 'health') as HealthRecord).recipients).toHaveLength(3)
+    await restored.initialize()
+    await restored.replace(parseBackup(JSON.stringify(backup(state))))
+    expect(livestockTotals((await restored.read()).items).animals).toBe(2)
+    const departure = state.livestockRecords.find(row => row.kind === 'movement') as MovementRecord
+    await db.reverseBatchDeparture(departure)
+    expect(livestockTotals((await db.read()).items).animals).toBe(4)
+    await db.reverseBatchSale(sale)
+    expect(livestockTotals((await db.read()).items).animals).toBe(12)
+    expect(saleCents((await db.sales.get(sale.id))!)).toBe(0n)
+    expect(() => parseBackup(JSON.stringify(backup(state)))).not.toThrow()
+  } finally { await restored.delete(); await db.delete() }
+})
