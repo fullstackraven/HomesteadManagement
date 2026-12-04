@@ -170,7 +170,7 @@ function AddExisting({ item, close }: { item: Item; close: () => void }) {
   const [busy, setBusy] = useState(false)
   const draft = useFormDraft(undefined, busy, selected.length > 0)
   const matches = data.items.filter(row => row.id !== item.id && row.collectionId !== item.id && !row.catalog &&
-    !individualCollection(row) && active(row) && row.quantity === 1 && compatible(row, item) &&
+    !row.trackingMode && active(row) && row.quantity === 1 && compatible(row, item) &&
     (row.type !== 'Livestock' || row.livestock?.tracking === 'Individual') && inventorySearchText(row, data).includes(normalized(search)))
   return <form className="overview-card" ref={draft.form} onSubmit={async event => {
     event.preventDefault()
@@ -235,7 +235,7 @@ export function MemberManagement({ item, blocked, onEditing }: { item: Item; blo
   const draft = useFormDraft(undefined, busy)
   const groups = data.items.filter(group => group.id !== item.collectionId && individualCollection(group) &&
     !group.archived && group.status !== 'Not Applicable' && compatible(item, group))
-  if (!expected && (!active(item) || item.catalog || individualCollection(item) ||
+  if (!expected && (!active(item) || item.catalog || item.trackingMode ||
       (!item.collectionId && !groups.length) || (item.type === 'Livestock' && item.livestock?.tracking !== 'Individual'))) return null
   const close = () => { setExpected(undefined); setDestination(''); onEditing(false) }
   return expected ? <form className="panel" ref={draft.form} onSubmit={async event => {

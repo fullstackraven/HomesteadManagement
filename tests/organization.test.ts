@@ -232,5 +232,12 @@ it('keeps quantity group conversion atomic when the count is stale or a proposed
   await db.changeTracking(current, 'Individual', 3, [...members, third])
   const saved = (await db.read()).items
   expect(saved.filter(row => row.collectionId === group.id).map(row => row.id).sort()).toEqual([...members, third].map(row => row.id).sort())
-  expect(saved.find(row => row.id === group.id)).toMatchObject({ quantity: null, trackingMode: 'Individual' })
+  const destination = saved.find(row => row.id === group.id)!
+  expect(destination).toMatchObject({ quantity: null, trackingMode: 'Individual' })
+  const stock = { ...newItem(categoryId), name: 'Counted stock', quantity: 1, status: 'Owned' as const }
+  await db.createInventoryGroup({ group: stock, members: [] }, false)
+  const countedStock = (await db.read()).items.find(row => row.id === stock.id)!
+  await expect(db.transferGroupMembers([countedStock], destination)).rejects.toThrow(/eligible/)
+  expect(await db.items.get(stock.id)).toEqual(countedStock)
+  expect(parseBackup(validatedBackup(await db.read())).items.find(row => row.id === stock.id)).toEqual(countedStock)
 })

@@ -375,7 +375,7 @@ export class InventoryDatabase extends Dexie {
       const to = next?.id ?? null
       const at = new Date().toISOString()
       for (const item of members) {
-        if (individualCollection(item) || item.catalog || (item.collectionId ?? null) === to || item.archived || item.status !== 'Owned' || item.quantity !== 1 ||
+        if (item.trackingMode || item.catalog || (item.collectionId ?? null) === to || item.archived || item.status !== 'Owned' || item.quantity !== 1 ||
             (item.type === 'Livestock' && (!activeLivestock(item) || item.livestock?.tracking !== 'Individual')) || (next && !this.sameGroupType(item, next))) {
           throw new Error('Review the selection. Each member must be active and eligible for the destination.')
         }

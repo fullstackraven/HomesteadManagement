@@ -7,8 +7,8 @@ Baseline `fe40e6432f006febc4b1d76ad72561dfa729d845` includes the previous UI ref
 - Inventory lists use the Overview card styling. Expanded items and subcategories stay inside their list card. Collapsed list actions can still be reached by focus or hover, and the header retains swipe actions.
 - New Group defaults livestock to individual tracking and equipment or supplies to quantity tracking when there is no more specific tracking context. The category and subcategory can be inherited. Livestock names are suggested from the species, and manual member names remain independent of group names.
 - New Group, Add Members, and Track Individually share a live range preview and optional name-by-name editing. New individual groups commit with their members and open directly. Conversion keeps the counted quantity fixed.
-- Active members and historical members have separate views. Add Existing uses the existing transfer operation and confirms moves from another group. Selection delegates to existing purpose, sale, treatment, departure, location, and transfer workflows.
-- Equipment count corrections use the recorded stock-adjustment workflow. Livestock count corrections open the existing group profile, which also retains access to livestock arrival and departure records.
+- Active members and historical members have separate views. Add Existing uses the existing transfer operation and confirms moves from another group. Counted stock needs individual identities before transfer, which keeps membership compatible with backup validation. Selection delegates to existing purpose, sale, treatment, departure, location, and transfer workflows.
+- Equipment quantity controls open the existing adjustment form with the count, increase, or decrease action selected. Livestock count corrections open the existing group profile, which also retains access to livestock arrival and departure records.
 - The changes reuse existing transactions and stable IDs. They require no schema migration and create no synthetic acquisition, lineage, or health records.
 
 ## Rendered comparisons
