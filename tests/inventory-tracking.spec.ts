@@ -30,5 +30,8 @@ test('takes ownership, records counted stock and converts owned equipment offlin
   await page.reload()
   await page.getByLabel('Search inventory').fill('ABC fire extinguishers')
   await expect(page.getByRole('button', { name: /ABC fire extinguishers.*2 individual units/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'ABC fire extinguishers 01' })).toHaveCount(0)
+  // Matching individuals are now accessible in bounded search results, never duplicated in the category list.
+  await expect(page.getByRole('heading', { name: 'Matching individual records (2)' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ABC fire extinguishers 01', exact: false })).toBeVisible()
+  await expect(page.locator('.categories').getByRole('button', { name: 'ABC fire extinguishers 01' })).toHaveCount(0)
 })

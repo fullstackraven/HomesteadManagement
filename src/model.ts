@@ -17,6 +17,7 @@ export const itemTypes = ['Equipment & assets', 'Consumables & supplies', 'Lives
 export type ItemType = typeof itemTypes[number]
 export const supplyUnits = ['Units', 'Bags', 'Pounds', 'Gallons', 'Bales', 'Boxes'] as const
 export const itemTypeDefaults = { type: itemTypes[0] as ItemType, unit: 'Units', reorderAt: null, warrantyUntil: '' }
+export type InventoryLocation = { id: string; name: string }
 export type Subcategory = { id: string; parentId: string; name: string; order: number }
 export const trackingModes = ['Ownership', 'Quantity', 'Individual'] as const
 export type TrackingMode = typeof trackingModes[number]
@@ -27,6 +28,7 @@ export const originKinds = ['Birth litter', 'Hatch group', 'Acquisition batch'] 
 export type GroupOrigin = { groupId: string; kind: typeof originKinds[number] }
 export type GroupTransfer = { from: string | null; to: string | null; at: string }
 export type Item = {
+  locationId?: string
   origin?: GroupOrigin
   groupTransfers?: GroupTransfer[]
   acquiredOn?: string
@@ -76,7 +78,7 @@ export type Preferences = {
   expandedSubcategories: string[]; showInactiveLivestock: boolean
   lastBackup: string; reminder: number; spotlight: boolean
 }
-export type Data = { sportsCatalogApplied?: boolean; planner: PlannerData; items: Item[]; categories: Category[]; subcategories: Subcategory[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; sales: Sale[]; livestockRecords: LivestockRecord[]; deletedDefaults: string[]; prefs: Preferences }
+export type Data = { locations?: InventoryLocation[]; sportsCatalogApplied?: boolean; planner: PlannerData; items: Item[]; categories: Category[]; subcategories: Subcategory[]; services: Service[]; events: ManualEvent[]; purchases: PurchaseTransaction[]; sales: Sale[]; livestockRecords: LivestockRecord[]; deletedDefaults: string[]; prefs: Preferences }
 export const defaultPrefs: Preferences = {
   appearance: 'System', page: 'Inventory', sort: 'Catalog order', priority: 'All',
   showExcluded: false, showArchived: false, rememberExpanded: true, expanded: ['category-1'],

@@ -1,3 +1,4 @@
+import { mergeConflicts, mergeEvidence } from '../src/organization'
 import { reportedInventory } from './inventoryMetrics.fixture'
 import { legacyCatalogFixture } from './legacyCatalog.fixture'
 import 'fake-indexeddb/auto'
@@ -82,7 +83,7 @@ describe('IndexedDB and exports', () => {
     expect(data.items).toHaveLength(673)
     expect(data.deletedDefaults).toEqual([removed.id])
     expect(data.items.find(item => item.id === retained.id)).toMatchObject({ status: 'Owned', quantity: 4, notes: 'Test only' })
-    await reopened.restoreCatalog()
+    await reopened.restoreCatalog([removed.id], await reopened.read())
     expect((await reopened.read()).items).toHaveLength(674)
     expect((await reopened.items.get(retained.id))?.quantity).toBe(4)
   })
@@ -103,7 +104,7 @@ describe('IndexedDB and exports', () => {
     await db.editItem({ ...source, notes: 'Spare in shed', quantity: 3, status: 'Owned', plannedPurchase: true, desired: 5 }, source,
       { id: 'merged-service', itemId: source.id, date: '2026-11-28', notes: '', cost: null, hours: null })
     await db.editItem({ ...target, quantity: 2, notes: 'Keep this note' }, target)
-    await db.mergeItems(source.id, target.id)
+    await reviewedMerge(db, source.id, target.id)
     expect(await db.items.get(source.id)).toMatchObject({ archived: true, quantity: 3, plannedPurchase: false })
     expect(await db.items.get(target.id)).toMatchObject({ status: 'Owned', quantity: 2, desired: 5, plannedPurchase: true, notes: 'Keep this note\n\nFrom ABC fire extinguishers:\nSpare in shed' })
     expect(await db.services.get('merged-service')).toMatchObject({ itemId: target.id })
@@ -181,7 +182,7 @@ it('updates a real version 1 database and normalizes legacy downloads without in
   const restored = parseBackup(JSON.stringify(backup(await db.read())))
   expect(restored.items.find(value => value.id === item.id)).toEqual(expected.items[0])
   expect(restored.subcategories).toHaveLength(7)
-  await db.restoreCatalog()
+  await db.restoreCatalog((await import('../src/organization')).catalogCandidates(await db.read()).filter(row => !row.deleted && !row.blocked && !row.equivalents.length).map(row => row.item.id), await db.read())
   expect(shopping((await db.read()).items)).toEqual([])
 })
 
@@ -375,7 +376,7 @@ it('preserves purchases and service history across merge, archive, deletion and 
   expect((await count()).filter(entry => entry.done)).toHaveLength(4)
   await db.changeItem((await db.items.get(source.id))!, 'toggle-archived')
   await db.editItem({ ...target, purchaseDate: '2025-01-20', purchasePrice: 60 }, target)
-  await db.mergeItems(source.id, target.id)
+  await reviewedMerge(db, source.id, target.id)
   const merged = await db.read()
   expect(calendarEntries(merged, historicalRange).some(entry => entry.itemId === source.id)).toBe(false)
   expect(calendarEntries(merged, historicalRange).filter(entry => entry.type === 'Purchase')).toHaveLength(3)
@@ -755,3 +756,10 @@ it('rejects an item editor opened before replacing data with the default catalog
   await expect(db.editItem({ ...item, name: 'Stale name' }, item)).rejects.toThrow(/restored or reset/)
   expect((await db.items.get(item.id))?.name).toBe(item.name)
 })
+
+async function reviewedMerge(db: InventoryDatabase, sourceId: string, targetId: string) {
+  const data = await db.read()
+  const source = data.items.find(item => item.id === sourceId)!, target = data.items.find(item => item.id === targetId)!
+  await db.mergeItems(source, target, { quantity: 'target', fields: { ...Object.fromEntries(mergeConflicts(source, target).map(key => [key, 'target'])),
+    ...(source.status === 'Owned' && { status: 'source' as const }), ...(source.plannedPurchase && { desired: 'source' as const }) } }, mergeEvidence(data, source, target))
+}
