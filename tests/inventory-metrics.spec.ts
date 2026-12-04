@@ -5,6 +5,7 @@ import { reportedInventory } from './inventoryMetrics.fixture'
 test('Overview and Inventory agree on the reported counts and update after an ownership change', async ({ page }, info) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/HomesteadManagement/#settings')
+  await page.getByRole('button', { name: 'Restore backup', exact: true }).click()
   await page.getByLabel('Import JSON backup', { exact: true }).setInputFiles({
     name: 'metrics.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(backup(reportedInventory()))),
@@ -25,14 +26,14 @@ test('Overview and Inventory agree on the reported counts and update after an ow
   await page.getByRole('button', { name: 'Dismiss message' }).click()
   await page.screenshot({ path: info.outputPath('inventory-metrics-mobile.png') })
   await summary.click()
-  await expect(page.getByRole('button', { name: 'Clear livestock filter' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Livestock ×' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Test flock', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Former sheep', exact: true })).toHaveCount(0)
   await page.getByLabel('Show inactive livestock').click()
   await expect(page.getByRole('button', { name: 'Former sheep', exact: true })).toBeVisible()
   await expect(page.getByRole('progressbar', { name: 'Livestock coverage' })).toHaveCount(0)
   await expect(page.getByText('349 / 539')).toBeVisible()
-  await page.getByRole('button', { name: 'Clear livestock filter' }).click()
+  await page.getByRole('button', { name: 'Livestock ×' }).click()
   await page.getByRole('textbox', { name: 'Search inventory' }).fill('ABC fire extinguishers')
   await page.getByRole('checkbox', { name: 'Own ABC fire extinguishers' }).uncheck()
   await expect(page.getByText('348 / 539')).toBeVisible()

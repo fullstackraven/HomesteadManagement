@@ -45,6 +45,8 @@ function App() {
   const [page, setPage] = useState<Page>()
   const [transactionFocus, setTransactionFocus] = useState<TransactionFocus>()
   const [focus, setFocus] = useState<InventoryFocus>({})
+  const returnGroup = useRef<Item | undefined>(undefined)
+  const [groupFirst, setGroupFirst] = useState(false)
   const [item, setItem] = useState<Item>()
   const [recordFocus, setRecordFocus] = useState<string>()
   const [notice, setNotice] = useState({ text: '', error: false })
@@ -149,16 +151,26 @@ function App() {
     window.scrollTo(0, 0)
     return true
   }
-  function openItem(next: Item, returnTo?: TransactionFocus, focus?: string) {
+  function openItem(next: Item, returnTo?: TransactionFocus, focus?: string, group = false) {
     if (!allowDiscard()) return
     if (page === 'Calendar') setCalendarEvent(undefined)
     if (returnTo) setTransactionFocus(returnTo)
+    returnGroup.current = undefined
+    setGroupFirst(group)
     setRecordFocus(focus)
     scrollBeforeDetails = window.scrollY
     setItem(next)
     window.scrollTo(0, 0)
   }
   const closeDetails = () => {
+    if (returnGroup.current) {
+      const group = returnGroup.current
+      returnGroup.current = undefined
+      setGroupFirst(true)
+      setItem(group)
+      window.scrollTo(0, 0)
+      return
+    }
     setItem(undefined)
     requestAnimationFrame(() => window.scrollTo(0, scrollBeforeDetails))
   }
@@ -195,7 +207,7 @@ function App() {
     await db.preferences({ lastBackup })
   }, 'Backup download started.')
   return <AppContext.Provider value={{
-    data, run, openItem, toggleOwnership, ownershipPending: id => ownershipUpdates[id] !== undefined, errorNotice: notice.error ? notice.text : undefined,
+    data, run, openItem, openGroup: item => openItem(item, undefined, undefined, true), toggleOwnership, ownershipPending: id => ownershipUpdates[id] !== undefined, errorNotice: notice.error ? notice.text : undefined,
     openTransactions: (focus: TransactionFocus) => {
       if (navigate('Transactions')) setTransactionFocus(focus)
     },
@@ -218,9 +230,17 @@ function App() {
         {updateReady && !item && <div className="banner"><span>An app update is ready.</span><button className="secondary" onClick={() => { if (allowDiscard()) void run(applyUpdate) }}>Update now</button></div>}
         {remind && !item && <div className="banner"><span>It’s time to back up your inventory.</span><button className="secondary" onClick={exportBackup}>Back up now</button></div>}
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
+        {page === 'Inventory' && <div hidden={!!shownItem}><Inventory key={JSON.stringify(focus)} focus={focus} /></div>}
         {shownItem ? <Details key={shownItem.id}
-          item={shownItem} recordFocus={recordFocus} close={closeDetails} replace={setItem} /> :
-          page === 'Inventory' ? <Inventory key={JSON.stringify(focus)} focus={focus} /> :
+          item={shownItem} groupFirst={groupFirst} openMember={member => {
+            if (!allowDiscard()) return
+            returnGroup.current = shownItem
+            setGroupFirst(false)
+            setRecordFocus(undefined)
+            setItem(member)
+            window.scrollTo(0, 0)
+          }} recordFocus={recordFocus} close={closeDetails} replace={setItem} /> :
+          page === 'Inventory' ? null :
           page === 'Overview' ? <Overview seasonal={() => navigate('Calendar', {}, true)} inventory={focus => navigate('Inventory', focus)} purchase={mode => {
             if (!navigate('Transactions')) return
             if (mode) setTransactionFocus({ mode, itemId: '' })
@@ -241,7 +261,7 @@ function App() {
               selectCalendarDate(date)
               setCalendarEvent(eventId)
             }} /></Suspense>}</div>
-          </> : <Settings offlineReady={offlineReady} updateReady={updateReady} />}
+          </> : <Settings offlineReady={offlineReady} updateReady={updateReady} applyUpdate={applyUpdate} />}
       </main>
       {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
         const Icon = icons[index]

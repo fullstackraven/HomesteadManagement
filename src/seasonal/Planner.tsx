@@ -1,3 +1,4 @@
+import { DisclosureSummary } from '../DisclosureSummary'
 import { allowDiscard, useFormDraft } from '../unsaved'
 import { useEffect, useMemo, useState } from 'react'
 import { BookOpen, ChevronLeft, ChevronRight, ClipboardList, Flag, Search } from 'lucide-react'
@@ -148,7 +149,7 @@ function PersonalNote({ initial, save }: { initial: string; save: (note: string)
   const [note, setNote] = useState(initial)
   const [busy, setBusy] = useState(false)
   const draft = useFormDraft(undefined, busy)
-  return <details><summary>Personal notes</summary><form ref={draft.form} onSubmit={async event => {
+  return <details><DisclosureSummary>Personal notes</DisclosureSummary><form ref={draft.form} onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     setBusy(true)

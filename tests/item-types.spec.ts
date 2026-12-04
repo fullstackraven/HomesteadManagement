@@ -3,8 +3,9 @@ import { expect, test } from '@playwright/test'
 test('creates a supply item and keeps hidden equipment fields across type changes', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/HomesteadManagement/')
-  await page.getByRole('button', { name: 'Inventory actions' }).click()
-  await page.getByRole('menuitem', { name: 'Add custom equipment' }).click()
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.getByRole('button', { name: 'New Item', exact: true }).click()
+  await page.getByRole('button', { name: 'Equipment or supplies', exact: true }).click()
   await page.getByLabel('Equipment name').fill('Supply test item')
   await page.getByLabel('Serial number').fill('KEEP-001')
   await page.getByLabel('Item type').selectOption('Consumables & supplies')

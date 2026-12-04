@@ -1,3 +1,4 @@
+import { DisclosureSummary } from './DisclosureSummary'
 import { useState } from 'react'
 import { useInventory } from './context'
 import { catalogCandidates, duplicateSuggestions, equivalentName } from './organization'
@@ -35,7 +36,7 @@ export function CatalogRestore({ close }: { close: () => void }) {
         {!!row.equivalents.length && <p className="muted">Possible equivalent already exists: {row.equivalents.map(item => item.name + (item.archived ? ' (archived)' : item.status === 'Not Applicable' ? ' (Not Applicable)' : '')).join(', ')}. Select only if a separate catalog requirement is intended.</p>}
       </li>)}</ul>
       {!visible.length && <p>No defaults in this scope.</p>}
-      <details><summary>Restore missing default categories and subcategories separately</summary><p>This does not restore items or reset personal fields. Existing renamed or archived containers stay unchanged.</p><ul className="plain-list">
+      <details><DisclosureSummary>Restore missing default categories and subcategories separately</DisclosureSummary><p>This does not restore items or reset personal fields. Existing renamed or archived containers stay unchanged.</p><ul className="plain-list">
         {[...defaults.categories.filter(row => !snapshot.categories.some(current => current.id === row.id || current.name.trim().toLowerCase() === row.name.trim().toLowerCase())), ...defaults.subcategories.filter(row =>
           !snapshot.subcategories.some(current => current.id === row.id || (current.parentId === row.parentId && current.name.trim().toLowerCase() === row.name.trim().toLowerCase())) &&
           !snapshot.categories.find(current => current.id === row.parentId)?.archived)].map(row => <li key={row.id}><label className="switch"><input type="checkbox" checked={containers.includes(row.id)} onChange={event => selectContainers(event.target.checked ? [...containers, row.id] : containers.filter(id => id !== row.id))} />{row.name}</label></li>)}
@@ -56,7 +57,7 @@ export function DuplicateReview({ close }: { close: () => void }) {
       <button className="text-button" onClick={() => openItem(item)}>{item.name}</button> · {data.categories.find(category => category.id === item.categoryId)?.name} · {item.archived ? 'Archived' : item.status}{item.catalog ? ' · Default requirement' : ' · Custom entry'}
       {!!item.serial && <small> · Serial {item.serial}</small>}
     </li>)}</ul></section>)}
-    <details><summary>Missing default equivalents ({missing.length})</summary><ul>{missing.map(row => <li key={row.item.id}>{row.item.name}: {row.equivalents.map(item => item.name + (item.archived ? ' (archived)' : '')).join(', ')}{row.deleted ? ' · deletion marker retained' : ''}</li>)}</ul></details>
-    <details><summary>Default catalog name overlaps</summary><ul>{duplicateSuggestions(defaults.items).map(group => <li key={group[0].id}>{equivalentName(group[0].name)} · {group.map(item => item.id).join(', ')}</li>)}</ul></details>
+    <details><DisclosureSummary>Missing default equivalents ({missing.length})</DisclosureSummary><ul>{missing.map(row => <li key={row.item.id}>{row.item.name}: {row.equivalents.map(item => item.name + (item.archived ? ' (archived)' : '')).join(', ')}{row.deleted ? ' · deletion marker retained' : ''}</li>)}</ul></details>
+    <details><DisclosureSummary>Default catalog name overlaps</DisclosureSummary><ul>{duplicateSuggestions(defaults.items).map(group => <li key={group[0].id}>{equivalentName(group[0].name)} · {group.map(item => item.id).join(', ')}</li>)}</ul></details>
   </>
 }

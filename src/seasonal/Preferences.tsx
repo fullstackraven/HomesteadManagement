@@ -1,3 +1,4 @@
+import { DisclosureSummary } from '../DisclosureSummary'
 import { useFormDraft } from '../unsaved'
 import { useInventory } from '../context'
 import { db } from '../storage'
@@ -9,7 +10,7 @@ export function SeasonalPreferencesForm() {
   const { data, run } = useInventory()
   const prefs = data.planner.preferences
   const draft = useFormDraft()
-  return <details className="panel"><summary>Seasonal Preferences</summary>
+  return <details className="panel"><DisclosureSummary>Seasonal Preferences</DisclosureSummary>
     <form ref={draft.form} onSubmit={async event => {
       event.preventDefault()
       const fields = new FormData(event.currentTarget)

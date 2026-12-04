@@ -8,8 +8,9 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 
 async function create(page: Page, name: string, species: string, quantity: number, track: 'Individual' | 'Group') {
   await page.getByRole('link', { name: 'Inventory', exact: true }).click()
-  await button(page, 'Inventory actions').click()
-  await page.getByRole('menuitem', { name: 'Add livestock' }).click()
+  await button(page, 'Add').click()
+  await button(page, 'New Item').click()
+  await button(page, 'Livestock').click()
   await page.getByLabel('Item name', { exact: true }).fill(name)
   await page.getByLabel('Species', { exact: true }).fill(species)
   await page.getByLabel('Tracking method').selectOption(track)
@@ -17,11 +18,13 @@ async function create(page: Page, name: string, species: string, quantity: numbe
   await button(page, 'Save changes').click()
   await search(page).fill(name)
   await button(page, name).click()
+  if (track === 'Group') await button(page, 'Edit').click()
 }
 async function open(page: Page, name: string) {
   await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await search(page).fill(name)
   await button(page, name).click()
+  if (await button(page, 'Back to Inventory').isVisible()) await button(page, 'Edit').click()
 }
 async function record(page: Page, kind: string) {
   await page.getByRole('combobox', { name: 'Record type', exact: true }).selectOption(kind)
@@ -143,6 +146,7 @@ test('updates flock counts, then restores livestock and all transactions into a 
   try {
     await restored.clock.setFixedTime(when())
     await restored.goto(new URL(base + '#settings', page.url()).href)
+  await restored.getByRole('button', { name: 'Restore backup', exact: true }).click()
     await restored.getByLabel('Import JSON backup', { exact: true }).setInputFiles({ name: 'flock.json', mimeType: 'application/json', buffer: content })
     await button(restored, 'Replace current inventory').click()
     await restored.getByRole('link', { name: 'Overview' }).click()
@@ -207,7 +211,7 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await button(page, 'Enable individual tracking').click()
   await button(page, 'Preview individuals').click()
   await button(page, 'Confirm conversion').click()
-  await button(page, 'Add individuals').click()
+  await button(page, 'Add members').click()
   await page.getByLabel('Base name').fill('New pig')
   await page.getByLabel('Number of individuals').fill('2')
   await page.getByLabel('Permanent origin group').selectOption({ label: 'Original group' })
@@ -219,6 +223,7 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await page.getByLabel('Search members').fill('02')
   await button(page, 'Select all active matching members').click()
   await expect(page.getByText('1 selected', { exact: true })).toBeVisible()
+  await page.getByText('Actions', { exact: true }).click()
   await button(page, 'Assign intended purpose').click()
   await page.getByLabel('Intended purpose').selectOption('For sale')
   await page.screenshot({ path: info.outputPath('batch-intended-purpose-mobile.png') })
@@ -228,12 +233,14 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await button(page, 'Select members').click()
   await page.getByLabel('Search members').fill('')
   await button(page, 'Select all active matching members').click()
+  await page.getByText('Actions', { exact: true }).click()
   await button(page, 'Assign intended purpose').click()
   await expect(button(page, 'Save intended purpose')).toBeDisabled()
   await button(page, 'Cancel').click()
   await page.getByLabel('Search members').fill('02')
   await button(page, 'Select all active matching members').click()
   await expect(page.getByText('1 selected', { exact: true })).toBeVisible()
+  if (!await page.getByLabel('Destination management group').isVisible()) await page.getByText('Actions', { exact: true }).click()
   await page.getByLabel('Destination management group').selectOption({ label: 'Original group' })
   await button(page, 'Move selected members').click()
   await expect(page.getByText('Individual tracking · 1 active')).toBeVisible()
@@ -257,6 +264,7 @@ test('records a batch sale from selected individual livestock', async ({ page, c
   await button(page, 'Confirm conversion').click()
   await button(page, 'Select members').click()
   await button(page, 'Select all active matching members').click()
+  await page.getByText('Actions', { exact: true }).click()
   await button(page, 'Record sale, departure or treatment').click()
   await page.getByLabel('Total sale amount (USD)').fill('800')
   await page.screenshot({ path: 'docs/phase-4d/batch-sale-mobile.png', fullPage: true })

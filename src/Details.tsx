@@ -1,3 +1,4 @@
+import { DisclosureSummary } from './DisclosureSummary'
 import { MergePreview } from './MergePreview'
 import { LocationInput } from './Locations'
 import { mergeable } from './organization'
@@ -19,7 +20,7 @@ import { Empty, Field } from './ui'
 
 type TextKey = 'name' | 'location' | 'brand' | 'model' | 'serial' | 'purchaseDate' | 'condition' | 'lastService' | 'nextService' | 'notes' | 'serviceNotes' | 'warrantyUntil'
 type NumberKey = 'quantity' | 'desired' | 'purchasePrice' | 'replacementCost' | 'estimatedCost' | 'interval' | 'reorderAt'
-export function Details({ item, close, replace, recordFocus }: { item: Item; close: () => void; replace: (item: Item) => void; recordFocus?: string }) {
+export function Details({ item, close, replace, recordFocus, groupFirst, openMember }: { item: Item; close: () => void; replace: (item: Item) => void; recordFocus?: string; groupFirst?: boolean; openMember?: (item: Item) => void }) {
   const { data, run, openItem, openTransactions } = useInventory()
   const [draft, setDraft] = useState(item)
   const [defaultLivestockCategory, setDefaultLivestockCategory] = useState(item.type === 'Livestock' && !data.categories.some(category => category.id === item.categoryId && livestockParent(category)))
@@ -27,7 +28,8 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
   const [service, setService] = useState<Service | null>(null)
   const [correctingService, correctService] = useState<Service | null>(null)
   const [busy, setBusy] = useState(false)
-  const [groupOpen, showGroup] = useState(false)
+  const [directGroup, setDirectGroup] = useState(!!groupFirst)
+  const [groupOpen, showGroup] = useState(!!groupFirst)
   const [trackingEditing, setTrackingEditing] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
   const [existing] = useState(() => data.items.some(value => value.id === item.id))
@@ -82,7 +84,7 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
     } finally { setBusy(false) }
   }
   if (mergeOpen) return <MergePreview source={baseline} close={() => setMergeOpen(false)} done={close} />
-  if (groupOpen) return <GroupWorkspace item={item} back={() => showGroup(false)} />
+  if (groupOpen) return <GroupWorkspace item={item} back={directGroup ? close : () => showGroup(false)} edit={() => { setDirectGroup(false); showGroup(false) }} direct={directGroup} openMember={openMember} />
   if (correctingService) return <ServiceCorrection item={baseline} record={correctingService} close={() => correctService(null)} />
   const management = data.items.find(record => record.id === item.collectionId)
   const origin = data.items.find(record => record.id === item.origin?.groupId)
@@ -98,7 +100,7 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
       {management && <p>Management group <button className="text-button" onClick={() => openItem(management)}>{management.name}</button></p>}
       {origin && <p>{item.origin?.kind} <button className="text-button" onClick={() => openItem(origin)}>{origin.name}</button></p>}
       {item.acquiredOn && <p>Acquired {item.acquiredOn}</p>}
-      {!!item.groupTransfers?.length && <details><summary>Management history</summary><ul className="plain-list">{item.groupTransfers.map((move, index) => <li key={index}>
+      {!!item.groupTransfers?.length && <details><DisclosureSummary>Management history</DisclosureSummary><ul className="plain-list">{item.groupTransfers.map((move, index) => <li key={index}>
         {move.at.slice(0, 10)} · {data.items.find(row => row.id === move.from)?.name ?? 'No group'} → {data.items.find(row => row.id === move.to)?.name ?? 'No group'}
       </li>)}</ul></details>}
     </section>}

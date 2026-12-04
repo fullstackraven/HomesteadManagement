@@ -481,5 +481,6 @@ test('records a documented maintenance reminder with the existing service form',
   await expect(page.getByText('Bracket inspected')).toBeVisible()
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'About', exact: true }).click()
   await expect(page.getByText(/^Build [a-f0-9]{12} · \d{4}-\d{2}-\d{2}$/)).toBeVisible()
 })

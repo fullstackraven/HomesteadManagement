@@ -43,12 +43,25 @@ export function SwipeSurface({ open, setOpen, actions, width = 144, children }: 
       setDrag(null)
     }
   }
-  return <div className="swipe-header">
+  return <div className="swipe-header" onKeyDown={event => {
+    if (!actions || (event.target instanceof Element && event.target.closest('.swipe-header') !== event.currentTarget)) return
+    if (event.key === 'ArrowLeft' && event.target instanceof HTMLButtonElement && !open) {
+      event.preventDefault()
+      setOpen(true)
+      const element = event.currentTarget
+      requestAnimationFrame(() => element.querySelector<HTMLButtonElement>('.swipe-actions button')?.focus())
+    } else if (event.key === 'Escape' && open) {
+      event.preventDefault()
+      setOpen(false)
+      event.currentTarget.querySelector<HTMLButtonElement>('.swipe-surface button')?.focus()
+    }
+  }}>
     <div className="swipe-actions" style={{ width }} data-visible={open || drag !== null} inert={!open || drag !== null}>
       {actions}
     </div>
     <div className={drag !== null ? 'swipe-surface dragging' : 'swipe-surface'} style={{ transform: offset ? `translateX(${offset}px)` : undefined }}
       onPointerDown={event => {
+        if (event.target instanceof Element && event.target.closest('.swipe-surface') !== event.currentTarget) return
         suppressClick.current = false
         if (!actions || !event.isPrimary || event.button !== 0 || (event.target instanceof Element && event.target.closest('[aria-haspopup="menu"]'))) return
         gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, start: open ? -width : 0, horizontal: false }

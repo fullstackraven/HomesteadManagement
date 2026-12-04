@@ -1,3 +1,4 @@
+import { DisclosureSummary } from './DisclosureSummary'
 import { ArrowLeft } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { dateLabel, type AgendaMode, type CalendarEntry } from './calendar'
@@ -31,7 +32,7 @@ export function CalendarAgenda({ mode, today, earliest, range, change, entries, 
     </div>}
     <p className="muted">{dateLabel(range.from, { dateStyle: 'medium' })} – {dateLabel(range.to, { dateStyle: 'medium' })}</p>
     <details className="subsection" key={range.from + range.to}>
-      <summary>Custom date range</summary>
+      <DisclosureSummary>Custom date range</DisclosureSummary>
       <form onSubmit={event => {
         event.preventDefault()
         const fields = new FormData(event.currentTarget)

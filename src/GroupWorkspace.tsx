@@ -1,8 +1,10 @@
+import { InventoryRowActions } from './InventoryRowActions'
+import { DisclosureSummary } from './DisclosureSummary'
 import { LocationInput } from './Locations'
 import { inventorySearchText } from './inventorySearch'
 import { BatchAction } from './BatchAction'
 import { useState } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Layers, PawPrint, Plus } from 'lucide-react'
 import { useInventory } from './context'
 import { numberedNames } from './inventoryGroups'
 import { activeLivestock, activePurposeCounts, intendedPurposes, livestockTitle, type IntendedPurpose } from './livestock'
@@ -18,9 +20,10 @@ const compatible = (a: Item, b: Item) => a.type === b.type &&
 const active = (item: Item) => item.type === 'Livestock' ? activeLivestock(item) :
   !item.archived && item.status === 'Owned' && item.quantity === 1
 
-export function GroupWorkspace({ item, back }: { item: Item; back: () => void }) {
+export function GroupWorkspace({ item, back, edit, direct, openMember }: { item: Item; back: () => void; edit?: () => void; direct?: boolean; openMember?: (item: Item) => void }) {
   const { data, run, openItem } = useInventory()
   const [panel, setPanel] = useState<'batch' | 'convert' | 'purpose' | 'lifecycle'>()
+  const [swipedMember, setSwipedMember] = useState('')
   const [search, setSearch] = useState('')
   const [history, showHistory] = useState(false)
   const [selection, setSelection] = useState<Item[]>([])
@@ -34,8 +37,9 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
   const purposes = activePurposeCounts(managed)
   const historical = data.items.filter(unit => unit.collectionId === item.id || unit.origin?.groupId === item.id ||
     unit.groupTransfers?.some(change => change.from === item.id || change.to === item.id))
-  const members = (history ? historical : managed).filter(unit =>
-    (inventorySearchText(unit, data).includes(normalized(search)) || unit.id.toLowerCase() === normalized(search)))
+  const members = (history ? historical : managed.filter(active)).filter(unit =>
+    (inventorySearchText(unit, data).includes(normalized(search)) || unit.id.toLowerCase() === normalized(search))).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id))
+  const activeCount = converted ? managed.filter(active).length : item.quantity
   const eligible = members.filter(unit => unit.collectionId === item.id && active(unit))
   const destinations = data.items.filter(group =>
     group.id !== item.id && !group.archived && group.status !== 'Not Applicable' && individualCollection(group) && compatible(item, group))
@@ -48,28 +52,28 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
     else back()
   }
   return <>
-    <button className="text-button" onClick={leave}><ArrowLeft size={18} /> {panel ? 'Back to group' : 'Back to profile'}</button>
-    <h1>{panel === 'convert' ? 'Convert livestock group' : panel === 'batch' ? 'Add individuals' : panel === 'purpose' ? 'Assign intended purpose' : item.name}</h1>
+    <button className="text-button" onClick={leave}><ArrowLeft size={18} /> {panel ? 'Back to group' : direct ? 'Back to Inventory' : 'Back to profile'}</button>
+    <div className="title-line"><h1>{panel === 'convert' ? 'Convert livestock group' : panel === 'batch' ? 'Add individuals' : panel === 'purpose' ? 'Assign intended purpose' : item.name}</h1>{!panel && edit && <button className="secondary" onClick={edit}>Edit</button>}</div>
     {panel === 'lifecycle' ? <BatchAction group={item} members={selection} close={() => { setPanel(undefined); setSelection([]); setSelecting(false) }} /> : panel === 'purpose' ? <PurposeEditor members={selection} close={() => setPanel(undefined)} done={() => {
       setSelection([]); setSelecting(false); setDestination(''); setPanel(undefined)
     }} /> : panel ? <BatchEditor item={item} convert={panel === 'convert'} close={() => setPanel(undefined)} /> :
-      <section className="panel">
-        <p>{converted ? 'Individual tracking' : item.type === 'Livestock' ? 'Quantity tracking' : 'Equipment collection'} · {
+      <section className="panel group-workspace">
+        <p className="muted">{converted ? 'Individual tracking' : item.type === 'Livestock' ? 'Quantity tracking' : 'Equipment collection'} · {
           converted ? managed.filter(active).length : item.quantity ?? 'Unknown'} active</p>
-        {converted && <p>{historical.length} current or historical members</p>}
-        {converted && item.type === 'Livestock' && <p className="muted">{[...new Set(historical.map(unit => unit.livestock?.lifeStatus))]
-          .map(status => historical.filter(unit => unit.livestock?.lifeStatus === status).length + ' ' + status?.toLowerCase()).join(' · ')}</p>}
-        {converted && item.type === 'Livestock' && purposes.size > 0 && <p className="muted">
-          {intendedPurposes.flatMap(purpose => purposes.has(purpose) ? [`${purpose} ${purposes.get(purpose)}`] : []).join(' · ')}
-        </p>}
+        {converted && <div className="group-counts">
+          <div><strong>{activeCount}</strong><small>Active</small></div>
+          {intendedPurposes.filter(purpose => purposes.has(purpose) && purpose !== 'Unassigned').map(purpose =>
+            <div key={purpose}><strong>{purposes.get(purpose)}</strong><small>{purpose}</small><span className="sr-only">{purpose} {purposes.get(purpose)}</span></div>)}
+        </div>}
+        {history && <p className="muted">{historical.length} current or historical members</p>}
         {converted && item.location && <p>{item.location}</p>}
         {!!(groupRecords.length || groupServices.length) && <details>
-          <summary>Group history · {groupRecords.length + groupServices.length} records</summary>
+          <DisclosureSummary>Group history · {groupRecords.length + groupServices.length} records</DisclosureSummary>
           <ul className="plain-list">{groupRecords.slice(0, 10).map(record => <li key={record.id}>
             {record.date} · {livestockTitle(record)}
           </li>)}
           {groupServices.slice(0, 10).map(service => <li key={service.id}>{service.date} · {service.notes || 'Equipment service'}</li>)}</ul>
-          <button className="text-button" onClick={leave}>View full group history in profile</button>
+          <button className="text-button" onClick={edit ?? leave}>View full group history in profile</button>
         </details>}
         {!converted && editable && (item.type === 'Livestock'
           ? <button className="primary" disabled={item.quantity === null || item.quantity > 100} onClick={() => setPanel('convert')}>Enable individual tracking</button>
@@ -78,32 +82,23 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
           <p className="muted">Conversion supports groups with a recorded count of up to 100 animals.</p>}
         {converted && <>
           <div className="actions">
-            {editable && <button className="primary" disabled={busy} onClick={() => { setSelecting(false); setSelection([]); setPanel('batch') }}>Add individuals</button>}
-            {editable && <button className="secondary" disabled={busy} onClick={() => { setSelecting(!selecting); setSelection([]); setDestination('') }}>{selecting ? 'Exit selection' : 'Select members'}</button>}
+            {editable && <button className="primary" disabled={busy} onClick={() => { setSelecting(false); setSelection([]); setPanel('batch') }}><Plus size={16} aria-hidden="true" /> Add members</button>}
+            {editable && <button className="secondary" disabled={busy} onClick={() => { setSelecting(!selecting); setSelection([]); setDestination('') }}>{selecting ? 'Done' : 'Select members'}</button>}
             <button className="secondary" disabled={busy} aria-pressed={history} onClick={() => { showHistory(!history); setSelection([]) }}>Include former members</button>
           </div>
           <Field label="Search members"><input type="search" disabled={busy} value={search} onChange={event => { setSearch(event.target.value); setSelection([]); setLimit(50) }} /></Field>
           {selecting && <>
             <p aria-live="polite">{selection.length} selected</p>
             <div className="actions">
-              <button className="secondary" disabled={busy || !eligible.length} onClick={() => setSelection(eligible)}>Select all active matching members</button>
-              <button className="secondary" disabled={busy || !selection.length} onClick={() => setSelection([])}>Clear selection</button>
+              <button className="secondary" aria-label="Select all active matching members" disabled={busy || !eligible.length} onClick={() => setSelection(eligible)}>Select all</button>
+              <button className="secondary" disabled={busy || !selection.length} onClick={() => setSelection([])}>Deselect all</button>
             </div>
           </>}
-          {!members.length && <p className="muted">No members match.</p>}
-          <ul className="plain-list">{members.slice(0, limit).map(member => <li key={member.id} className="line">
-            <button className="text-button" onClick={() => openItem(member)}>{member.name}</button>
-            <small>{member.archived ? 'Archived' : member.livestock?.lifeStatus ?? member.status}{member.collectionId !== item.id && ' · Former member'}{member.livestock?.purpose && ' · ' + member.livestock.purpose}</small>
-            {selecting && <input type="checkbox" aria-label={'Select ' + member.name}
-              checked={selection.some(unit => unit.id === member.id)} disabled={busy || member.collectionId !== item.id || !active(member)}
-              onChange={event => setSelection(event.target.checked ? [...selection, member] : selection.filter(unit => unit.id !== member.id))} />}
-          </li>)}</ul>
-          {members.length > limit && <button className="secondary" onClick={() => setLimit(limit + 50)}>Show more members</button>}
-          {!!selection.length && <button className="secondary" disabled={busy}
-            onClick={() => { if (allowDiscard()) setPanel('lifecycle') }}>{item.type === 'Livestock' ? 'Record sale, departure or treatment' : 'Update selected equipment'}</button>}
-          {!!selection.length && item.type === 'Livestock' && <button className="secondary" disabled={busy}
+          {!!selection.length && <details className="batch-actions"><DisclosureSummary>Actions</DisclosureSummary><button className="secondary" disabled={busy}
+            onClick={() => { if (allowDiscard()) setPanel('lifecycle') }}>{item.type === 'Livestock' ? 'Record sale, departure or treatment' : 'Update selected equipment'}</button>
+          {item.type === 'Livestock' && <button className="secondary" disabled={busy}
             onClick={() => { if (allowDiscard()) { setDestination(''); setPanel('purpose') } }}>Assign intended purpose</button>}
-          {!!selection.length && <form ref={transferDraft.form} onSubmit={async event => {
+          <form ref={transferDraft.form} onSubmit={async event => {
             event.preventDefault()
             if (busy || !destination) return
             const target = destinations.find(group => group.id === destination)
@@ -121,7 +116,21 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
               {destinations.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
             </select></Field>
             <button className="primary" disabled={busy || !destination}>Move selected members</button>
-          </form>}
+          </form></details>}
+          <h2>Members</h2>
+          {!members.length && <p className="muted">No members match.</p>}
+          <ul className="plain-list">{members.slice(0, limit).map(member => <li key={member.id}><InventoryRowActions item={member} open={swipedMember === member.id} setOpen={open => setSwipedMember(open ? member.id : '')}><div className="line group-member-row">
+            <button className="group-member-link" aria-label={member.name} onClick={() => (openMember ?? openItem)(member)}>
+              {member.type === 'Livestock' ? <PawPrint size={18} aria-hidden="true" /> : <Layers size={18} aria-hidden="true" />}
+              <span>{member.name}</span><ChevronRight size={16} aria-hidden="true" />
+            </button>
+            <small>{member.archived ? 'Archived' : member.livestock?.lifeStatus ?? member.status}{member.collectionId !== item.id && ' · Former member'}{member.livestock?.purpose && ' · ' + member.livestock.purpose}</small>
+            {selecting && <input type="checkbox" aria-label={'Select ' + member.name}
+              checked={selection.some(unit => unit.id === member.id)} disabled={busy || member.collectionId !== item.id || !active(member)}
+              onChange={event => setSelection(event.target.checked ? [...selection, member] : selection.filter(unit => unit.id !== member.id))} />}
+          </div></InventoryRowActions></li>)}</ul>
+          {members.length > limit && <button className="secondary" onClick={() => setLimit(limit + 50)}>Show more members</button>}
+
         </>}
       </section>}
   </>
@@ -147,7 +156,7 @@ function PurposeEditor({ members, close, done }: { members: Item[]; close: () =>
     } finally { setBusy(false) }
   }}>
     <p>{members.length} selected {members.length === 1 ? 'animal' : 'animals'}. Each animal stays active.</p>
-    <details><summary>Review selected animals</summary><ul className="plain-list">
+    <details><DisclosureSummary>Review selected animals</DisclosureSummary><ul className="plain-list">
       {members.map(member => <li key={member.id}>{member.name}</li>)}
     </ul></details>
     <Field label="Intended purpose"><select value={purpose} onChange={event => setPurpose(event.target.value as IntendedPurpose | '')}>

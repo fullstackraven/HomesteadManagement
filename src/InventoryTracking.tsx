@@ -1,3 +1,4 @@
+import { DisclosureSummary } from './DisclosureSummary'
 import { useState } from 'react'
 import { useInventory } from './context'
 import { collectionBalances, currentQuantity, groupMember, individualCollection, stockReasons, trackingMode, trackingModes, unitsNeeded,
@@ -22,12 +23,12 @@ export function InventoryTracking({ item, blocked, onEditing }: { item: Item; bl
   }
   const close = () => { setEditor(undefined); onEditing(false) }
   return <details className="panel" open={collection || undefined}>
-    <summary>Inventory tracking · {mode}</summary>
+    <DisclosureSummary>Inventory tracking · {mode}</DisclosureSummary>
     {mode !== 'Ownership' && <p>Current quantity <strong>{quantity ?? 'Unknown'}</strong>{quantity !== null && item.unit !== 'Units' && ' ' + item.unit}</p>}
     {item.desired !== null && <p>Desired quantity {item.desired} · Shortfall {mode === 'Quantity' && quantity === null ? 'unknown' : unitsNeeded(item, quantity)}</p>}
     {parent && <button type="button" className="text-button" onClick={() => openItem(parent)}>View {parent.name} collection</button>}
     {collection && <details>
-      <summary>Individual records · {units.length}</summary>
+      <DisclosureSummary>Individual records · {units.length}</DisclosureSummary>
       <ul className="plain-list">{units.map(unit => <li key={unit.id}>
         <button className="text-button" onClick={() => openItem(unit)}>{unit.name}</button>
         <small className="muted"> · {unit.archived ? 'Archived' : unit.status}</small>
@@ -41,7 +42,7 @@ export function InventoryTracking({ item, blocked, onEditing }: { item: Item; bl
     </div>}
     {editor && <TrackingEditor item={item} editor={editor} close={close} />}
     {!!item.stockAdjustments?.length && <details>
-      <summary>Quantity adjustments</summary>
+      <DisclosureSummary>Quantity adjustments</DisclosureSummary>
       <ul className="plain-list">{[...item.stockAdjustments].reverse().map(row => <li key={row.id}>
         {row.reason} · {row.before ?? 'Unknown'} → {row.after} · {new Date(row.at).toLocaleDateString()}
       </li>)}</ul>

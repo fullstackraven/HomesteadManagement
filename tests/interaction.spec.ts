@@ -49,7 +49,7 @@ test('positions menus above the dock and supports dismissal and keyboard navigat
 })
 
 async function swipe(page: Page, id: string, direction: 'left' | 'right' | 'up') {
-  const header = page.locator(`[id="${id}"] .swipe-header`)
+  const header = page.locator(`[id="${id}"] > .swipe-header`)
   await header.scrollIntoViewIfNeeded()
   const box = (await header.boundingBox())!
   const x = box.x + (direction === 'right' ? 40 : box.width * .67)
@@ -86,6 +86,7 @@ test('swipes headers without expanding their rows and safely deletes an empty li
   await expect(page.locator('#category-3')).toHaveAttribute('data-swiped', 'true')
   await page.mouse.click(3, 5)
   await expect(page.locator('#category-3')).toHaveAttribute('data-swiped', 'false')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('button', { name: 'New List' }).click()
   await page.getByLabel('List name').fill('Empty swipe list')
   await page.getByRole('button', { name: 'Create', exact: true }).click()
@@ -104,6 +105,7 @@ test('swipe archive can be restored and populated swipe delete requires reassign
   await category.getByRole('button', { name: 'Archive', exact: true }).click()
   await expect(category).toHaveCount(0)
   await page.getByRole('link', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Preferences', exact: true }).click()
   const archived = page.getByLabel('Show archived equipment and categories')
   await archived.click()
   await expect(archived).toBeChecked()
