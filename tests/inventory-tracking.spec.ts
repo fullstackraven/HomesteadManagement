@@ -19,6 +19,8 @@ test('takes ownership, records counted stock and converts owned equipment offlin
   await page.getByLabel('Adjustment reason').selectOption('Loss')
   await page.getByLabel('New counted quantity').fill('2')
   await page.getByRole('button', { name: 'Save quantity' }).click()
+  await expect(page.getByRole('button', { name: 'Save quantity' })).toBeHidden()
+  await expect(page.getByText(/^Current quantity 2$/)).toBeVisible()
   await page.getByRole('button', { name: 'Change tracking mode' }).click()
   await page.getByLabel('Tracking mode').selectOption('Individual')
   await expect(page.getByText(/2 individual records will be created/)).toBeVisible()
