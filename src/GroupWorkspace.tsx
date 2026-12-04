@@ -5,7 +5,7 @@ import { LocationInput } from './Locations'
 import { inventorySearchText } from './inventorySearch'
 import { BatchAction } from './BatchAction'
 import { useState } from 'react'
-import { ArrowLeft, ChevronRight, Layers, PawPrint, Plus, Search } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Layers, Minus, PawPrint, Plus, Search } from 'lucide-react'
 import { useInventory } from './context'
 import { MemberNames } from './MemberNames'
 import { nextMemberNumber, numberedNames, suggestedMemberName } from './inventoryGroups'
@@ -24,6 +24,7 @@ const active = (item: Item) => item.type === 'Livestock' ? activeLivestock(item)
 export function GroupWorkspace({ item, back, edit, direct, openMember }: { item: Item; back: () => void; edit?: () => void; direct?: boolean; openMember?: (item: Item) => void }) {
   const { data, run, openItem } = useInventory()
   const [panel, setPanel] = useState<'stock' | 'add' | 'existing' | 'batch' | 'convert' | 'purpose' | 'lifecycle'>()
+  const [stockOperation, setStockOperation] = useState<'count' | 'increase' | 'decrease'>('count')
   const [swipedMember, setSwipedMember] = useState('')
   const [search, setSearch] = useState('')
   const [history, showHistory] = useState(false)
@@ -48,6 +49,10 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
   const groupRecords = data.livestockRecords.filter(record => record.itemId === item.id)
   const groupServices = data.services.filter(record => record.itemId === item.id)
   const editable = !item.archived && item.status !== 'Not Applicable' && (!item.livestock || item.livestock.lifeStatus === 'Active')
+  const adjustStock = (operation: typeof stockOperation) => {
+    setStockOperation(operation)
+    setPanel('stock')
+  }
   const leave = () => {
     if (!allowDiscard()) return
     if (panel) setPanel(undefined)
@@ -58,7 +63,7 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
     <div className="title-line"><h1>{panel === 'stock' ? 'Adjust quantity' : panel === 'convert' ? 'Track individually' : (panel === 'batch' || panel === 'add') ? 'Add members' : panel === 'existing' ? 'Add existing' : panel === 'purpose' ? 'Assign intended purpose' : item.name}</h1>{!panel && edit && <button className="secondary" onClick={edit}>Edit</button>}</div>
     {panel === 'lifecycle' ? <BatchAction group={item} members={selection} close={() => { setPanel(undefined); setSelection([]); setSelecting(false) }} /> : panel === 'purpose' ? <PurposeEditor members={selection} close={() => setPanel(undefined)} done={() => {
       setSelection([]); setSelecting(false); setDestination(''); setPanel(undefined)
-    }} /> : panel === 'stock' ? <div className="overview-card"><TrackingEditor item={item} editor="stock" close={() => setPanel(undefined)} /></div> : panel === 'add' ? <div className="overview-card group-add-options">
+    }} /> : panel === 'stock' ? <div className="overview-card"><TrackingEditor item={item} editor="stock" initialOperation={stockOperation} close={() => setPanel(undefined)} /></div> : panel === 'add' ? <div className="overview-card group-add-options">
       <button className="text-button" onClick={() => setPanel('batch')}>Create new <ChevronRight size={18} /></button>
       <button className="text-button" onClick={() => setPanel('existing')}>Add existing <ChevronRight size={18} /></button>
     </div> : panel === 'existing' ? <AddExisting item={item} close={() => setPanel(undefined)} /> : panel ? <BatchEditor item={item} convert={panel === 'convert'} close={() => setPanel(undefined)} /> :
@@ -69,12 +74,23 @@ export function GroupWorkspace({ item, back, edit, direct, openMember }: { item:
             <div key={purpose}><strong>{purposes.get(purpose) ?? 0}</strong><small>{purpose}</small><span className="sr-only">{purpose} {purposes.get(purpose) ?? 0}</span></div>)}
           {!!purposes.get('Unassigned') && <p>{purposes.get('Unassigned')} unassigned</p>}
         </div>}
-        {!converted && <div className="overview-card"><small>{item.type === 'Livestock' ? 'Current population' : 'Quantity owned'}</small>
-          <p className="group-quantity">{activeCount ?? 'Unknown'}</p>{item.location && <p>Location · {item.location}</p>}
-          {editable && <button className="text-button" onClick={item.type === 'Livestock' ? edit : () => setPanel('stock')}>Adjust quantity</button>}
-          {!!item.stockAdjustments?.length && <details><DisclosureSummary>Quantity history</DisclosureSummary><ul className="plain-list">
+        {!converted && <>
+          <div className="overview-card quantity-overview">
+            <small>{item.type === 'Livestock' ? 'Current population' : 'Quantity owned'}</small>
+            <div className="quantity-balance">
+              {editable && item.type !== 'Livestock' && activeCount !== null && <button className="secondary member-add" aria-label="Decrease stock"
+                disabled={activeCount <= 0} onClick={() => adjustStock('decrease')}><Minus size={18} /></button>}
+              <strong className="group-quantity">{activeCount ?? 'Unknown'}</strong>
+              {editable && item.type !== 'Livestock' && activeCount !== null && <button className="secondary member-add" aria-label="Increase stock"
+                onClick={() => adjustStock('increase')}><Plus size={18} /></button>}
+            </div>
+            {editable && <button className="text-button" onClick={item.type === 'Livestock' ? edit : () => adjustStock('count')}>Adjust quantity</button>}
+            {item.location && <div className="line quantity-location"><strong>Location</strong><span>{item.location}</span></div>}
+          </div>
+          {!!item.stockAdjustments?.length && <details className="overview-card quantity-history"><DisclosureSummary>Quantity history</DisclosureSummary><ul className="plain-list">
             {[...item.stockAdjustments].reverse().map(row => <li key={row.id}>{row.reason} · {row.before ?? 'Unknown'} → {row.after}</li>)}
-          </ul></details>}</div>}
+          </ul></details>}
+        </>}
         {converted && item.location && <p>{item.location}</p>}
         {!!(groupRecords.length || groupServices.length) && <details>
           <DisclosureSummary>Group history · {groupRecords.length + groupServices.length} records</DisclosureSummary>
