@@ -1,3 +1,4 @@
+import { BatchAction } from './BatchAction'
 import { useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { useInventory } from './context'
@@ -17,7 +18,7 @@ const active = (item: Item) => item.type === 'Livestock' ? activeLivestock(item)
 
 export function GroupWorkspace({ item, back }: { item: Item; back: () => void }) {
   const { data, run, openItem } = useInventory()
-  const [panel, setPanel] = useState<'batch' | 'convert' | 'purpose'>()
+  const [panel, setPanel] = useState<'batch' | 'convert' | 'purpose' | 'lifecycle'>()
   const [search, setSearch] = useState('')
   const [history, showHistory] = useState(false)
   const [selection, setSelection] = useState<Item[]>([])
@@ -47,7 +48,7 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
   return <>
     <button className="text-button" onClick={leave}><ArrowLeft size={18} /> {panel ? 'Back to group' : 'Back to profile'}</button>
     <h1>{panel === 'convert' ? 'Convert livestock group' : panel === 'batch' ? 'Add individuals' : panel === 'purpose' ? 'Assign intended purpose' : item.name}</h1>
-    {panel === 'purpose' ? <PurposeEditor members={selection} close={() => setPanel(undefined)} done={() => {
+    {panel === 'lifecycle' ? <BatchAction group={item} members={selection} close={() => { setPanel(undefined); setSelection([]); setSelecting(false) }} /> : panel === 'purpose' ? <PurposeEditor members={selection} close={() => setPanel(undefined)} done={() => {
       setSelection([]); setSelecting(false); setDestination(''); setPanel(undefined)
     }} /> : panel ? <BatchEditor item={item} convert={panel === 'convert'} close={() => setPanel(undefined)} /> :
       <section className="panel">
@@ -96,6 +97,8 @@ export function GroupWorkspace({ item, back }: { item: Item; back: () => void })
               onChange={event => setSelection(event.target.checked ? [...selection, member] : selection.filter(unit => unit.id !== member.id))} />}
           </li>)}</ul>
           {members.length > limit && <button className="secondary" onClick={() => setLimit(limit + 50)}>Show more members</button>}
+          {!!selection.length && <button className="secondary" disabled={busy}
+            onClick={() => { if (allowDiscard()) setPanel('lifecycle') }}>{item.type === 'Livestock' ? 'Record sale, departure or treatment' : 'Update selected equipment'}</button>}
           {!!selection.length && item.type === 'Livestock' && <button className="secondary" disabled={busy}
             onClick={() => { if (allowDiscard()) { setDestination(''); setPanel('purpose') } }}>Assign intended purpose</button>}
           {!!selection.length && <form ref={transferDraft.form} onSubmit={async event => {

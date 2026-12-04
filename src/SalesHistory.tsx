@@ -1,3 +1,4 @@
+import { parseCents } from './batchLifecycle'
 import { allowDiscard, useFormDraft } from './unsaved'
 import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
@@ -84,7 +85,7 @@ export function SalesList({ records, select }: { records: Sale[]; select: (recor
     <ul className="plain-list">{group.map(record => <li key={record.id} id={'sale-' + record.id}>
       <button className="history-row" onClick={() => select(record)}><span><strong>{record.itemName}</strong>
         <small>{dateLabel(record.date, { month: 'short', day: 'numeric' })} · {record.quantity} sold</small></span>
-        <strong className="sale-proceeds">{record.price === null ? 'Unknown' : '+' + moneyCents(saleCents(record))}</strong><ChevronRight size={16} />
+        <strong className="sale-proceeds">{saleCents(record) === null ? 'Unknown' : '+' + moneyCents(saleCents(record))}</strong><ChevronRight size={16} />
       </button>
     </li>)}</ul>
   </section>)}</>
@@ -96,6 +97,19 @@ export function SaleDetails({ record, close }: { record: Sale; close: (saved?: S
   const [editing, edit] = useState(false)
   const [removing, remove] = useState(false)
   const [reverse, setReverse] = useState(false)
+  if (record.batch && editing) return <BatchSaleCorrection record={record} close={() => edit(false)} />
+  if (record.batch) return <section className="panel">
+    <h2>{record.itemName}</h2><p>{record.quantity} animals · {record.batch.voided ? 'Reversed' : moneyCents(saleCents(record))}</p>
+    <ul className="plain-list">{record.batch.members.map(member => <li key={member.itemId}>
+      <button className="text-button" onClick={() => { const animal = data.items.find(value => value.id === member.itemId); if (animal) openItem(animal) }}>{member.name}</button>
+      <span className="muted"> · {member.cents === undefined ? 'Individual price unknown' : moneyCents(BigInt(member.cents))}</span>
+    </li>)}</ul>
+    {!record.batch.voided && <button className="secondary" onClick={() => edit(true)}>Correct batch sale details</button>}
+    {!record.batch.voided && <button className="danger" onClick={() => {
+      if (confirm('Reverse this sale and restore its animals?')) void run(() => db.reverseBatchSale(record), 'Batch reversed.').then(ok => { if (ok) close() })
+    }}>Reverse batch sale</button>}
+    <button className="secondary" onClick={() => close()}>Close</button>
+  </section>
   if (editing) return <SaleForm record={record} close={saved => saved ? close(saved) : edit(false)} />
   return <section className="panel">
     <h2>{record.itemName}</h2>
@@ -118,4 +132,31 @@ export function SaleDetails({ record, close }: { record: Sale; close: (saved?: S
       <button className="secondary" onClick={() => close()}>Close</button>
     </div>}
   </section>
+}
+
+function BatchSaleCorrection({ record, close }: { record: Sale; close: () => void }) {
+  const { run } = useInventory()
+  const [busy, setBusy] = useState(false)
+  const draft = useFormDraft(undefined, busy)
+  return <form className="panel" ref={draft.form} onSubmit={async event => {
+    event.preventDefault()
+    if (busy) return
+    const fields = new FormData(event.currentTarget)
+    setBusy(true)
+    try {
+      if (await run(() => db.correctBatchSale(record, { date: String(fields.get('date')),
+        totalCents: parseCents(String(fields.get('total'))), buyer: String(fields.get('buyer')), notes: String(fields.get('notes')) }), 'Sale corrected.')) {
+        draft.commit(); close()
+      }
+    } finally { setBusy(false) }
+  }}>
+    <h2>Correct batch sale</h2>
+    <p>The recorded animals stay associated. Price allocations will return to unknown.</p>
+    <label className="field">Sale date<input name="date" type="date" required max={localDate()} defaultValue={record.date} /></label>
+    <label className="field">Total sale amount (USD)<input name="total" inputMode="decimal" defaultValue={record.batch?.totalCents == null ? '' : (record.batch.totalCents / 100).toFixed(2)} /></label>
+    <label className="field">Buyer<input name="buyer" defaultValue={record.buyer} /></label>
+    <label className="field">Notes<textarea name="notes" defaultValue={record.notes} /></label>
+    <button className="primary" disabled={busy}>Save sale correction</button>
+    <button className="secondary" type="button" onClick={() => { if (allowDiscard()) close() }}>Cancel</button>
+  </form>
 }

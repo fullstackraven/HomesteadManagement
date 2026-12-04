@@ -1,8 +1,9 @@
+import { batchDepartures, type BatchDeparture, type SelectedRecipient } from './batchLifecycle'
 import { sportsAdditions, sportsCategoryId } from './sportsCatalog'
 import { seasonalYear } from './seasonal/timing'
 import { defaultPlanner, type PlannerData } from './seasonal/model'
 import { annualStatus, validPlanner } from './seasonal/state'
-import { activeLivestock, departureStatus, intendedPurposes, type IntendedPurpose, livestockDefaults, validAncestry, livestockParent, movementDelta, type BirthDestination, type HealthRecord, type LivestockRecord, type LifeStatus } from './livestock'
+import { activeLivestock, departureStatus, intendedPurposes, type IntendedPurpose, livestockDefaults, validAncestry, livestockParent, movementDelta, type BirthDestination, type HealthRecord, type MovementRecord, type LivestockRecord, type LifeStatus } from './livestock'
 import { previewLivestockConversion } from './livestockConversion'
 import { type UnitBatch } from './inventoryGroups'
 import type { Sale, SaleFields } from './sales'
@@ -479,6 +480,31 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
+  async correctService(expected: Service, item: Item, fields: Pick<Service, 'date' | 'cost' | 'hours' | 'notes'>) {
+    await this.transaction('rw', [this.items, this.meta, this.services], async () => {
+      const current = await this.requireItem(item)
+      const service = await this.services.get(expected.id)
+      if (!service || service.itemId !== current.id || JSON.stringify(service) !== JSON.stringify(expected)) {
+        throw new Error('This service record changed elsewhere. Reopen it before correcting it.')
+      }
+      if (!validDate(fields.date) || fields.date > localDate() ||
+          [fields.cost, fields.hours].some(value => value !== null && (!Number.isFinite(value) || value < 0 || value > MAX_PURCHASE_VALUE))) {
+        throw new Error('Enter a valid service date, cost and operating hours.')
+      }
+      await this.services.put({ ...service, ...fields })
+      if (current.lastService === service.date || fields.date > current.lastService) {
+        const history = await this.services.where('itemId').equals(current.id).toArray()
+        const latest = history.sort((a, b) => b.date.localeCompare(a.date))[0]
+        const next = applyService({ ...current, lastService: '' }, latest)
+        // Preserve an explicitly scheduled reminder that differs from the interval-derived date.
+        const derived = applyService({ ...current, lastService: '' }, { ...service, date: current.lastService }).nextService
+        await this.items.put({ ...current, lastService: next.lastService,
+          nextService: current.nextService === derived ? next.nextService : current.nextService,
+          modified: new Date().toISOString() })
+      }
+    })
+  }
+
   async scheduleService(id: string, date: string, expected?: Item) {
     if (date && !validDate(date)) throw new Error('Enter a valid service date.')
     await this.transaction('rw', [this.items, this.meta], async () => {
@@ -565,9 +591,9 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async completeEvent(id: string, index: number, completedDate: string, completionNotes = '', correct = false, expectedDate?: string, care?: Pick<HealthRecord, 'name' | 'treatment' | 'dose' | 'doseUnit'> & Partial<Pick<HealthRecord, 'method' | 'provider' | 'meatUntil' | 'milkUntil'>>, expected?: ManualEvent, associate?: HealthRecord, documented?: { item: Item; service: Service }) {
+  async completeEvent(id: string, index: number, completedDate: string, completionNotes = '', correct = false, expectedDate?: string, care?: Pick<HealthRecord, 'name' | 'treatment' | 'dose' | 'doseUnit'> & Partial<Pick<HealthRecord, 'method' | 'provider' | 'meatUntil' | 'milkUntil'>>, expected?: ManualEvent, associate?: HealthRecord, documented?: { item: Item; service: Service }, selected?: SelectedRecipient[]) {
     const tables = [this.events, this.livestockRecords, this.items]
-    await this.transaction('rw', documented ? [...tables, this.services, this.categories, this.purchases, this.subcategories, this.meta] : tables, async () => {
+    await this.transaction('rw', documented ? [...tables, this.services, this.categories, this.purchases, this.subcategories, this.meta] : selected ? [...tables, this.meta] : tables, async () => {
       if (!validDate(completedDate) || completedDate > localDate()) throw new Error('Enter a completion date no later than today.')
       const series = await this.events.get(id)
       this.checkEventSnapshot(series, expected)
@@ -610,6 +636,10 @@ export class InventoryDatabase extends Dexie {
         const latest = await this.requireItem(documented.item)
         await this.editItem(latest, latest, documented.service)
       } else if (documented) throw new Error('This occurrence does not require a service record.')
+      if (selected && (!care || !item || associate || !current.event.documentedTreatment)) {
+        throw new Error('Choose recipients for a new documented treatment.')
+      }
+      const recipients = selected && item ? await this.treatmentRecipients(item, selected) : undefined
       const completion: OccurrenceException = { kind: 'complete', index, scheduledDate: current.scheduledDate,
         event: current.event, completedDate, completionNotes, ...(documented && { serviceId: documented.service.id }) }
       await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index), completion] })
@@ -626,6 +656,7 @@ export class InventoryDatabase extends Dexie {
         const record: HealthRecord = {
           id: existing?.id ?? recordId, occurrenceKey: key, itemId: current.event.itemId, animalName: item?.name ?? current.event.equipmentName,
           kind: 'health', date: completedDate, notes: completionNotes, modified: new Date().toISOString(),
+          ...(recipients && { recipients }),
           treatment: details.treatment, name: details.name, dose: details.dose, doseUnit: details.doseUnit,
           method: care?.method ?? (existing?.kind === 'health' ? existing.method : ''), provider: care?.provider ?? (existing?.kind === 'health' ? existing.provider : ''),
           meatUntil: care?.meatUntil ?? (existing?.kind === 'health' ? existing.meatUntil : ''), milkUntil: care?.milkUntil ?? (existing?.kind === 'health' ? existing.milkUntil : ''),
@@ -750,6 +781,10 @@ export class InventoryDatabase extends Dexie {
       if (individualCollection(current) || current.collectionId || current.origin || current.groupTransfers) {
         throw new Error('Archive individually tracked inventory to preserve its unit history.')
       }
+      if (current.type === 'Livestock' && (await this.sales.filter(sale => !!sale.batch?.members.some(member => member.itemId === current.id)).first() ||
+          await this.livestockRecords.filter(record => record.kind === 'health' && !!record.recipients?.some(row => row.itemId === current.id)).first())) {
+        throw new Error('Archive the animal to preserve its batch history.')
+      }
       if (current.type === 'Livestock' && await this.items.filter(record =>
         record.livestock?.damId === current.id || record.livestock?.sireId === current.id).first()) {
         throw new Error('Archive this animal to preserve its descendants’ ancestry.')
@@ -779,9 +814,159 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
+  private async requireBatchMembers(expected: readonly Item[], type: 'livestock' | 'equipment') {
+    if (!expected.length || expected.length > 1000 || new Set(expected.map(member => member.id)).size !== expected.length) {
+      throw new Error('Select between 1 and 1,000 distinct individuals.')
+    }
+    const members = await Promise.all(expected.map(item => this.requireItem(item)))
+    if (members.some(item => type === 'livestock'
+      ? !activeLivestock(item) || item.livestock?.tracking !== 'Individual' || item.quantity !== 1
+      : item.type === 'Livestock' || !groupMember(item) || item.archived || item.status !== 'Owned' || item.quantity !== 1)) {
+      throw new Error('Review the selection. All selected individuals must be active.')
+    }
+    return members
+  }
+
+  async sellLivestockBatch(id: string, group: Item, expected: readonly Item[], facts: {
+    date: string; buyer: string; notes: string; totalCents: number | null; allocations?: number[]
+  }) {
+    return this.transaction('rw', [this.items, this.meta, this.categories, this.sales], async () => {
+      const parent = await this.requireItem(group)
+      const members = await this.requireBatchMembers(expected, 'livestock')
+      if (!id.trim() || parent.archived || parent.type !== 'Livestock' || members.some(member => member.collectionId !== parent.id) ||
+          facts.date > localDate() || (facts.allocations && facts.allocations.length !== members.length)) {
+        throw new Error('Review the group, date and price allocations.')
+      }
+      const now = new Date().toISOString()
+      const record: Sale = {
+        id, itemId: parent.id, itemName: parent.name, itemType: 'Livestock',
+        categoryName: (await this.categories.get(parent.categoryId))?.name ?? '',
+        date: facts.date, buyer: facts.buyer, notes: facts.notes, quantity: members.length, price: null,
+        adjusted: true, created: now, modified: now,
+        batch: { totalCents: facts.totalCents, members: members.map((member, index) => ({
+          itemId: member.id, name: member.name, ...(facts.allocations && { cents: facts.allocations[index] }),
+        })) },
+      }
+      if (!validSale(record)) throw new Error('Enter a valid total and allocations that add up to the sale amount.')
+      await this.sales.add(record)
+      for (const member of members) await this.applyAnimalDelta(member, -1, 'Sold')
+      return record
+    })
+  }
+
+  async correctBatchSale(expected: Sale, facts: { date: string; totalCents: number | null; buyer: string; notes: string }) {
+    await this.transaction('rw', this.sales, async () => {
+      const current = await this.sales.get(expected.id)
+      if (!current?.batch || current.batch.voided || JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('This sale changed elsewhere.')
+      const next: Sale = { ...current, date: facts.date, buyer: facts.buyer, notes: facts.notes, batch: { ...current.batch, totalCents: facts.totalCents,
+        members: current.batch.members.map(({ itemId, name }) => ({ itemId, name })) }, modified: new Date().toISOString() }
+      if (!validSale(next) || facts.date > localDate()) throw new Error('Enter valid sale details.')
+      await this.sales.put(next)
+    })
+  }
+
+  async reverseBatchSale(expected: Sale) {
+    await this.transaction('rw', [this.items, this.sales, this.livestockRecords], async () => {
+      const sale = await this.sales.get(expected.id)
+      if (!sale?.batch || sale.batch.voided || JSON.stringify(sale) !== JSON.stringify(expected)) {
+        throw new Error('This batch sale changed elsewhere.')
+      }
+      const members = await this.items.bulkGet(sale.batch.members.map(member => member.itemId))
+      await this.checkBatchReversal(members, 'Sold', sale.date, sale.id)
+      for (const member of members) await this.applyAnimalDelta(member, 1, 'Sold')
+      await this.sales.put({ ...sale, adjusted: false, batch: { ...sale.batch, voided: true }, modified: new Date().toISOString() })
+    })
+  }
+
+  private async checkBatchReversal(items: (Item | undefined)[], status: LifeStatus, date: string, operation: string) {
+    const ids = new Set(items.map(item => item?.id))
+    if (items.some(item => !item || item.archived || item.status === 'Not Applicable' || item.quantity !== 0 || item.livestock?.lifeStatus !== status) ||
+        await this.livestockRecords.filter(record => record.kind === 'movement' && record.itemId !== null &&
+          ids.has(record.itemId) && record.adjusted && record.batchId !== operation && record.date >= date).first() ||
+        await this.sales.filter(record => record.id !== operation && record.adjusted && record.date >= date &&
+          (ids.has(record.itemId ?? undefined) || !!record.batch?.members.some(member => ids.has(member.itemId)))).first()) {
+      throw new Error('Later stock or lifecycle changes prevent reversing this batch.')
+    }
+  }
+
+  async departLivestockBatch(id: string, expected: readonly Item[], movement: BatchDeparture, date: string, notes: string) {
+    await this.transaction('rw', [this.items, this.meta, this.livestockRecords], async () => {
+      const animals = await this.requireBatchMembers(expected, 'livestock')
+      if (!id.trim() || !batchDepartures.includes(movement) || !validDate(date) || date > localDate()) {
+        throw new Error('Enter a valid departure type and date.')
+      }
+      const modified = new Date().toISOString()
+      const rows: MovementRecord[] = animals.map(animal => ({ id: id + ':' + animal.id, batchId: id,
+        itemId: animal.id, animalName: animal.name, date, notes, modified,
+        kind: 'movement', movement, quantity: 1, tracking: 'Individual', adjusted: true }))
+      if (await this.livestockRecords.filter(row => row.kind === 'movement' && row.batchId === id).first()) {
+        throw new Error('This batch was already recorded.')
+      }
+      await this.livestockRecords.bulkAdd(rows)
+      for (const animal of animals) await this.applyAnimalDelta(animal, -1, departureStatus(movement))
+    })
+  }
+
+  async reverseBatchDeparture(expected: MovementRecord) {
+    await this.transaction('rw', [this.items, this.livestockRecords, this.sales], async () => {
+      const id = expected.batchId
+      const current = await this.livestockRecords.get(expected.id)
+      if (!id || JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('This departure changed elsewhere.')
+      const records = (await this.livestockRecords.filter(row => row.kind === 'movement' && row.batchId === id).toArray()) as MovementRecord[]
+      if (!records.length || records.some(row => !row.adjusted || row.movement !== expected.movement || row.date !== expected.date || !row.itemId)) {
+        throw new Error('This batch is already reversed or inconsistent.')
+      }
+      const members = await this.items.bulkGet(records.map(row => row.itemId!))
+      const status = departureStatus(expected.movement)
+      await this.checkBatchReversal(members, status, expected.date, id)
+      for (const member of members) await this.applyAnimalDelta(member, 1, status)
+      await this.livestockRecords.bulkPut(records.map(row => ({ ...row, adjusted: false, modified: new Date().toISOString() })))
+    })
+  }
+
+  private async treatmentRecipients(group: Item, selection: readonly SelectedRecipient[]) {
+    const members = await this.requireBatchMembers(selection.map(row => row.item), 'livestock')
+    if (group.archived || !individualCollection(group) || members.some(item => item.collectionId !== group.id)) {
+      throw new Error('All recipients must be active members of the selected group.')
+    }
+    return members.map((item, index) => ({ itemId: item.id, name: item.name,
+      dose: selection[index].dose, doseUnit: selection[index].doseUnit, notes: selection[index].notes }))
+  }
+
+  async equipmentBatch(id: string, expected: readonly Item[], action: 'Location' | 'Condition' | 'Disposal' | 'Service' | 'Acquisition',
+    facts: { date: string; value: string; notes: string; cost: number | null }) {
+    await this.transaction('rw', [this.items, this.meta, this.services, this.categories, this.purchases, this.subcategories], async () => {
+      const members = await this.requireBatchMembers(expected, 'equipment')
+      if (!['Location', 'Condition', 'Disposal', 'Service', 'Acquisition'].includes(action) || !validDate(facts.date) || facts.date > localDate()) throw new Error('Enter a valid historical date.')
+      for (const member of members) {
+        if (action === 'Service') await this.editItem(member, member, {
+          id: id + ':' + member.id, itemId: member.id, date: facts.date, notes: facts.notes, cost: facts.cost, hours: null,
+        })
+        else if (action === 'Acquisition') await this.items.update(member.id, { acquiredOn: facts.date, modified: new Date().toISOString() })
+        else if (action === 'Disposal') await this.updateItemFields(member.id, { quantity: 0, status: 'Needed',
+          stockAdjustments: [...(member.stockAdjustments ?? []), { id: id + ':' + member.id,
+            at: facts.date + 'T12:00:00.000Z', before: 1, after: 0, reason: 'Disposal' }] })
+        else await this.items.put({ ...member, ...(action === 'Location' ? { location: facts.value } : { condition: facts.value }), modified: new Date().toISOString() })
+      }
+    })
+  }
+
+  async recordBatchTreatment(group: Item, record: HealthRecord, selection: readonly SelectedRecipient[]) {
+    await this.transaction('rw', [this.items, this.meta, this.livestockRecords], async () => {
+      const parent = await this.requireItem(group)
+      const recipients = await this.treatmentRecipients(parent, selection)
+      const entry = { ...record, itemId: parent.id, animalName: parent.name, recipients }
+      if (!validLivestockRecord(entry) || !entry.name.trim() || entry.date > localDate() || entry.occurrenceKey || entry.followUp) {
+        throw new Error('Enter valid treatment details.')
+      }
+      await this.livestockRecords.add(entry)
+    })
+  }
+
   async saveSale(id: string, fields: SaleFields, expectedModified?: string) {
     return this.transaction('rw', [this.items, this.categories, this.sales], async () => {
       const existing = await this.sales.get(id)
+      if (existing?.batch) throw new Error('Use the batch sale reversal workflow.')
       if (existing?.modified !== expectedModified) throw new Error('This sale changed. Reopen it before saving.')
       if (existing && existing.itemId !== fields.itemId) throw new Error('The associated inventory item cannot be changed.')
       const item = fields.itemId ? await this.items.get(fields.itemId) : undefined
@@ -808,6 +993,7 @@ export class InventoryDatabase extends Dexie {
   async removeSale(record: Sale, reverse: boolean) {
     await this.transaction('rw', [this.items, this.sales], async () => {
       const current = await this.sales.get(record.id)
+      if (current?.batch) throw new Error('Use the batch sale reversal workflow.')
       if (current?.modified !== record.modified) throw new Error('This sale changed. Reopen it before deleting.')
       if (reverse && current.adjusted) {
         const item = current.itemId ? await this.items.get(current.itemId) : undefined
@@ -864,6 +1050,16 @@ export class InventoryDatabase extends Dexie {
   async saveLivestockRecord(record: LivestockRecord, expectedModified?: string, birth: BirthDestination = { kind: 'none' }) {
     await this.transaction('rw', [this.livestockRecords, this.items, this.categories, this.events, this.subcategories], async () => {
       const previous = await this.livestockRecords.get(record.id)
+      if ((previous?.kind === 'movement' && previous.batchId) || (record.kind === 'movement' && record.batchId)) {
+        throw new Error('Correct this departure through its batch reversal.')
+      }
+      if (previous?.kind === 'health' && previous.recipients && record.kind === 'health') {
+        if (record.recipients && (record.recipients.length !== previous.recipients.length ||
+            record.recipients.some((row, index) => row.itemId !== previous.recipients![index].itemId))) {
+          throw new Error('Treatment corrections must preserve the recorded recipients.')
+        }
+        record = { ...record, recipients: record.recipients ?? previous.recipients }
+      }
       if (previous?.modified !== expectedModified || (previous && (record.kind !== previous.kind || record.itemId !== previous.itemId))) {
         throw new Error('This record changed. Reopen it before saving.')
       }
@@ -993,6 +1189,7 @@ export class InventoryDatabase extends Dexie {
     await this.transaction('rw', [this.items, this.livestockRecords, this.events], async () => {
       const current = await this.livestockRecords.get(record.id)
       if (!current || current.modified !== record.modified) throw new Error('This record changed. Reopen it before deleting.')
+      if (current.kind === 'movement' && current.batchId) throw new Error('Reverse the batch to correct this departure.')
       if (current.kind === 'movement' && current.adjusted && reverse) {
         const item = current.itemId ? await this.items.get(current.itemId) : undefined
         if (item?.livestock?.tracking !== current.tracking) throw new Error('Restore the original tracking method before reversing this change.')

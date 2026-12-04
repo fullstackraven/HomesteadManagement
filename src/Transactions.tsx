@@ -42,7 +42,7 @@ export function Transactions({ focus }: { focus?: TransactionFocus }) {
   const years = [...new Set([...[...data.purchases, ...data.sales].map(record => record.date.slice(0, 4)), period]
     .filter(value => /^\d{4}$/.test(value) && value < year))].sort().reverse()
   const { purchases: filtered, sales, planned, actual, estimate, revenue, net, incomplete } = finance(data, period, today)
-  const visibleSales = sales.filter(record => (!linked || record.itemId === linked) &&
+  const visibleSales = sales.filter(record => (!linked || (record.itemId === linked || record.batch?.members.some(member => member.itemId === linked))) &&
     [record.itemName, record.categoryName, record.buyer].join(' ').toLowerCase().includes(saleQuery.trim().toLowerCase()))
   const visibleHistory = linked ? filtered.filter(record => record.itemId === linked) : filtered
   const categories = new Map(data.categories.map(category => [category.id, category.name]))

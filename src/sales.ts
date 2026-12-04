@@ -13,6 +13,7 @@ export type Sale = {
   buyer: string
   notes: string
   adjusted: boolean
+  batch?: { totalCents: number | null; members: { itemId: string; name: string; cents?: number }[]; voided?: true }
   stockTracking?: 'Individual' | 'Group'
   created: string
   modified: string
@@ -20,7 +21,10 @@ export type Sale = {
 
 export type SaleFields = Pick<Sale, 'itemId' | 'itemName' | 'itemType' | 'date' | 'quantity' | 'price' | 'buyer' | 'notes' | 'adjusted'>
 
-export const saleCents = (record: Sale) => extendedCents(record.price, record.quantity)
+export const saleCents = (record: Sale) => record.batch
+  ? record.batch.voided ? 0n : record.batch.totalCents === null ? null : BigInt(record.batch.totalCents)
+  : extendedCents(record.price, record.quantity)
+export const saleIncludes = (record: Sale, id: string) => record.itemId === id || !!record.batch?.members.some(member => member.itemId === id)
 
 export function finance(data: Data, period: string, today: string) {
   const purchases = data.purchases.filter(record => matchesPurchasePeriod(record.date, period, today))

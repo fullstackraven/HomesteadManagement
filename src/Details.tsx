@@ -4,6 +4,7 @@ import { LivestockDetails, LivestockFields } from './LivestockDetails'
 import { livestockDefaults, livestockParent } from './livestock'
 import { GroupWorkspace, MemberManagement } from './GroupWorkspace'
 import { InventoryTracking } from './InventoryTracking'
+import { ServiceCorrection } from './ServiceCorrection'
 import { ItemTypeField } from './ItemTypeField'
 import { useEffect, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
@@ -21,6 +22,7 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
   const [defaultLivestockCategory, setDefaultLivestockCategory] = useState(item.type === 'Livestock' && !data.categories.some(category => category.id === item.categoryId && livestockParent(category)))
   const [newSubcategory, setNewSubcategory] = useState<string>()
   const [service, setService] = useState<Service | null>(null)
+  const [correctingService, correctService] = useState<Service | null>(null)
   const [busy, setBusy] = useState(false)
   const [groupOpen, showGroup] = useState(false)
   const [trackingEditing, setTrackingEditing] = useState(false)
@@ -78,6 +80,7 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
     } finally { setBusy(false) }
   }
   if (groupOpen) return <GroupWorkspace item={item} back={() => showGroup(false)} />
+  if (correctingService) return <ServiceCorrection item={baseline} record={correctingService} close={() => correctService(null)} />
   const management = data.items.find(record => record.id === item.collectionId)
   const origin = data.items.find(record => record.id === item.origin?.groupId)
   const related = item.collectionId || item.origin || item.groupTransfers
@@ -185,7 +188,10 @@ export function Details({ item, close, replace, recordFocus }: { item: Item; clo
         <button type="button" className="secondary" onClick={() => setService(null)}>Remove pending service entry</button></fieldset> :
           <button type="button" className="secondary" onClick={() => setService({ id: crypto.randomUUID(), itemId: item.id, date: localDate(), notes: '', cost: null, hours: null })}>Mark maintenance completed</button>}
         <h3>Service history</h3>{history.length ? <ul className="plain-list">{history.map(record => <li key={record.id}><strong>{record.date}</strong>
-          <div className="muted">{[record.cost === null ? '' : money(record.cost), record.hours === null ? '' : record.hours + ' hours', record.notes].filter(Boolean).join(' · ')}</div></li>)}</ul> : <Empty>No service records yet.</Empty>}
+          <div className="muted">{[record.cost === null ? '' : money(record.cost), record.hours === null ? '' : record.hours + ' hours', record.notes].filter(Boolean).join(' · ')}</div>
+          <button type="button" className="text-button" onClick={() => { if (allowDiscard()) {
+            setDraft(baseline); setService(null); setNewSubcategory(undefined); correctService(record)
+          } }}>Correct service record</button></li>)}</ul> : <Empty>No service records yet.</Empty>}
       </section>}
       <div className="actions"><button className="primary" disabled={busy}>Save changes</button><button type="button" className="secondary" onClick={leave}>Cancel</button></div>
     </form>

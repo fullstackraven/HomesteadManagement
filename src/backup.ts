@@ -1,3 +1,4 @@
+import { batchDepartures } from './batchLifecycle'
 import { defaultPlanner } from './seasonal/model'
 import { validPlanner, validSeasonYear } from './seasonal/state'
 import { acquisitions, healthTypes, intendedPurposes, lifeStatuses, livestockDefaults, validAncestry, movements, pregnancyStatuses, sexes, weightUnits, type LivestockRecord } from './livestock'
@@ -8,7 +9,7 @@ import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 15
+const schemaVersion = 16
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -111,7 +112,22 @@ export function validSale(value: unknown): value is Sale {
   return object(value) && text(value.id) && (value.itemId === null || text(value.itemId)) &&
     text(value.itemName) && string(value.categoryName) && string(value.itemType) && validDate(value.date) &&
     boundedInteger(value.quantity, 1, MAX_PURCHASE_VALUE) && amount(value.price) && string(value.buyer) &&
+    (value.batch === undefined || (validSaleBatch(value.batch, value.quantity, value.price, value.itemType) &&
+      (!object(value.batch) || value.batch.voided !== true || value.adjusted === false))) &&
     string(value.notes) && typeof value.adjusted === 'boolean' && (value.stockTracking === undefined || members(['Individual', 'Group'], value.stockTracking)) && iso(value.created) && iso(value.modified)
+}
+
+function validSaleBatch(value: unknown, quantity: unknown, price: unknown, type: unknown) {
+  if (!object(value) || type !== 'Livestock' || price !== null ||
+      (value.voided !== undefined && value.voided !== true) ||
+      (value.totalCents !== null && !boundedInteger(value.totalCents, 0, MAX_PURCHASE_VALUE * 100)) ||
+      !Array.isArray(value.members) || value.members.length !== quantity || value.members.length > 1000 ||
+      !value.members.every(member => object(member) && text(member.itemId) && text(member.name) &&
+        (member.cents === undefined || boundedInteger(member.cents, 0, MAX_PURCHASE_VALUE * 100))) ||
+      !unique(value.members.map(member => member.itemId))) return false
+  const allocated = value.members.filter(member => member.cents !== undefined)
+  return !allocated.length || (allocated.length === value.members.length &&
+    allocated.reduce((sum, member) => sum + member.cents, 0) === value.totalCents)
 }
 
 const optionalDate = (value: unknown) => value === '' || validDate(value)
@@ -129,6 +145,9 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
     case 'health': return members(healthTypes, value.treatment) &&
       ['name', 'dose', 'doseUnit', 'method', 'provider'].every(key => string(value[key])) &&
       ['meatUntil', 'milkUntil', 'followUp'].every(key => optionalDate(value[key])) &&
+      (value.recipients === undefined || (Array.isArray(value.recipients) && value.recipients.length > 0 && value.recipients.length <= 1000 &&
+        value.recipients.every(row => object(row) && text(row.itemId) && text(row.name) && string(row.dose) &&
+          string(row.doseUnit) && string(row.notes)) && unique(value.recipients.map(row => row.itemId)))) &&
       (value.occurrenceKey === undefined || text(value.occurrenceKey)) &&
       (value.additionalAnimals === undefined || (Array.isArray(value.additionalAnimals) && value.additionalAnimals.every(link =>
         object(link) && (link.itemId === null || text(link.itemId)) && text(link.name))))
@@ -138,6 +157,8 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
       (value.born === null || value.surviving === null || Number(value.surviving) <= Number(value.born))
     case 'weight': return value.weight !== null && amount(value.weight) && Number(value.weight) > 0 && members(weightUnits, value.unit)
     case 'movement': return members(movements, value.movement) && boundedInteger(value.quantity, 1, MAX_PURCHASE_VALUE) &&
+      (value.batchId === undefined || (text(value.batchId) && value.itemId !== null && value.quantity === 1 &&
+        value.tracking === 'Individual' && members(batchDepartures, value.movement))) &&
       typeof value.adjusted === 'boolean' && (value.tracking === undefined || members(['Individual', 'Group'], value.tracking))
     default: return false
   }
@@ -145,7 +166,7 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
 
 export function parseBackup(source: string, report?: (repairs: number) => void): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt, sportsCatalogApplied } = data
   if (sportsCatalogApplied !== undefined && typeof sportsCatalogApplied !== 'boolean') throw new Error('Invalid catalog reconciliation state.')
   const prefs = object(data.prefs) ? {
@@ -239,9 +260,17 @@ export function parseBackup(source: string, report?: (repairs: number) => void):
   if (!validAncestry(inventoryById, items)) throw new Error('The backup contains invalid livestock ancestry references.')
   const itemIds = new Set(items.map(item => item.id))
   const validLink = (id: unknown) => id === null || (string(id) && itemIds.has(id))
+  const individualAnimal = (id: string) => {
+    const animal = inventoryById.get(id)
+    return animal?.type === 'Livestock' && animal.livestock?.tracking === 'Individual'
+  }
+  if (livestockRecords.some(record => record.kind === 'health' && record.recipients?.some(row => !individualAnimal(row.itemId))) ||
+      sales.some(sale => sale.batch?.members.some(row => !individualAnimal(row.itemId)))) {
+    throw new Error('Batch recipients must reference individual livestock records.')
+  }
   if (!livestockRecords.every(record => validLink(record.itemId) && (record.kind !== 'breeding' || validLink(record.partnerId)) &&
-      (record.kind !== 'health' || (record.additionalAnimals ?? []).every(link => validLink(link.itemId)))) ||
-      !unique(livestockRecords.map(record => record.id)) || !events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || !exception.event || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) || !sales.every(s => validLink(s.itemId)) || !unique(sales.map(s => s.id)) ||
+      (record.kind !== 'health' || [...(record.additionalAnimals ?? []), ...(record.recipients ?? [])].every(link => validLink(link.itemId)))) ||
+      !unique(livestockRecords.map(record => record.id)) || !events.every(event => validLink(event.itemId) && event.exceptions.every(exception => !('event' in exception) || !exception.event || validLink(exception.event.itemId))) || !purchases.every(p => validLink(p.itemId)) || !sales.every(s => validLink(s.itemId) && (s.batch?.members ?? []).every(member => validLink(member.itemId))) || !unique(sales.map(s => s.id)) ||
       !unique(events.map(event => event.id)) || !unique(purchases.map(p => p.id)) || categoryIds.size !== categories.length || itemIds.size !== items.length ||
       !items.every(item => categoryIds.has(item.categoryId)) ||
       !services.every(s => object(s) && text(s.id) && validLink(s.itemId) && (s.itemId !== null || text(s.equipmentName)) && validDate(s.date) && string(s.notes) && amount(s.cost) && amount(s.hours)) ||
@@ -352,8 +381,8 @@ export function plannedCsv(items: Item[], data: Data) {
 }
 
 export function salesCsv(records: Sale[]) {
-  const headings = ['Date', 'Item', 'Category', 'Item type', 'Quantity', 'Unit price', 'Total proceeds', 'Buyer', 'Notes', 'Adjusted inventory']
+  const headings = ['Date', 'Item', 'Category', 'Item type', 'Quantity', 'Unit price', 'Total proceeds', 'Buyer', 'Notes', 'Adjusted inventory', 'Batch members', 'Reversed']
   const rows = records.map(record => [record.date, record.itemName, record.categoryName, record.itemType, record.quantity,
-    record.price, decimalCents(saleCents(record)), record.buyer, record.notes, record.adjusted ? 'Yes' : 'No'])
+    record.price, decimalCents(saleCents(record)), record.buyer, record.notes, record.adjusted ? 'Yes' : 'No', record.batch?.members.map(member => member.name).join('; '), record.batch?.voided ? 'Yes' : 'No'])
   return [headings, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')
 }

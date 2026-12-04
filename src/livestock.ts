@@ -1,3 +1,4 @@
+import type { Recipient } from './batchLifecycle'
 import type { Category, Item } from './model'
 
 export const species = ['Sheep', 'Pig', 'Chicken', 'Turkey', 'Cattle', 'Goat', 'Duck', 'Goose', 'Rabbit', 'Other'] as const
@@ -44,6 +45,7 @@ type AnimalRecord = {
 export type HealthRecord = AnimalRecord & {
   kind: 'health'; treatment: typeof healthTypes[number]; name: string; dose: string; doseUnit: string
   method: string; provider: string; meatUntil: string; milkUntil: string; followUp: string
+  recipients?: Recipient[]
   occurrenceKey?: string
   additionalAnimals?: { itemId: string | null; name: string }[]
 }
@@ -54,6 +56,7 @@ export type BreedingRecord = AnimalRecord & {
 export type WeightRecord = AnimalRecord & { kind: 'weight'; weight: number; unit: typeof weightUnits[number] }
 export type MovementRecord = AnimalRecord & {
   kind: 'movement'; movement: typeof movements[number]; quantity: number; adjusted: boolean
+  batchId?: string
   tracking?: LivestockProfile['tracking']
 }
 export type LivestockRecord = HealthRecord | BreedingRecord | WeightRecord | MovementRecord

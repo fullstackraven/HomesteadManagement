@@ -50,15 +50,15 @@ export function LivestockDetails({ item, focus }: { item: Item; focus?: string }
   const focused = data.livestockRecords.find(value => value.id === focus)
   const [editing, edit] = useState<{ kind: LivestockRecord['kind']; record?: LivestockRecord } | undefined>(
     focused ? { kind: focused.kind, record: focused } : undefined)
-  const records = data.livestockRecords.filter(record => record.itemId === item.id || (record.kind === 'health' && record.additionalAnimals?.some(link => link.itemId === item.id)))
+  const records = data.livestockRecords.filter(record => record.itemId === item.id || (record.kind === 'health' && record.recipients?.some(row => row.itemId === item.id)) || (record.kind === 'health' && record.additionalAnimals?.some(link => link.itemId === item.id)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.modified.localeCompare(a.modified))
   const weight = records.find(record => record.kind === 'weight')
   const financial = [
     ...data.purchases.filter(record => record.itemId === item.id).map(record => ({
       id: record.id, date: record.date, label: 'Purchase', amount: actualCents(record), quantity: record.quantity,
     })),
-    ...data.sales.filter(record => record.itemId === item.id).map(record => ({
-      id: record.id, date: record.date, label: 'Sale', amount: saleCents(record), quantity: record.quantity,
+    ...data.sales.filter(record => record.itemId === item.id || record.batch?.members.some(member => member.itemId === item.id)).map(record => ({
+      id: record.id, date: record.date, label: record.batch ? 'Batch sale total' : 'Sale', amount: saleCents(record), quantity: record.quantity,
     })),
   ].sort((a, b) => b.date.localeCompare(a.date))
   const livestock = item.livestock!
@@ -85,6 +85,9 @@ export function LivestockDetails({ item, focus }: { item: Item; focus?: string }
           <button className="text-button" onClick={() => edit({ kind: key, record })}>
             {record.kind === 'weight' ? record.weight + ' ' + record.unit : livestockTitle(record)} · {dateLabel(record.date, { dateStyle: 'medium' })}
           </button>
+          {record.kind === 'movement' && record.batchId && record.adjusted && <button className="secondary" onClick={() => {
+            if (confirm('Reverse every departure in this batch?')) void run(() => db.reverseBatchDeparture(record), 'Departure batch reversed.')
+          }}>Reverse departure batch</button>}
           {record.kind === 'movement' && <small className="muted">{record.quantity} · {record.adjusted ? 'Inventory adjusted' : 'History only'}</small>}
           {record.kind === 'breeding' && record.expected && !record.delivered && <small className="muted">Expected {dateLabel(record.expected, { dateStyle: 'medium' })}</small>}
         </li>)}</ul>
@@ -120,6 +123,8 @@ function AnimalRecordForm({ item, kind, record, close }: {
   const [search, setSearch] = useState('')
   const [birth, setBirth] = useState<BirthDestination['kind']>('none')
   const draft = useFormDraft(JSON.stringify(additional), busy)
+  const [recipientDraft, setRecipientDraft] = useState(record?.kind === 'health' ? record.recipients : undefined)
+  const ownRecipient = record?.kind === 'health' ? record.recipients?.find(row => row.itemId === item.id) : undefined
   const health = record?.kind === 'health' ? record : undefined
   const breeding = record?.kind === 'breeding' ? record : undefined
   const weight = record?.kind === 'weight' ? record : undefined
@@ -151,7 +156,7 @@ function AnimalRecordForm({ item, kind, record, close }: {
     let next: LivestockRecord
     if (kind === 'health') next = { ...base, kind, treatment: text('treatment') as HealthRecord['treatment'],
       name: text('treatmentName'), dose: text('dose'), doseUnit: text('doseUnit'), method: text('method'), provider: text('provider'),
-      meatUntil: text('meatUntil'), milkUntil: text('milkUntil'), followUp: text('followUp'), occurrenceKey: health?.occurrenceKey, additionalAnimals: additional }
+      meatUntil: text('meatUntil'), milkUntil: text('milkUntil'), followUp: text('followUp'), occurrenceKey: health?.occurrenceKey, recipients: recipientDraft, additionalAnimals: additional }
     else if (kind === 'weight') next = { ...base, kind, weight: Number(text('weight')), unit: text('unit') as 'lb' | 'kg' }
     else if (kind === 'movement') next = { ...base, kind, movement: text('movement') as typeof movements[number],
       quantity: Number(text('quantity')), adjusted: fields.has('adjusted') }
@@ -165,6 +170,13 @@ function AnimalRecordForm({ item, kind, record, close }: {
     if (await run(() => db.saveLivestockRecord(next, record?.modified, destination), 'Livestock record saved.')) { draft.commit(); close() }
     else setBusy(false)
   }}>
+    {recipientDraft && <details><summary>Recorded recipients</summary><ul className="plain-list">{recipientDraft.map((row, index) =>
+      <li key={row.itemId}>{row.name}
+        {(['dose', 'doseUnit', 'notes'] as const).map(key => <Field key={key} label={row.name + ' ' + key}>
+          <input value={row[key]} onChange={event => setRecipientDraft(recipientDraft.map((recipient, at) => at === index ? { ...recipient, [key]: event.target.value } : recipient))} />
+        </Field>)}
+      </li>)}</ul></details>}
+    {ownRecipient && <p>This animal received {ownRecipient.dose || 'an unknown amount'} {ownRecipient.doseUnit}.</p>}
     <h3>{record ? 'Edit' : 'Add'} {kinds[kind].toLowerCase()} record</h3>
     <Field label={kind === 'breeding' ? 'Breeding date' : 'Record date'}><input name="date" type="date" required max={localDate()} defaultValue={record?.date ?? localDate()} /></Field>
     <div className="form-grid">
