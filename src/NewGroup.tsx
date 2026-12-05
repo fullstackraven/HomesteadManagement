@@ -6,7 +6,7 @@ import { useInventory } from './context'
 import { MemberNames } from './MemberNames'
 import { numberedNames, suggestedMemberName } from './inventoryGroups'
 import { livestockDefaults, livestockParent } from './livestock'
-import { itemTypes, localDate, newItem, originKinds, type GroupOrigin, type ItemType } from './model'
+import { itemTypes, localDate, newItem, originKinds, type GroupOrigin, type Item, type ItemType } from './model'
 import { db } from './storage'
 import { allowDiscard, useFormDraft } from './unsaved'
 import { Field } from './ui'
@@ -50,12 +50,18 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
       }
       setBusy(true)
       try {
-        if (await run(() => db.createInventoryGroup({ group, members: names.map((name, index) => ({ name: overrides[index] ?? name, id: crypto.randomUUID() })), birth: text('birth'), acquired: text('acquired'),
-          origin: text('origin') ? { groupId: id, kind: text('origin') as GroupOrigin['kind'] } : undefined }, individual, category === newLivestockCategory), 'Group created.')) {
+        let saved: Item | undefined
+        const success = await run(async () => {
+          saved = await db.createInventoryGroup({
+            group, members: names.map((name, index) => ({ name: overrides[index] ?? name, id: crypto.randomUUID() })),
+            birth: text('birth'), acquired: text('acquired'),
+            origin: text('origin') ? { groupId: id, kind: text('origin') as GroupOrigin['kind'] } : undefined,
+          }, individual, category === newLivestockCategory)
+        }, 'Group created.')
+        if (success && saved) {
           draft.commit()
-          const saved = (await db.read()).items.find(row => row.id === id)
           close()
-          if (saved) openItem(saved)
+          openItem(saved)
         }
       } finally { setBusy(false) }
     }}>

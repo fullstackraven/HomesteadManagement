@@ -418,7 +418,7 @@ export class InventoryDatabase extends Dexie {
   }
 
   async createInventoryGroup(batch: UnitBatch, individual: boolean, useLivestockCategory = false) {
-    await this.transaction('rw', [this.items, this.meta, this.categories, this.subcategories, this.services, this.purchases], async () => {
+    return this.transaction('rw', [this.items, this.meta, this.categories, this.subcategories, this.services, this.purchases], async () => {
       const { group } = batch
       if (group.catalog || group.archived || group.trackingMode || groupMember(group) ||
           (group.type === 'Livestock' && group.livestock?.tracking !== 'Group')) throw new Error('Choose a new inventory group.')
@@ -427,14 +427,16 @@ export class InventoryDatabase extends Dexie {
       await this.createItem(initial, undefined, useLivestockCategory)
       const saved = (await this.items.get(group.id))!
       if (!individual) {
-        if (saved.type !== 'Livestock') await this.updateItemFields(saved.id, { trackingMode: 'Quantity' })
-        return
+        if (saved.type === 'Livestock') return saved
+        await this.updateItemFields(saved.id, { trackingMode: 'Quantity' })
+        return (await this.items.get(saved.id))!
       }
       if (!batch.members.length) throw new Error('Enter at least one member.')
       const container = { ...saved, trackingMode: 'Individual' as const, quantity: null }
       if (!validItem(container)) throw new Error('Check the group details.')
       await this.items.put(container)
       await this.writeUnitBatch({ ...batch, group: container })
+      return container
     })
   }
 
