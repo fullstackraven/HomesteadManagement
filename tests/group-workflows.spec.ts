@@ -76,6 +76,8 @@ test('manages twelve piglets, preserves lifecycle history and restores their ide
   await page.getByLabel('Name for Keeper 12').fill('Keeper Two')
   await page.getByLabel('Name for Piglet 11').fill('Keeper One')
   await button('Save names').click()
+  await expect(button('Keeper Two')).toBeVisible()
+  await expect(button('Save names')).toHaveCount(0)
   await button('Edit').click()
   await page.getByLabel('Group name', { exact: true }).fill('Spring Litter 2027 – Kunekune')
   await page.getByLabel('Location', { exact: true }).fill('North pasture')

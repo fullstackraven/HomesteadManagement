@@ -106,8 +106,8 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
             {editable && <button className="text-button" onClick={() => adjustStock('count')}>Adjust quantity</button>}
             {item.location && <div className="line quantity-location"><strong>Location</strong><span>{item.location}</span></div>}
           </div>
-    {panel === 'stock' && (item.livestock ? <GroupDetails item={item} countOnly close={closePanel} /> :
-      <div className="overview-card"><TrackingEditor item={item} editor="stock" initialOperation={stockOperation} close={closePanel} /></div>)}
+          {panel === 'stock' && (item.livestock ? <GroupDetails item={item} countOnly close={closePanel} /> :
+            <div className="overview-card"><TrackingEditor item={item} editor="stock" initialOperation={stockOperation} close={closePanel} /></div>)}
           {!!item.stockAdjustments?.length && <details className="overview-card quantity-history"><DisclosureSummary>Quantity history</DisclosureSummary><ul className="plain-list">
             {[...item.stockAdjustments].reverse().map(row => <li key={row.id}>{row.reason} · {row.before ?? 'Unknown'} → {row.after}</li>)}
           </ul></details>}
@@ -118,7 +118,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
         {!converted && editable && item.type !== 'Livestock' && item.quantity === null && item.status !== 'Owned' &&
           <button className="text-button" onClick={() => void run(() => db.enableEmptyEquipmentGroup(item), 'Equipment group enabled.')}>Track individually</button>}
         {!converted && (item.quantity === null || item.quantity > 100) && <p className="muted">Individual tracking requires a recorded count of up to 100.</p>}
-    {panel === 'convert' && <section className="group-inline"><h2>Track individually</h2><BatchEditor item={item} convert close={closePanel} /></section>}
+        {panel === 'convert' && <section className="group-inline"><h2>Track individually</h2><BatchEditor item={item} convert close={closePanel} /></section>}
         {converted && <>
           <div className="title-line members-heading"><h2>Members</h2><div className="actions">
             {editable && <button className="primary member-add" aria-label="Add members" disabled={busy} onClick={() => { if (allowDiscard()) { setSelecting(false); setSelection([]); showHistory(false); setPanel(panel === 'batch' || panel === 'existing' ? undefined : 'batch') } }}><Plus size={18} aria-hidden="true" /></button>}
@@ -201,8 +201,8 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
             <button onClick={() => openTransactions({ mode: 'history', itemId: item.id })}>Purchases</button>
             <button onClick={() => openTransactions({ mode: 'sales', itemId: item.id })}>Sales</button>
           </div>
-    {panel === 'schedule' && <EventForm date={localDate()} animal={item.livestock ? item : undefined}
-      initial={item.livestock ? undefined : { itemId: item.id, type: item.type === 'Equipment & assets' ? 'Maintenance' : 'Other' }} close={closePanel} />}
+          {panel === 'schedule' && <EventForm date={localDate()} animal={item.livestock ? item : undefined}
+            initial={item.livestock ? undefined : { itemId: item.id, type: item.type === 'Equipment & assets' ? 'Maintenance' : 'Other' }} close={closePanel} />}
           {item.livestock && <LivestockDetails item={item} focus={recordFocus} group showEntry={panel === 'record'} />}
           {panel === 'record' && item.type === 'Equipment & assets' && <GroupService item={item} close={closePanel} />}
           {!!groupServices.length && <details><DisclosureSummary>Service history · {groupServices.length}</DisclosureSummary>
