@@ -44,7 +44,7 @@ export function LivestockFields({ value, change, current, fixedTracking }: {
 
 const kinds = { health: 'Health', breeding: 'Breeding', weight: 'Weight', movement: 'Life-cycle' } as const
 
-export function LivestockDetails({ item, focus }: { item: Item; focus?: string }) {
+export function LivestockDetails({ item, focus, group = false, showEntry = false }: { item: Item; focus?: string; group?: boolean; showEntry?: boolean }) {
   const { data, run, openTransactions } = useInventory()
   const [scheduling, setScheduling] = useState(false)
   const [kind, setKind] = useState<LivestockRecord['kind']>('health')
@@ -65,16 +65,16 @@ export function LivestockDetails({ item, focus }: { item: Item; focus?: string }
   const livestock = item.livestock!
   const pending = data.events.filter(event => event.itemId === item.id && event.type === 'Livestock care' && event.cutoff !== 0)
   const showBreeding = livestock.sex !== 'Male' || records.some(record => record.kind === 'breeding')
-  return <section className="panel">
-    <h2>Livestock records</h2>
-    <p className="muted">{[livestock.species, livestock.breed, livestock.sex, livestock.lifeStatus].filter(Boolean).join(' · ')}</p>
+  return <section className={group ? undefined : "panel"}>
+    {!group && <h2>Livestock records</h2>}
+    {!group && <p className="muted">{[livestock.species, livestock.breed, livestock.sex, livestock.lifeStatus].filter(Boolean).join(' · ')}</p>}
     {weight?.kind === 'weight' && <p><strong>{weight.weight} {weight.unit}</strong> · {dateLabel(weight.date, { dateStyle: 'medium' })}</p>}
-    {!editing && <div className="actions">
+    {!editing && (!group || showEntry) && <div className="actions">
       <Field label="Record type"><select value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
         {Object.entries(kinds).filter(([key]) => showBreeding || key !== 'breeding').map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></Field>
       <button className="secondary" onClick={() => edit({ kind })}>Add record</button>
-      {!item.archived && livestock.lifeStatus === 'Active' && <button className="secondary" onClick={() => setScheduling(true)}>Schedule care</button>}
+      {!group && !item.archived && livestock.lifeStatus === 'Active' && <button className="secondary" onClick={() => setScheduling(true)}>Schedule care</button>}
     </div>}
     {scheduling && <EventForm date={localDate()} animal={item} close={() => setScheduling(false)} />}
     {editing && <AnimalRecordForm key={editing.record?.id ?? editing.kind} item={item} kind={editing.kind} record={editing.record} close={() => edit(undefined)} />}

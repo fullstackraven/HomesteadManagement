@@ -1,3 +1,4 @@
+import { managedGroup } from './model'
 import { InventoryRowActions } from './InventoryRowActions'
 import { NewGroup } from './NewGroup'
 import { DuplicateReview } from './CatalogReview'
@@ -19,7 +20,7 @@ import { CategoryOrder } from './CategoryOrder'
 
 export type InventoryFocus = { review?: boolean; status?: Status | 'Active'; livestock?: boolean }
 export function Inventory({ focus }: { focus: InventoryFocus }) {
-  const { data, preferences, run, toggleOwnership, ownershipPending, openItem, openGroup, openTransactions, copy, exportCsv } = useInventory()
+  const { data, preferences, run, toggleOwnership, ownershipPending, openItem, openTransactions, copy, exportCsv } = useInventory()
   const { prefs, items, categories, subcategories } = data
   const balances = collectionBalances(items)
   const [editing, setEditing] = useState(false)
@@ -238,10 +239,10 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
         else if (confirm('Delete this empty list?')) void run(() => db.removeCategory(category.id), 'List removed.')
       }
       const renderRows = (rows: Item[]) => rows.length > 0 && <ul className="equipment-list">{rows.map(item => <Fragment key={item.id}>
-        <Row swipe={{ open: itemSwipe === item.id, setOpen: open => { setSwipe(''); setItemSwipe(open ? item.id : '') } }} item={item} owned={ownedInventoryEntry(item, balances)} quantityLocked={item.trackingMode === 'Quantity' && item.quantity !== null} units={individualCollection(item) ? balances.get(item.id) ?? 0 : undefined} pending={ownershipPending(item.id)} onOpen={() => individualCollection(item) || item.livestock?.tracking === 'Group' || (!item.catalog && item.trackingMode === 'Quantity') ? openGroup(item) : openItem(item)} onToggle={() => void toggleOwnership(item)}
+        <Row swipe={{ open: itemSwipe === item.id, setOpen: open => { setSwipe(''); setItemSwipe(open ? item.id : '') } }} item={item} owned={ownedInventoryEntry(item, balances)} quantityLocked={item.trackingMode === 'Quantity' && item.quantity !== null} units={individualCollection(item) ? balances.get(item.id) ?? 0 : undefined} pending={ownershipPending(item.id)} onOpen={() => openItem(item)} onToggle={() => void toggleOwnership(item)}
           actions={(children.length > 0 || item.status === 'Owned' || item.type === 'Livestock') && <ContextMenu label={'Item actions for ' + item.name}
             open={itemMenu === item.id} change={value => { setItemMenu(value ? item.id : ''); setListMenu(''); setSwipe(''); setMenu(false) }}>
-            <button role="menuitem" onClick={() => openItem(item)}>Open details</button>
+            {!managedGroup(item) && <button role="menuitem" onClick={() => openItem(item)}>Open details</button>}
             <button role="menuitem" onClick={() => openTransactions({ mode: 'sale', itemId: item.id })}>Record a sale</button>
             {children.length > 0 &&
               <button role="menuitem" onClick={() => setMovingItem(item.id)}>Move to subcategory</button>}

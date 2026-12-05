@@ -1,3 +1,5 @@
+import { GroupWorkspace } from './GroupWorkspace'
+import { managedGroup } from './model'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { liveQuery } from 'dexie'
@@ -45,8 +47,7 @@ function App() {
   const [page, setPage] = useState<Page>()
   const [transactionFocus, setTransactionFocus] = useState<TransactionFocus>()
   const [focus, setFocus] = useState<InventoryFocus>({})
-  const returnGroup = useRef<Item | undefined>(undefined)
-  const [groupFirst, setGroupFirst] = useState(false)
+  const [returnGroup, setReturnGroup] = useState<{ item: Item; scroll: number }>()
   const [item, setItem] = useState<Item>()
   const [recordFocus, setRecordFocus] = useState<string>()
   const [notice, setNotice] = useState({ text: '', error: false })
@@ -83,6 +84,7 @@ function App() {
       routePosition.current = nextPosition ?? routePosition.current + 1
       if (nextPosition === undefined) history.replaceState({ ...history.state, homesteadRoute: routePosition.current }, '')
       acceptedHash.current = location.hash
+      setReturnGroup(undefined)
       setItem(undefined)
       setAgendaMode(agendaRoute())
       const next = route()
@@ -137,6 +139,7 @@ function App() {
   }
   function navigate(next: Page, nextFocus: InventoryFocus = {}, planner = false, agenda?: AgendaMode) {
     if (!allowDiscard()) return false
+    setReturnGroup(undefined)
     setItem(undefined)
     setSeasonal(planner)
     if (planner) setPlannerVisited(true)
@@ -151,24 +154,21 @@ function App() {
     window.scrollTo(0, 0)
     return true
   }
-  function openItem(next: Item, returnTo?: TransactionFocus, focus?: string, group = false) {
+  function openItem(next: Item, returnTo?: TransactionFocus, focus?: string) {
     if (!allowDiscard()) return
     if (page === 'Calendar') setCalendarEvent(undefined)
     if (returnTo) setTransactionFocus(returnTo)
-    returnGroup.current = undefined
-    setGroupFirst(group)
+    setReturnGroup(undefined)
     setRecordFocus(focus)
     scrollBeforeDetails = window.scrollY
     setItem(next)
     window.scrollTo(0, 0)
   }
   const closeDetails = () => {
-    if (returnGroup.current) {
-      const group = returnGroup.current
-      returnGroup.current = undefined
-      setGroupFirst(true)
-      setItem(group)
-      window.scrollTo(0, 0)
+    if (returnGroup) {
+      setItem(returnGroup.item)
+      setReturnGroup(undefined)
+      requestAnimationFrame(() => window.scrollTo(0, returnGroup.scroll))
       return
     }
     setItem(undefined)
@@ -197,6 +197,8 @@ function App() {
   if (loadingError) return <main><h1>Unable to open inventory</h1><p role="alert">{loadingError}</p><button className="primary" onClick={() => location.reload()}>Try again</button></main>
   if (!data || !page) return <main><p role="status">Opening inventory…</p></main>
   const shownItem = item ? data.items.find(value => value.id === item.id) ?? item : item
+  const group = returnGroup ? data.items.find(row => row.id === returnGroup.item.id) : shownItem && managedGroup(shownItem) ? shownItem : undefined
+
   const reminderDate = data.prefs.lastBackup ? Date.parse(data.prefs.lastBackup) : 0
   const remind = data.prefs.reminder > 0 && Date.now() - reminderDate >= data.prefs.reminder * 86400000
   const exportBackup = () => void run(async () => {
@@ -207,7 +209,7 @@ function App() {
     await db.preferences({ lastBackup })
   }, 'Backup download started.')
   return <AppContext.Provider value={{
-    data, run, openItem, openGroup: item => openItem(item, undefined, undefined, true), toggleOwnership, ownershipPending: id => ownershipUpdates[id] !== undefined, errorNotice: notice.error ? notice.text : undefined,
+    data, run, openItem, toggleOwnership, ownershipPending: id => ownershipUpdates[id] !== undefined, errorNotice: notice.error ? notice.text : undefined,
     openTransactions: (focus: TransactionFocus) => {
       if (navigate('Transactions')) setTransactionFocus(focus)
     },
@@ -231,15 +233,17 @@ function App() {
         {remind && !item && <div className="banner"><span>It’s time to back up your inventory.</span><button className="secondary" onClick={exportBackup}>Back up now</button></div>}
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
         {page === 'Inventory' && <div hidden={!!shownItem}><Inventory key={JSON.stringify(focus)} focus={focus} /></div>}
-        {shownItem ? <Details key={shownItem.id}
-          item={shownItem} groupFirst={groupFirst} openMember={member => {
+        {group && <div key={group.id} hidden={!!returnGroup}>
+          <GroupWorkspace returnTo={page} recordFocus={recordFocus} item={group} back={closeDetails} openMember={member => {
             if (!allowDiscard()) return
-            returnGroup.current = shownItem
-            setGroupFirst(false)
+            setReturnGroup({ item: group, scroll: window.scrollY })
             setRecordFocus(undefined)
             setItem(member)
             window.scrollTo(0, 0)
-          }} recordFocus={recordFocus} close={closeDetails} replace={setItem} /> :
+          }} />
+        </div>}
+        {shownItem ? (!group || returnGroup) && <Details key={shownItem.id}
+          item={shownItem} recordFocus={recordFocus} close={closeDetails} replace={setItem} /> :
           page === 'Inventory' ? null :
           page === 'Overview' ? <Overview seasonal={() => navigate('Calendar', {}, true)} inventory={focus => navigate('Inventory', focus)} purchase={mode => {
             if (!navigate('Transactions')) return

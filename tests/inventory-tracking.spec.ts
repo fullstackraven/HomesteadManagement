@@ -26,7 +26,7 @@ test('takes ownership, records counted stock and converts owned equipment offlin
   await expect(page.getByText(/2 individual records will be created/)).toBeVisible()
   await page.screenshot({ path: info.outputPath('tracking-conversion-mobile.png') })
   await page.getByRole('button', { name: 'Confirm tracking change' }).click()
-  await page.getByText('Individual records · 2', { exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Members' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'ABC fire extinguishers 01' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'ABC fire extinguishers 02' })).toBeVisible()
   await page.reload()

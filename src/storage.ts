@@ -13,7 +13,7 @@ import { backup, deletionConflicts, prepareDeletionRecovery, validatedBackup, va
 import { applyService } from './calendar'
 import { eventFields, migrateEvent, occurrenceAt, occurrences, reviseSeries } from './recurrence'
 import { currentPurchase, legacyLedger, MAX_PURCHASE_VALUE, synchronizePurchaseSummaries } from './purchaseLedger'
-import { itemTypeDefaults, newItem, initialData, localDate, normalizePurchaseIntent, type Data, type InventoryLocation, type Item, type Category, type Subcategory, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, collectionBalances, currentQuantity, groupMember, individualCollection, stockReasons, type StockReason, type TrackingMode, defaultPrefs } from './model'
+import { itemTypeDefaults, newItem, initialData, localDate, normalizePurchaseIntent, type Data, type InventoryLocation, type Item, type Category, type Subcategory, type Service, type ManualEvent, type LegacyEvent, type EventFields, type EventScope, type OccurrenceException, type LegacyPurchase, type PurchaseTransaction, type Priority, type Preferences, collectionBalances, currentQuantity, groupMember, individualCollection, managedGroup, stockReasons, type StockReason, type TrackingMode, defaultPrefs } from './model'
 
 export type PurchaseFields = Pick<PurchaseTransaction, 'date' | 'quantity' | 'price' | 'retailer' | 'notes'>
 type PurchaseTarget = { item: Item; create: boolean }
@@ -795,10 +795,91 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
+  private groupDeletionTables() {
+    return [this.items, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.meta]
+  }
+
+  private async deletionPlan(item: Item) {
+    const [items, services, events, purchases, sales, records, meta] = await Promise.all([
+      this.items.toArray(), this.services.toArray(), this.events.toArray(), this.purchases.toArray(),
+      this.sales.toArray(), this.livestockRecords.toArray(), this.meta.get('inventory'),
+    ])
+    const members = items.filter(row => row.collectionId === item.id)
+    const dependencies = (ids: Set<string>) => {
+      const linked = (id?: string | null) => !!id && ids.has(id)
+      return [
+        items.some(row => linked(row.origin?.groupId) || row.groupTransfers?.some(move => linked(move.from) || linked(move.to)) ||
+          linked(row.livestock?.damId) || linked(row.livestock?.sireId)) ||
+          items.some(row => linked(row.id) && (row.origin || row.groupTransfers?.length)) ? 'origin, ancestry or transfer history' : '',
+        services.some(row => linked(row.itemId)) || items.some(row => linked(row.id) && (row.lastService || row.nextService)) ? 'service history or schedules' : '',
+        purchases.some(row => linked(row.itemId)) || sales.some(row => linked(row.itemId) || row.batch?.members.some(member => linked(member.itemId))) ||
+          items.some(row => linked(row.id) && (row.purchaseDate || row.stockAdjustments?.length)) ? 'purchase, sale or stock history' : '',
+        records.some(row => linked(row.itemId) || (row.kind === 'breeding' && linked(row.partnerId)) ||
+          (row.kind === 'health' && (row.recipients?.some(member => linked(member.itemId)) || row.additionalAnimals?.some(member => linked(member.itemId))))) ||
+          items.some(row => linked(row.id) && row.livestock && row.livestock.lifeStatus !== 'Active') ? 'livestock records or lifecycle history' : '',
+        events.some(row => linked(row.itemId) || row.exceptions.some(exception => 'event' in exception && linked(exception.event?.itemId))) ||
+          meta?.planner?.custom.some(task => linked(task.itemId)) ? 'Calendar or planner links' : '',
+        items.some(row => linked(row.id) && row.catalog) ? 'catalog records' : '',
+      ].filter(Boolean)
+    }
+    return { members, groupReasons: dependencies(new Set([item.id])),
+      allReasons: dependencies(new Set([item.id, ...members.map(row => row.id)])) }
+  }
+
+  reviewGroupDeletion(expected: Item) {
+    return this.transaction('r', this.groupDeletionTables(), async () => this.deletionPlan(await this.requireItem(expected)))
+  }
+
+  async deleteGroupRecords(expected: Item, mode: 'keep' | 'all', reviewedMembers: readonly Item[]) {
+    if (mode !== 'keep' && mode !== 'all') throw new Error('Choose a deletion scope.')
+    await this.transaction('rw', this.groupDeletionTables(), async () => {
+      const item = await this.requireItem(expected)
+      if (!managedGroup(item) && !groupMember(item)) throw new Error('Choose a group or a member.')
+      const plan = await this.deletionPlan(item)
+      if (plan.members.length !== reviewedMembers.length || plan.members.some(member =>
+        !reviewedMembers.some(reviewed => JSON.stringify(reviewed) === JSON.stringify(member)))) {
+        throw new Error('Group membership changed. Review deletion again.')
+      }
+      const reasons = mode === 'all' ? plan.allReasons : plan.groupReasons
+      if (reasons.length) throw new Error('Archive this entry to preserve ' + reasons.join(', ') + '.')
+      if (mode === 'keep') {
+        for (const member of plan.members) {
+          const next = { ...member, collectionId: undefined, modified: new Date().toISOString() }
+          if (!validItem(next)) throw new Error('A member cannot be kept as an independent record.')
+          await this.items.put(next)
+        }
+      } else await this.items.bulkDelete(plan.members.map(member => member.id))
+      await this.items.delete(item.id)
+    })
+  }
+
+  async renameGroupMembers(expectedGroup: Item, entries: readonly { item: Item; name: string }[]) {
+    await this.transaction('rw', [this.items, this.meta], async () => {
+      const group = await this.requireItem(expectedGroup)
+      const selected = await this.requireBatchMembers(entries.map(entry => entry.item), group.type === 'Livestock' ? 'livestock' : 'equipment')
+      if (group.archived || !individualCollection(group) || selected.some(item => item.collectionId !== group.id)) {
+        throw new Error('Select active members of this group.')
+      }
+      const chosen = new Set(selected.map(item => item.id))
+      const others = await this.items.filter(item => !chosen.has(item.id) && (item.collectionId === group.id ||
+        item.origin?.groupId === group.id || !!item.groupTransfers?.some(move => move.from === group.id || move.to === group.id))).toArray()
+      const used = new Set(others.map(item => item.name.trim().toLowerCase()))
+      const updates = selected.map((item, index) => {
+        const name = entries[index].name.trim()
+        const key = name.toLowerCase()
+        const next = { ...item, name, modified: new Date().toISOString() }
+        if (used.has(key) || !validItem(next)) throw new Error('Enter a different name for each member.')
+        used.add(key)
+        return next
+      })
+      await this.items.bulkPut(updates)
+    })
+  }
+
   async removeItem(item: Item) {
     await this.transaction('rw', [this.items, this.services, this.events, this.purchases, this.sales, this.livestockRecords, this.subcategories, this.meta], async () => {
       const current = await this.requireItem(item)
-      if (individualCollection(current) || current.collectionId || current.origin || current.groupTransfers) {
+      if (managedGroup(current) || groupMember(current)) {
         throw new Error('Archive individually tracked inventory to preserve its unit history.')
       }
       if (current.type === 'Livestock' && (await this.sales.filter(sale => !!sale.batch?.members.some(member => member.itemId === current.id)).first() ||

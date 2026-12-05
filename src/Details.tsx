@@ -1,3 +1,4 @@
+import { GroupDeletion } from './GroupDeletion'
 import { DisclosureSummary } from './DisclosureSummary'
 import { MergePreview } from './MergePreview'
 import { LocationInput } from './Locations'
@@ -6,7 +7,7 @@ import { allowDiscard, useFormDraft } from './unsaved'
 import { SubcategorySelect } from './InventorySubcategories'
 import { LivestockDetails, LivestockFields } from './LivestockDetails'
 import { livestockDefaults, livestockParent } from './livestock'
-import { GroupWorkspace, MemberManagement } from './GroupWorkspace'
+import { MemberManagement } from './GroupWorkspace'
 import { InventoryTracking } from './InventoryTracking'
 import { ServiceCorrection } from './ServiceCorrection'
 import { ItemTypeField } from './ItemTypeField'
@@ -20,7 +21,7 @@ import { Empty, Field } from './ui'
 
 type TextKey = 'name' | 'location' | 'brand' | 'model' | 'serial' | 'purchaseDate' | 'condition' | 'lastService' | 'nextService' | 'notes' | 'serviceNotes' | 'warrantyUntil'
 type NumberKey = 'quantity' | 'desired' | 'purchasePrice' | 'replacementCost' | 'estimatedCost' | 'interval' | 'reorderAt'
-export function Details({ item, close, replace, recordFocus, groupFirst, openMember }: { item: Item; close: () => void; replace: (item: Item) => void; recordFocus?: string; groupFirst?: boolean; openMember?: (item: Item) => void }) {
+export function Details({ item, close, replace, recordFocus }: { item: Item; close: () => void; replace: (item: Item) => void; recordFocus?: string }) {
   const { data, run, openItem, openTransactions } = useInventory()
   const [draft, setDraft] = useState(item)
   const [defaultLivestockCategory, setDefaultLivestockCategory] = useState(item.type === 'Livestock' && !data.categories.some(category => category.id === item.categoryId && livestockParent(category)))
@@ -28,9 +29,8 @@ export function Details({ item, close, replace, recordFocus, groupFirst, openMem
   const [service, setService] = useState<Service | null>(null)
   const [correctingService, correctService] = useState<Service | null>(null)
   const [busy, setBusy] = useState(false)
-  const [directGroup, setDirectGroup] = useState(!!groupFirst)
-  const [groupOpen, showGroup] = useState(!!groupFirst)
   const [trackingEditing, setTrackingEditing] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [mergeOpen, setMergeOpen] = useState(false)
   const [existing] = useState(() => data.items.some(value => value.id === item.id))
   const [baseline, setBaseline] = useState(item)
@@ -84,7 +84,6 @@ export function Details({ item, close, replace, recordFocus, groupFirst, openMem
     } finally { setBusy(false) }
   }
   if (mergeOpen) return <MergePreview source={baseline} close={() => setMergeOpen(false)} done={close} />
-  if (groupOpen) return <GroupWorkspace item={item} back={directGroup ? close : () => showGroup(false)} edit={() => { setDirectGroup(false); showGroup(false) }} direct={directGroup} openMember={openMember} />
   if (correctingService) return <ServiceCorrection item={baseline} record={correctingService} close={() => correctService(null)} />
   const management = data.items.find(record => record.id === item.collectionId)
   const origin = data.items.find(record => record.id === item.origin?.groupId)
@@ -92,9 +91,6 @@ export function Details({ item, close, replace, recordFocus, groupFirst, openMem
   return <>
     <button className="text-button" onClick={leave}><ArrowLeft size={18} /> Back</button>
     <h1>{existing ? item.name : animal ? 'Add livestock' : 'Add equipment'}</h1>
-    {existing && (individualCollection(item) || item.livestock?.tracking === 'Group' ||
-      (item.type !== 'Livestock' && !related && item.status !== 'Owned' && (item.quantity === null || item.quantity === 0))) &&
-      <button className="secondary" disabled={trackingEditing} onClick={() => { if (allowDiscard()) showGroup(true) }}>Manage group</button>}
     {related && <section className="panel">
       <h2>Group relationships</h2>
       {management && <p>Management group <button className="text-button" onClick={() => openItem(management)}>{management.name}</button></p>}
@@ -140,7 +136,7 @@ export function Details({ item, close, replace, recordFocus, groupFirst, openMem
             .map(value => <option key={value}>{value}</option>)}</select></Field>}
         <Field label="Priority"><select value={draft.priority} onChange={event => set('priority', event.target.value as Item['priority'])}>{priorities.map(value => <option key={value}>{value}</option>)}</select></Field>
         {animal && draft.livestock ? <>
-          <LivestockFields value={draft.livestock} fixedTracking={!!related || individualCollection(draft)} current={existing && item.type === 'Livestock'} change={value => {
+          <LivestockFields value={draft.livestock} fixedTracking current={existing && item.type === 'Livestock'} change={value => {
             set('livestock', value)
           }} />
           {draft.livestock.tracking === 'Individual' && (['damId', 'sireId'] as const).map(key =>
@@ -209,8 +205,9 @@ export function Details({ item, close, replace, recordFocus, groupFirst, openMem
         created: new Date().toISOString(), modified: new Date().toISOString(),
       }) }}>Duplicate item</button>}
       {mergeable(item) && <button className="secondary" disabled={dirty} onClick={() => setMergeOpen(true)}>Merge equipment</button>}
+      {related && <button className="danger" onClick={() => { if (allowDiscard()) setDeleting(true) }}>Delete item</button>}
       {!individualCollection(item) && !related && <button className="danger" onClick={() => { if (allowDiscard() && confirm('Delete this equipment? Calendar history stays available and manual events keep their dates without an equipment link.')) void run(() => db.removeItem(baseline), 'Equipment deleted.').then(ok => { if (ok) close() }) }}>Delete item</button>}
     </section>}
-
+    {deleting && <GroupDeletion item={item} close={() => setDeleting(false)} deleted={close} />}
   </>
 }
