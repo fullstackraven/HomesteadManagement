@@ -478,7 +478,7 @@ details[open] > .disclosure-summary > svg { transform: rotate(180deg) }
 .group-inline h2 { margin: 0 0 10px }
 .group-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 10px }
 .group-toolbar > button { min-height: 44px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--accent) }
-.group-toolbar > button.danger { color: var(--text) }
+.group-toolbar > button.danger { color: var(--danger) }
 .group-workspace .purpose-filter { display: grid; justify-items: start; padding: 6px; min-height: 44px }
 .group-workspace [aria-pressed="true"].purpose-filter { background: var(--selected); border-radius: 8px }
 .group-workspace .purpose-unassigned { grid-column: 1 / -1; border-top: 1px solid var(--line); justify-content: start }

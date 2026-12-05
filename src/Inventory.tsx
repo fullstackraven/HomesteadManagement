@@ -240,9 +240,9 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
       }
       const renderRows = (rows: Item[]) => rows.length > 0 && <ul className="equipment-list">{rows.map(item => <Fragment key={item.id}>
         <Row swipe={{ open: itemSwipe === item.id, setOpen: open => { setSwipe(''); setItemSwipe(open ? item.id : '') } }} item={item} owned={ownedInventoryEntry(item, balances)} quantityLocked={item.trackingMode === 'Quantity' && item.quantity !== null} units={individualCollection(item) ? balances.get(item.id) ?? 0 : undefined} pending={ownershipPending(item.id)} onOpen={() => openItem(item)} onToggle={() => void toggleOwnership(item)}
-          actions={(children.length > 0 || item.status === 'Owned' || item.type === 'Livestock') && <ContextMenu label={'Item actions for ' + item.name}
+          actions={!managedGroup(item) && (children.length > 0 || item.status === 'Owned' || item.type === 'Livestock') && <ContextMenu label={'Item actions for ' + item.name}
             open={itemMenu === item.id} change={value => { setItemMenu(value ? item.id : ''); setListMenu(''); setSwipe(''); setMenu(false) }}>
-            {!managedGroup(item) && <button role="menuitem" onClick={() => openItem(item)}>Open details</button>}
+            <button role="menuitem" onClick={() => openItem(item)}>Open details</button>
             <button role="menuitem" onClick={() => openTransactions({ mode: 'sale', itemId: item.id })}>Record a sale</button>
             {children.length > 0 &&
               <button role="menuitem" onClick={() => setMovingItem(item.id)}>Move to subcategory</button>}

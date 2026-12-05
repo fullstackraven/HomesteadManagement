@@ -1,3 +1,4 @@
+import { SubcategorySelect } from './InventorySubcategories'
 import { useState } from 'react'
 import { DisclosureSummary } from './DisclosureSummary'
 import { LocationInput } from './Locations'
@@ -16,6 +17,7 @@ export function GroupDetails({ item, close, countOnly = false }: { item: Item; c
   const [location, setLocation] = useState(expected.location)
   const [category, setCategory] = useState(expected.categoryId)
   const [subcategory, setSubcategory] = useState(expected.subcategoryId ?? '')
+  const newSubcategory = !countOnly && subcategory === ':new:'
   const [busy, setBusy] = useState(false)
   const draft = useFormDraft(undefined, busy)
   const livestock = expected.livestock
@@ -28,7 +30,7 @@ export function GroupDetails({ item, close, countOnly = false }: { item: Item; c
     const next: Item = countOnly ? {
       ...expected, quantity, status: quantity > 0 ? 'Owned' : 'Unreviewed',
     } : {
-      ...expected, name: text('name'), categoryId: category, subcategoryId: subcategory || undefined,
+      ...expected, name: text('name'), categoryId: category, subcategoryId: newSubcategory ? undefined : subcategory || undefined,
       location: text('location'), notes: text('notes'),
       livestock: livestock ? { ...livestock, species: text('species'), breed: text('breed'),
         birth: text('birth'), acquired: text('acquired') } : null,
@@ -36,7 +38,7 @@ export function GroupDetails({ item, close, countOnly = false }: { item: Item; c
     }
     setBusy(true)
     try {
-      if (await run(() => db.editItem(next, expected), countOnly ? 'Population count corrected.' : 'Group updated.')) {
+      if (await run(() => db.editItem(next, expected, undefined, false, newSubcategory ? text('subcategory') : undefined), countOnly ? 'Population count corrected.' : 'Group updated.')) {
         draft.commit()
         close()
       }
@@ -58,9 +60,9 @@ export function GroupDetails({ item, close, countOnly = false }: { item: Item; c
         <Field label="Category"><select value={category} onChange={event => { setCategory(event.target.value); setSubcategory('') }}>
           {data.categories.filter(row => row.id === category || !row.archived).map(row => <option value={row.id} key={row.id}>{row.name}</option>)}
         </select></Field>
-        {data.subcategories.some(row => row.parentId === category) && <Field label="Subcategory"><select value={subcategory} onChange={event => setSubcategory(event.target.value)}>
-          <option value="">None</option>{data.subcategories.filter(row => row.parentId === category).map(row => <option value={row.id} key={row.id}>{row.name}</option>)}
-        </select></Field>}
+        <SubcategorySelect groups={data.subcategories.filter(row => row.parentId === category)}
+          value={subcategory} change={setSubcategory} create />
+        {newSubcategory && <Field label="Subcategory name"><input name="subcategory" required /></Field>}
       </div>
       <LocationInput name="location" label="Location" value={location} change={setLocation} />
       <Field label="Notes"><textarea name="notes" defaultValue={expected.notes} /></Field>

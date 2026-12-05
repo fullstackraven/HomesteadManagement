@@ -44,7 +44,7 @@ test('manages twelve piglets, preserves lifecycle history and restores their ide
     await button('Select').click()
     for (let index: number = start; index <= end; index++) await page.getByLabel(index === 12 ? 'Select Keeper 12' : 'Select Piglet ' + String(index).padStart(2, '0')).check()
     await button('Assign intended purpose').click()
-    await page.getByLabel('Intended purpose').selectOption(purpose)
+    await page.getByRole('combobox', { name: 'Intended purpose', exact: true }).selectOption(purpose)
     await button('Save intended purpose').click()
     await expect(page.getByText(purpose + ' ' + (end - start + 1), { exact: true })).toBeVisible()
   }
