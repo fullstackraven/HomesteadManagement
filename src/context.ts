@@ -13,7 +13,6 @@ export type Context = {
   ownershipPending: (id: string) => boolean
   toggleOwnership: (item: Item) => Promise<void>
   openTransactions: (focus: TransactionFocus) => void
-  openGroup: (item: Item) => void
   openItem: (item: Item, returnTo?: TransactionFocus, recordFocus?: string) => void
 }
 export const AppContext = createContext<Context | null>(null)

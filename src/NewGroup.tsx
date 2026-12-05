@@ -6,7 +6,7 @@ import { useInventory } from './context'
 import { MemberNames } from './MemberNames'
 import { numberedNames, suggestedMemberName } from './inventoryGroups'
 import { livestockDefaults, livestockParent } from './livestock'
-import { localDate, newItem } from './model'
+import { itemTypes, localDate, newItem, originKinds, type GroupOrigin, type Item, type ItemType } from './model'
 import { db } from './storage'
 import { allowDiscard, useFormDraft } from './unsaved'
 import { Field } from './ui'
@@ -14,13 +14,14 @@ import { Field } from './ui'
 const newLivestockCategory = ':livestock:'
 
 export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: string; subcategoryId?: string; close: () => void }) {
-  const { data, run, openGroup } = useInventory()
+  const { data, run, openItem } = useInventory()
   const [id] = useState(() => crypto.randomUUID())
   const [category, setCategory] = useState(categoryId)
   const [subcategory, setSubcategory] = useState(subcategoryId ?? '')
   const livestockList = category === newLivestockCategory || data.categories.some(row => row.id === category && livestockParent(row))
   const [livestockOverride, setLivestockOverride] = useState(false)
   const animal = livestockList || livestockOverride
+  const [type, setType] = useState<Exclude<ItemType, 'Livestock'>>('Equipment & assets')
   const [name, setName] = useState('')
   const [base, setBase] = useState<string>()
   const [species, setSpecies] = useState(data.subcategories.find(row => row.id === subcategoryId)?.name ?? '')
@@ -42,18 +43,25 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
       const text = (key: string) => String(fields.get(key) ?? '').trim()
       const group = { ...newItem(category, id), name: name.trim(), subcategoryId: subcategory || undefined,
         quantity: individual ? null : Number(count), status: (individual || Number(count) > 0 ? 'Owned' : 'Needed') as 'Owned' | 'Needed',
-        location: text('location'),
-        ...(animal ? { type: 'Livestock' as const, livestock: { ...livestockDefaults, tracking: 'Group' as const,
+        location: text('location'), notes: text('notes'), type: animal ? 'Livestock' as const : type,
+        ...(animal ? { livestock: { ...livestockDefaults, tracking: 'Group' as const,
           species: text('species'), breed: text('breed'), birth: text('birth'), acquired: text('acquired') } } :
           text('acquired') ? { acquiredOn: text('acquired') } : {}),
       }
       setBusy(true)
       try {
-        if (await run(() => db.createInventoryGroup({ group, members: names.map((name, index) => ({ name: overrides[index] ?? name, id: crypto.randomUUID() })), birth: text('birth'), acquired: text('acquired') }, individual, category === newLivestockCategory), 'Group created.')) {
+        let saved: Item | undefined
+        const success = await run(async () => {
+          saved = await db.createInventoryGroup({
+            group, members: names.map((name, index) => ({ name: overrides[index] ?? name, id: crypto.randomUUID() })),
+            birth: text('birth'), acquired: text('acquired'),
+            origin: text('origin') ? { groupId: id, kind: text('origin') as GroupOrigin['kind'] } : undefined,
+          }, individual, category === newLivestockCategory)
+        }, 'Group created.')
+        if (success && saved) {
           draft.commit()
-          const saved = (await db.read()).items.find(row => row.id === id)
           close()
-          if (saved) openGroup(saved)
+          openItem(saved)
         }
       } finally { setBusy(false) }
     }}>
@@ -63,6 +71,9 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
           setCategory(event.target.value); setSubcategory(''); setSpecies(''); setLivestockOverride(false)
         }}><option value="">Choose a category</option>{!data.categories.some(livestockParent) && <option value={newLivestockCategory}>Livestock</option>}{data.categories.filter(row => !row.archived).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
         {data.subcategories.some(row => row.parentId === category) && <Field label="Subcategory"><select value={subcategory} onChange={event => { setSubcategory(event.target.value); setSpecies(data.subcategories.find(row => row.id === event.target.value)?.name ?? '') }}><option value="">None</option>{data.subcategories.filter(row => row.parentId === category).map(row => <option value={row.id} key={row.id}>{row.name}</option>)}</select></Field>}
+        {!animal && <Field label="Inventory type"><select value={type} onChange={event => setType(event.target.value as typeof type)}>
+          {itemTypes.filter(value => value !== 'Livestock').map(value => <option key={value}>{value}</option>)}
+        </select></Field>}
         {animal && <><Field label="Species"><input name="species" value={species} onChange={event => setSpecies(event.target.value)} /></Field>
           <Field label="Breed"><input name="breed" /></Field></>}
       </section>
@@ -85,6 +96,10 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
           {animal && <Field label="Birth date"><input name="birth" type="date" max={localDate()} /></Field>}
           <Field label="Acquisition date"><input name="acquired" type="date" max={localDate()} /></Field>
           <LocationInput label="Location" name="location" />
+          <Field label="Notes"><textarea name="notes" /></Field>
+          {individual && <Field label="Member origin"><select name="origin"><option value="">No origin assignment</option>
+            {originKinds.filter(kind => animal || kind === 'Acquisition batch').map(kind => <option key={kind}>{kind}</option>)}
+          </select></Field>}
       </details>
       <button className="primary" disabled={busy || !name.trim() || !category || (individual && !names.length)}>Create Group</button>
     </form>

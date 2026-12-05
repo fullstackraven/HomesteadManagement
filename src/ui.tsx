@@ -3,7 +3,7 @@ import { Layers } from 'lucide-react'
 import { livestockTotals } from './livestock'
 import { ChevronDown, ChevronRight, Check, PawPrint } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { coverage, individualCollection, type Item } from './model'
+import { coverage, managedGroup, type Item } from './model'
 
 export function Progress({ percent, label }: { percent: number; label: string }) {
   return <div className="progress" role="progressbar" aria-label={label} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
@@ -40,14 +40,14 @@ export function CategoryHead({ name, items, open, onClick, actions, livestockRoo
   </div>
 }
 export function Row({ item, onOpen, onToggle, actions, pending, owned = item.status === 'Owned', units, quantityLocked, swipe }: { item: Item; quantityLocked?: boolean; pending: boolean; owned?: boolean; units?: number; onOpen: () => void; onToggle: () => void; actions?: ReactNode; swipe?: { open: boolean; setOpen: (open: boolean) => void } }) {
-  const group = individualCollection(item) || item.livestock?.tracking === 'Group'
+  const group = managedGroup(item)
   const wrap = (body: ReactNode) => <li id={'equipment-' + item.id}>{swipe ?
     <InventoryRowActions item={item} {...swipe}>{body}</InventoryRowActions> : body}</li>
   if (item.type === 'Livestock' || group) return wrap(<div className={'equipment-row livestock-row' + (group ? ' inventory-group-row' : '')}>
     {group && <Layers className="group-row-icon" size={18} aria-hidden="true" />}
     <button className="equipment-name" aria-label={item.name} aria-describedby={'animal-summary-' + item.id} onClick={onOpen}>{item.name}
-      <small id={'animal-summary-' + item.id}>{[group ? 'Group' : item.livestock?.species, group ? (units ?? item.quantity ?? 'Unknown') + ' active members' : item.livestock?.sex,
-        item.archived ? 'Archived' : item.livestock?.lifeStatus].filter(Boolean).join(' · ')}</small>
+      <small id={'animal-summary-' + item.id}>{[group ? 'Group' : item.livestock?.species, group ? (units ?? item.quantity ?? 'Unknown') + (item.trackingMode === 'Quantity' ? ' in stock' : ' active members') : item.livestock?.sex,
+        item.archived ? 'Archived' : group && item.livestock?.lifeStatus === 'Active' ? undefined : item.livestock?.lifeStatus].filter(Boolean).join(' · ')}</small>
     </button>
     {actions ?? <button className="icon row-detail" aria-label={'Details for ' + item.name} onClick={onOpen}><ChevronRight size={17} /></button>}
   </div>)

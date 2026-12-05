@@ -241,3 +241,31 @@ it('keeps quantity group conversion atomic when the count is stale or a proposed
   expect(await db.items.get(stock.id)).toEqual(countedStock)
   expect(parseBackup(validatedBackup(await db.read())).items.find(row => row.id === stock.id)).toEqual(countedStock)
 })
+
+it('reviews safe group deletion again inside the transaction and protects origin and record history', async () => {
+  const db = await setup()
+  const categoryId = (await db.read()).categories[0].id
+  const make = async (name: string, withOrigin = false) => {
+    const group = { ...newItem(categoryId), name, type: 'Livestock' as const, status: 'Owned' as const,
+      livestock: { ...livestockDefaults, species: 'Pig', tracking: 'Group' as const } }
+    const member = { id: randomUUID(), name: name + ' 01' }
+    await db.createInventoryGroup({ group, members: [member], origin: withOrigin ? { groupId: group.id, kind: 'Birth litter' } : undefined }, true)
+    return { group: (await db.read()).items.find(row => row.id === group.id)!, member }
+  }
+  const first = await make('Group to detach')
+  const reviewed = await db.reviewGroupDeletion(first.group)
+  await db.renameGroupMembers(first.group, [{ item: reviewed.members[0], name: 'Retained animal' }])
+  await expect(db.deleteGroupRecords(first.group, 'all', reviewed.members)).rejects.toThrow(/membership changed/)
+  await db.deleteGroupRecords(first.group, 'keep', (await db.reviewGroupDeletion(first.group)).members)
+  expect(await db.items.get(first.group.id)).toBeUndefined()
+  expect(await db.items.get(first.member.id)).toMatchObject({ name: 'Retained animal' })
+  expect((await db.items.get(first.member.id))?.collectionId).toBeUndefined()
+
+  const second = await make('Protected origin group', true)
+  const protectedPlan = await db.reviewGroupDeletion(second.group)
+  expect(protectedPlan.groupReasons.join(' ')).toContain('origin')
+  await expect(db.deleteGroupRecords(second.group, 'all', protectedPlan.members)).rejects.toThrow(/origin/)
+  await expect(db.deleteGroupRecords(second.group, 'keep', protectedPlan.members)).rejects.toThrow(/origin/)
+  const data = await db.read()
+  expect(parseBackup(validatedBackup(data))).toEqual(data)
+})

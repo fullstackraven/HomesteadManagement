@@ -1,3 +1,4 @@
+import { DisclosureSummary } from './DisclosureSummary'
 import { LocationInput } from './Locations'
 import { useState } from 'react'
 import { useInventory } from './context'
@@ -8,10 +9,10 @@ import { db } from './storage'
 import { Field } from './ui'
 import { allowDiscard, useFormDraft } from './unsaved'
 
-export function BatchAction({ group, members, close }: { group: Item; members: Item[]; close: () => void }) {
+export function BatchAction({ group, members, close, initialAction }: { group: Item; members: Item[]; initialAction?: string; close: () => void }) {
   const { run } = useInventory()
   const [id] = useState(() => crypto.randomUUID())
-  const [action, setAction] = useState(group.type === 'Livestock' ? 'Sale' : 'Location')
+  const [action, setAction] = useState(initialAction ?? (group.type === 'Livestock' ? 'Sale' : 'Location'))
   const [allocation, setAllocation] = useState('Unknown')
   const [recipients, setRecipients] = useState(members.map(item => ({ item, dose: '', doseUnit: '', notes: '' })))
   const [busy, setBusy] = useState(false)
@@ -34,7 +35,10 @@ export function BatchAction({ group, members, close }: { group: Item; members: I
             modified: new Date().toISOString(), name: String(fields.get('name')), treatment: fields.get('treatment') as HealthRecord['treatment'],
             dose: '', doseUnit: '', method: String(fields.get('method')), provider: '', followUp: '',
             meatUntil: String(fields.get('meatUntil')), milkUntil: String(fields.get('milkUntil')) }
-          return db.recordBatchTreatment(group, record, recipients)
+          return db.recordBatchTreatment(group, record, recipients.map(row => ({
+            ...row, dose: row.dose || String(fields.get('sharedDose') ?? ''),
+            doseUnit: row.dose ? row.doseUnit : String(fields.get('sharedUnit') ?? ''),
+          })))
         }
         const total = parseCents(String(fields.get('total') ?? ''))
         let allocations: number[] | undefined
@@ -79,11 +83,14 @@ export function BatchAction({ group, members, close }: { group: Item; members: I
       <Field label="Administration method"><input name="method" /></Field>
       <Field label="Meat withdrawal end date"><input type="date" name="meatUntil" /></Field>
       <Field label="Milk withdrawal end date"><input type="date" name="milkUntil" /></Field>
+      <Field label="Shared amount"><input name="sharedDose" /></Field>
+      <Field label="Shared amount unit"><input name="sharedUnit" /></Field>
+      <details><DisclosureSummary>Individual amounts and notes</DisclosureSummary>
       {recipients.map((row, index) => <fieldset key={row.item.id}><legend>{row.item.name}</legend>
         {(['dose', 'doseUnit', 'notes'] as const).map(key => <Field key={key} label={key === 'dose' ? 'Administered amount' : key === 'doseUnit' ? 'Amount unit' : 'Individual notes'}>
           <input value={row[key]} onChange={event => setRecipients(recipients.map((value, at) => at === index ? { ...value, [key]: event.target.value } : value))} />
         </Field>)}
-      </fieldset>)}
+      </fieldset>)}</details>
     </>}
     {action !== 'Location' && <Field label="Notes"><textarea name="notes" /></Field>}
     <div className="actions"><button className="primary" disabled={busy}>Record batch</button>

@@ -108,6 +108,8 @@ export function initialData(): Data {
     subcategories: sports.subcategories, items: [...items, ...sports.items], services: [], events: [], purchases: [], sales: [], livestockRecords: [], deletedDefaults: [], prefs: structuredClone(defaultPrefs) }
 }
 export const applicable = (items: Item[]) => items.filter(item => !item.archived && item.status !== 'Not Applicable')
+export const managedGroup = (item: Item) => individualCollection(item) || item.livestock?.tracking === 'Group' ||
+  (!item.catalog && item.trackingMode === 'Quantity')
 export const groupMember = (item: Item) => !!(item.collectionId || item.origin || item.groupTransfers?.length)
 export const trackingMode = (item: Item): TrackingMode => groupMember(item) || individualCollection(item) ? 'Individual' :
   item.type === 'Livestock' ? (item.livestock?.tracking === 'Individual' ? 'Individual' : 'Quantity') :
