@@ -204,7 +204,8 @@ test('deletes a fresh litter and an empty-history converted group with their mem
   await expect(button('Piglet 01')).toHaveCount(0)
 })
 
-test('opens an imported legacy conversion and keeps its members when deleting the container', async ({ page }) => {
+test('reviews both deletion scopes for imported legacy conversions and restores the resulting backup', async ({ page, browser }) => {
+  test.setTimeout(60000)
   const data = initialData()
   const categoryId = data.categories[0].id
   const group: Item = { ...newItem(categoryId, 'existing-group'), name: 'Legacy converted litter',
@@ -213,6 +214,11 @@ test('opens an imported legacy conversion and keeps its members when deleting th
   data.items.push(group, ...['Legacy pig 01', 'Legacy pig 02'].map((name, index): Item => ({
     ...newItem(categoryId, 'existing-unit-' + index), name, type: 'Livestock', status: 'Owned', quantity: 1,
     collectionId: group.id, livestock: { ...livestockDefaults, species: 'Pig' },
+  })))
+  const discarded = { ...group, id: 'discarded-group', name: 'Legacy group to discard' }
+  data.items.push(discarded, ...['Discarded pig 01', 'Discarded pig 02'].map((name, index): Item => ({
+    ...newItem(categoryId, 'discard-unit-' + index), name, type: 'Livestock', status: 'Owned', quantity: 1,
+    collectionId: discarded.id, livestock: { ...livestockDefaults, species: 'Pig' },
   })))
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await page.goto(base)
@@ -227,13 +233,33 @@ test('opens an imported legacy conversion and keeps its members when deleting th
   await button('Delete').click()
   await button('Delete group and keep members').click()
   await expect(page.getByRole('heading', { name: 'Inventory', exact: true })).toBeVisible()
+  await page.getByLabel('Search inventory').fill(discarded.name)
+  await button(discarded.name).click()
+  await button('Delete').click()
+  await button('Delete group and members').click()
+  await expect(page.getByRole('heading', { name: 'Inventory', exact: true })).toBeVisible()
   await page.getByLabel('Search inventory').fill('Legacy pig')
   await expect(button('Legacy pig 01')).toBeVisible()
   await expect(button('Legacy pig 02')).toBeVisible()
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   const pending = page.waitForEvent('download')
   await button('Export JSON backup').click()
-  const payload = JSON.parse(await readFile((await (await pending).path())!, 'utf8'))
-  expect(payload.items.some((item: Item) => item.id === group.id)).toBe(false)
+  const exported = await readFile((await (await pending).path())!)
+  const payload = JSON.parse(exported.toString())
+  expect(payload.items.some((item: Item) => item.id === group.id || item.id === discarded.id || item.id.startsWith('discard-unit-'))).toBe(false)
   expect(payload.items.filter((item: Item) => item.id.startsWith('existing-unit-')).map((item: Item) => item.collectionId)).toEqual([undefined, undefined])
+  const restored = await browser.newPage()
+  try {
+    await restored.goto(base)
+    await restored.getByRole('link', { name: 'Settings', exact: true }).click()
+    await restored.getByRole('button', { name: 'Restore backup', exact: true }).click()
+    await restored.getByLabel('Import JSON backup').setInputFiles({ name: 'after-deletion.json', mimeType: 'application/json', buffer: exported })
+    await restored.getByRole('button', { name: 'Replace current inventory' }).click()
+    await restored.getByRole('link', { name: 'Inventory', exact: true }).click()
+    await restored.getByLabel('Search inventory').fill('Legacy pig')
+    await expect(restored.getByRole('button', { name: 'Legacy pig 01', exact: true })).toBeVisible()
+    await expect(restored.getByRole('button', { name: 'Legacy pig 02', exact: true })).toBeVisible()
+    await restored.getByLabel('Search inventory').fill('Discarded pig')
+    await expect(restored.getByRole('button', { name: 'Discarded pig 01', exact: true })).toHaveCount(0)
+  } finally { await restored.close() }
 })

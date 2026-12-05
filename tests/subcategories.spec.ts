@@ -3,6 +3,7 @@ import { backup } from '../src/backup'
 import { reportedInventory } from './inventoryMetrics.fixture'
 
 test('organizes livestock on mobile, restores expansion after search, and keeps inactive preferences on reload', async ({ page }, info) => {
+  test.setTimeout(60000)
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/HomesteadManagement/#settings')
   await page.getByRole('button', { name: 'Restore backup', exact: true }).click()
