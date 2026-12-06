@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useInventory } from './context'
 import { dateLabel } from './dates'
 import { acquisitions, healthTypes, intendedPurposes, type IntendedPurpose, lifeStatuses, livestockTitle, movements, pregnancyStatuses, sexes, species, weightUnits,
-  type BirthDestination, type LivestockProfile, type LivestockRecord, type HealthRecord } from './livestock'
+  type WeightRecord, type BirthDestination, type LivestockProfile, type LivestockRecord, type HealthRecord } from './livestock'
 import { localDate, type Item } from './model'
 import { moneyCents, actualCents } from './purchaseLedger'
 import { saleCents } from './sales'
@@ -14,16 +14,16 @@ import { Field } from './ui'
 
 const options = (values: readonly string[]) => values.map(value => <option key={value}>{value}</option>)
 
-export function LivestockFields({ value, change, current, fixedTracking }: {
-  value: LivestockProfile; change: (value: LivestockProfile) => void; current?: boolean; fixedTracking?: boolean
+export function LivestockFields({ value, change, current, fixedTracking, compact }: {
+  value: LivestockProfile; change: (value: LivestockProfile) => void; current?: boolean; fixedTracking?: boolean; compact?: boolean
 }) {
   const set = <K extends keyof LivestockProfile>(key: K, field: LivestockProfile[K]) => change({ ...value, [key]: field })
   return <>
-    <Field label="Tracking method"><select value={value.tracking} disabled={fixedTracking} onChange={event => {
+    {!compact && <Field label="Tracking method"><select value={value.tracking} disabled={fixedTracking} onChange={event => {
       const tracking = event.target.value as LivestockProfile['tracking']
       change({ ...value, tracking, ...(tracking === 'Group' && { purpose: undefined }) })
     }}>
-      {options(['Individual', 'Group'])}</select></Field>
+      {options(['Individual', 'Group'])}</select></Field>}
     <Field label="Species"><input list="livestock-species" value={value.species} required onChange={event => set('species', event.target.value)} /></Field>
     <datalist id="livestock-species">{options(species)}</datalist>
     {value.tracking === 'Individual' && <Field label="Intended purpose"><select value={value.purpose ?? 'Unassigned'} onChange={event => {
@@ -37,7 +37,7 @@ export function LivestockFields({ value, change, current, fixedTracking }: {
     <Field label="Acquisition method"><select value={value.acquisition} onChange={event => set('acquisition', event.target.value as LivestockProfile['acquisition'])}>{options(acquisitions)}</select></Field>
     <Field label="Ear tag or identification"><input value={value.tag} onChange={event => set('tag', event.target.value)} /></Field>
     <label className="switch"><input type="checkbox" checked={value.estimatedBirth} onChange={event => set('estimatedBirth', event.target.checked)} /> Estimated birth date</label>
-    {current ? <p className="muted">Life-cycle status · {value.lifeStatus}</p> :
+    {current ? !compact && <p className="muted">Life-cycle status · {value.lifeStatus}</p> :
       <Field label="Life-cycle status"><select value={value.lifeStatus} onChange={event => set('lifeStatus', event.target.value as LivestockProfile['lifeStatus'])}>{options(lifeStatuses)}</select></Field>}
   </>
 }
@@ -68,7 +68,7 @@ export function LivestockDetails({ item, focus, group = false, showEntry = false
   return <section className={group ? undefined : "panel"}>
     {!group && <h2>Livestock records</h2>}
     {!group && <p className="muted">{[livestock.species, livestock.breed, livestock.sex, livestock.lifeStatus].filter(Boolean).join(' · ')}</p>}
-    {weight?.kind === 'weight' && <p><strong>{weight.weight} {weight.unit}</strong> · {dateLabel(weight.date, { dateStyle: 'medium' })}</p>}
+    {!group && weight?.kind === 'weight' && <p><strong>{weight.weight} {weight.unit}</strong> · {dateLabel(weight.date, { dateStyle: 'medium' })}</p>}
     {!editing && (!group || showEntry) && <div className="actions">
       <Field label="Record type"><select value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
         {Object.entries(kinds).filter(([key]) => showBreeding || key !== 'breeding').map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -82,6 +82,7 @@ export function LivestockDetails({ item, focus, group = false, showEntry = false
       const group = records.filter(record => record.kind === key)
       return group.length > 0 && <details key={key} className="livestock-history">
         <DisclosureSummary>{kinds[key]} history · {group.length}</DisclosureSummary>
+        {key === 'weight' && <WeightTrend records={group} />}
         <ul className="plain-list">{group.map(record => <li key={record.id}>
           <button className="text-button" onClick={() => edit({ kind: key, record })}>
             {record.kind === 'weight' ? record.weight + ' ' + record.unit : livestockTitle(record)} · {dateLabel(record.date, { dateStyle: 'medium' })}
@@ -110,6 +111,21 @@ export function LivestockDetails({ item, focus, group = false, showEntry = false
       </li>)}</ul>
     </details>}
   </section>
+}
+
+function WeightTrend({ records }: { records: LivestockRecord[] }) {
+  const latest = records[0]
+  if (latest?.kind !== 'weight') return null
+  const weights = records.filter((record): record is WeightRecord => record.kind === 'weight' && record.unit === latest.unit).slice(0, 8).reverse()
+  if (weights.length < 2) return null
+  const maximum = Math.max(...weights.map(record => record.weight))
+  return <figure className="weight-trend">
+    <figcaption>Recent weights ({latest.unit})</figcaption>
+    <div className="weight-columns">{weights.map(record => <div key={record.id} className="weight-column">
+      <div className="weight-bar" style={{ height: 56 * record.weight / maximum }} />
+      <small title={record.date}>{record.weight}</small>
+    </div>)}</div>
+  </figure>
 }
 
 export function AnimalRecordForm({ item, kind, record, close }: {

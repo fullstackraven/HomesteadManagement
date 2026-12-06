@@ -1,3 +1,5 @@
+import { BatchWeights } from './BatchWeights'
+import { CareSchedule } from './LivestockCare'
 import { GroupDetails, GroupHistory, GroupService, RenameMembers } from './GroupForms'
 import { GroupDeletion } from './GroupDeletion'
 import { EventForm } from './CalendarForms'
@@ -30,7 +32,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
   item: Item; back: () => void; openMember: (item: Item) => void; recordFocus?: string; returnTo: string
 }) {
   const { data, run, openTransactions } = useInventory()
-  const [panel, setPanel] = useState<'stock' | 'existing' | 'batch' | 'convert' | 'purpose' | 'lifecycle' | 'move' | 'rename' | 'edit' | 'delete' | 'schedule' | 'record'>()
+  const [panel, setPanel] = useState<'stock' | 'existing' | 'batch' | 'convert' | 'purpose' | 'lifecycle' | 'move' | 'rename' | 'edit' | 'delete' | 'schedule' | 'record' | 'weight'>()
   const [action, setAction] = useState('Sale')
   const [filter, setFilter] = useState<IntendedPurpose>()
   const [service, setService] = useState<Service>()
@@ -147,6 +149,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
               <button aria-label="Record sale" onClick={() => batch('Sale')}>Sale</button>
               <button aria-label="Record departure" onClick={() => batch('Butchering')}>Departure</button>
               <button aria-label="Record treatment" onClick={() => batch('Treatment')}>Treatment</button>
+              <button aria-label="Record member weights" onClick={() => selectPanel('weight')}>Weight</button>
             </>}
             <button aria-label="Move members" onClick={() => selectPanel('move')}>Move</button>
             <button aria-label="Assign location" onClick={() => batch('Location')}>Location</button>
@@ -154,6 +157,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
             {!item.livestock && <button aria-label="Update equipment" onClick={() => batch('Service')}>Equipment</button>}
           </div>}
           {!!selection.length && panel === 'lifecycle' && <BatchAction key={action} initialAction={action} group={item} members={selection} close={done} />}
+          {!!selection.length && panel === 'weight' && <BatchWeights members={selection} cancel={closePanel} done={done} />}
           {!!selection.length && panel === 'purpose' && <PurposeEditor members={selection} close={closePanel} done={done} />}
           {!!selection.length && panel === 'rename' && <RenameMembers group={item} members={selection} close={closePanel} done={done} />}
           {!!selection.length && panel === 'move' &&
@@ -203,6 +207,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
           </div>
           {panel === 'schedule' && <EventForm date={localDate()} animal={item.livestock ? item : undefined}
             initial={item.livestock ? undefined : { itemId: item.id, type: item.type === 'Equipment & assets' ? 'Maintenance' : 'Other' }} close={closePanel} />}
+          {item.livestock && <CareSchedule itemId={item.id} />}
           {item.livestock && <LivestockDetails item={item} focus={recordFocus} group showEntry={panel === 'record'} />}
           {panel === 'record' && item.type === 'Equipment & assets' && <GroupService item={item} close={closePanel} />}
           {!!groupServices.length && <details><DisclosureSummary>Service history · {groupServices.length}</DisclosureSummary>

@@ -24,10 +24,12 @@ async function create(page: Page, name: string, species: string, quantity: numbe
   await button(page, 'Add animal').click()
   await page.getByLabel('Item name', { exact: true }).fill(name)
   await page.getByLabel('Species', { exact: true }).fill(species)
-  await page.getByLabel('Current animal quantity').fill(String(quantity))
-  await button(page, 'Save changes').click()
-  await search(page).fill(name)
-  await button(page, name).click()
+  if (quantity !== 1) {
+    await page.getByText('Additional details', { exact: true }).click()
+    await page.getByLabel('Current animal quantity').fill(String(quantity))
+  }
+  await button(page, 'Create animal').click()
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
 }
 async function open(page: Page, name: string) {
   await page.getByRole('link', { name: 'Inventory', exact: true }).click()
@@ -36,6 +38,14 @@ async function open(page: Page, name: string) {
   await button(page, name).click()
 }
 async function record(page: Page, kind: string) {
+  if (await page.locator('.animal-workspace').isVisible()) {
+    if (kind === 'health' || kind === 'weight') await button(page, kind === 'health' ? 'Record care' : 'Record weight').click()
+    else {
+      await page.getByText('More actions', { exact: true }).click()
+      await button(page, kind === 'breeding' ? 'Record breeding' : 'Record life-cycle event').click()
+    }
+    return
+  }
   if (await button(page, 'Record').isVisible() && !await button(page, 'Add record').isVisible()) await button(page, 'Record').click()
   await page.getByRole('combobox', { name: 'Record type', exact: true }).selectOption(kind)
   await button(page, 'Add record').click()
@@ -65,6 +75,7 @@ test('tracks an individual purchase, weight, health, follow-up, recurring care a
   await page.waitForFunction(() => !!navigator.serviceWorker.controller)
   await context.setOffline(true)
   await create(page, 'Kunekune gilt #1', 'Pig', 0, 'Individual')
+  await page.getByText('More actions', { exact: true }).click()
   await button(page, 'Record a completed purchase').click()
   await page.getByLabel('Purchase date').fill('2026-11-15')
   await page.getByLabel('Actual unit price (USD)').fill('275')
@@ -72,7 +83,7 @@ test('tracks an individual purchase, weight, health, follow-up, recurring care a
   await expect(page.getByRole('region', { name: 'Actual spending' })).toContainText('$275.00')
 
   await open(page, 'Kunekune gilt #1')
-  await expect(page.getByLabel('Current animal quantity')).toHaveValue('1')
+  await expect(button(page, 'Schedule care')).toBeEnabled()
   await record(page, 'weight')
   await page.getByLabel('Measured weight').fill('125')
   await button(page, 'Save record').click()
@@ -92,7 +103,7 @@ test('tracks an individual purchase, weight, health, follow-up, recurring care a
   await page.getByRole('combobox', { name: 'Repeat', exact: true }).selectOption('Every six months')
   await button(page, 'Save event').click()
   await expect(page.getByText('Event saved.', { exact: true })).toBeVisible()
-  await button(page, 'Back').click()
+  await button(page, 'Back to Livestock').click()
   await page.getByRole('link', { name: 'Calendar', exact: true }).click()
   await expect(page.getByRole('button', { name: /Dec 2.*Follow-up: Hoof check/ })).toBeVisible()
   for (let index = 0; index < 6; index++) await button(page, 'Next month').click()
@@ -100,6 +111,7 @@ test('tracks an individual purchase, weight, health, follow-up, recurring care a
   await expect(page.locator('.calendar-agenda').getByRole('button', { name: /^Seasonal hoof check/ })).toBeVisible()
 
   await open(page, 'Kunekune gilt #1')
+  await page.getByText('More actions', { exact: true }).click()
   await button(page, 'Record a sale').click()
   await page.getByLabel('Sale price per unit (USD)').fill('320')
   await button(page, 'Save sale').click()
@@ -109,7 +121,7 @@ test('tracks an individual purchase, weight, health, follow-up, recurring care a
   await search(page).fill('Kunekune gilt #1')
   await button(page, 'History').click()
   await button(page, 'Kunekune gilt #1').click()
-  await expect(page.getByText('Life-cycle status · Sold', { exact: true })).toBeVisible()
+  await expect(page.locator('.animal-description').getByText(/Sold/)).toBeVisible()
   await expect(page.getByText('Health history · 1')).toBeVisible()
   await expect(page.getByText('Financial history · 2')).toBeVisible()
   await expect(page.getByText('Review livestock schedules')).toBeVisible()
@@ -254,7 +266,7 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await expect(page.getByRole('heading', { name: 'Group relationships' })).toBeVisible()
   await expect(page.getByText('Birth litter', { exact: false })).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Intended purpose', exact: true })).toHaveValue('For sale')
-  await button(page, 'Back').click()
+  await button(page, 'Back to Livestock').click()
   await expect(page.getByRole('heading', { name: 'Grow-out shelter', exact: true })).toBeVisible()
   await button(page, 'Back to Livestock').click()
   await page.getByRole('link', { name: 'Overview', exact: true }).click()

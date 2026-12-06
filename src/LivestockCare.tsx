@@ -1,0 +1,84 @@
+import { useState } from 'react'
+import { CalendarClock, Check, ChevronRight } from 'lucide-react'
+import { calendarEntries, dateLabel, type CalendarEntry } from './calendar'
+import { DeleteEventForm, EventCompletionForm, EventForm } from './CalendarForms'
+import { useInventory } from './context'
+import { DisclosureSummary } from './DisclosureSummary'
+import { livestockTitle } from './livestock'
+import { addDays, localDate } from './model'
+import { db } from './storage'
+import { allowDiscard } from './unsaved'
+
+export function Withdrawals({ itemId }: { itemId?: string }) {
+  const { data } = useInventory()
+  const today = localDate()
+  const rows = data.livestockRecords.filter(record => record.kind === 'health' &&
+    (record.meatUntil >= today || record.milkUntil >= today) &&
+    (!itemId || record.itemId === itemId || record.recipients?.some(row => row.itemId === itemId) ||
+      record.additionalAnimals?.some(row => row.itemId === itemId)))
+  if (!rows.length) return null
+  return <details className="overview-card" open><DisclosureSummary>Recorded withdrawal dates</DisclosureSummary>
+    <ul className="plain-list">{rows.map(record => record.kind === 'health' && <li key={record.id}>
+      <strong>{record.animalName} · {livestockTitle(record)}</strong>
+      {record.meatUntil >= today && <div>Meat until {record.meatUntil}</div>}
+      {record.milkUntil >= today && <div>Milk or eggs until {record.milkUntil}</div>}
+    </li>)}</ul>
+  </details>
+}
+
+export function CareSchedule({ itemId }: { itemId?: string }) {
+  const { data, run, openItem } = useInventory()
+  const today = localDate()
+  const [editor, setEditor] = useState<{ entry: Extract<CalendarEntry, { source: 'manual' }>; mode: 'edit' | 'complete' | 'delete' }>()
+  const [busy, setBusy] = useState('')
+  const entries = calendarEntries(data, { from: addDays(today, -90), to: addDays(today, 30) },
+    { agenda: 'upcoming', type: 'Livestock care' }).filter(entry => !itemId || entry.itemId === itemId)
+  const recent = data.livestockRecords.filter(record => record.kind === 'health' || record.kind === 'weight').sort((a, b) =>
+    b.date.localeCompare(a.date) || b.modified.localeCompare(a.modified)).slice(0, 10)
+  const edit = (entry: CalendarEntry, mode: NonNullable<typeof editor>['mode']) => {
+    if (entry.source === 'manual' && allowDiscard()) setEditor({ entry, mode })
+  }
+  async function complete(entry: CalendarEntry) {
+    if (entry.source !== 'manual' || busy || !allowDiscard()) return
+    const { series, occurrence } = entry
+    if (occurrence.event.documentedTreatment) { edit(entry, 'complete'); return }
+    setBusy(entry.id)
+    try { await run(() => db.completeEvent(series.id, occurrence.index, localDate(), '', false, occurrence.scheduledDate, undefined, series), 'Care completed.') }
+    finally { setBusy('') }
+  }
+  const close = () => setEditor(undefined)
+  return <section className="livestock-care" aria-label={itemId ? 'Scheduled care' : 'Care dashboard'}>
+    {editor && <section className="overview-card">
+      {editor.mode === 'complete' ? <EventCompletionForm series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} /> :
+        editor.mode === 'delete' ? <DeleteEventForm series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} /> :
+        <EventForm date={editor.entry.date} series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} />}
+      {editor.mode === 'delete' && editor.entry.series.recurrence && <button className="text-button" onClick={async () => {
+        const { series, occurrence } = editor.entry
+        if (await run(() => db.removeEvent(series.id, occurrence.index, 'one', true, series), 'Occurrence skipped.')) close()
+      }}>Skip this occurrence</button>}
+    </section>}
+    {([
+      ['Overdue care', entries.filter(row => row.date < today && !row.projected)],
+      ['Due today', entries.filter(row => row.date === today)],
+      ['Upcoming care', entries.filter(row => row.date > today)],
+    ] as const).map(([title, rows]) => (rows.length > 0 || !itemId) && <section className="overview-card" key={title}>
+      <h2>{title}</h2>
+      {rows.length ? <ul className="plain-list livestock-rows">{rows.slice(0, 20).map(entry => <li className="care-entry" key={entry.id}>
+        {entry.source === 'manual' && !entry.projected && <button className="secondary care-complete" aria-label={'Complete ' + entry.title} disabled={!!busy} onClick={() => void complete(entry)}><Check size={17} /></button>}
+        {entry.source === 'manual' ? <button className="livestock-row" onClick={() => edit(entry, 'edit')}>
+          <CalendarClock size={17} /><span><strong>{entry.title}</strong><small>{[entry.equipmentName, dateLabel(entry.date, { dateStyle: 'medium' })].filter(Boolean).join(' · ')}</small></span><ChevronRight size={17} />
+        </button> : <span>{entry.title} · {entry.date}</span>}
+        {entry.source === 'manual' && !entry.projected && <button className="text-button" aria-label={'Remove ' + entry.title} onClick={() => edit(entry, 'delete')}>Remove</button>}
+      </li>)}</ul> : <p className="muted">No scheduled care.</p>}
+    </section>)}
+    {!itemId && <><Withdrawals /><section className="overview-card">
+      <h2>Recent care and weights</h2>
+      {recent.length ? <ul className="plain-list livestock-rows">{recent.map(record => {
+        const animal = data.items.find(item => item.id === record.itemId)
+        const summary = <><span><strong>{livestockTitle(record)}</strong><small>{record.animalName} · {record.date}</small></span><ChevronRight size={17} /></>
+        return <li key={record.id}>{animal ? <button className="livestock-row history-link" onClick={() => openItem(animal, undefined, record.id)}>{summary}</button> :
+          <div>{livestockTitle(record)} · {record.animalName} · {record.date}</div>}</li>
+      })}</ul> : <p className="muted">No care or weights recorded.</p>}
+    </section></>}
+  </section>
+}
