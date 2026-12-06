@@ -2,9 +2,8 @@ import { DisclosureSummary } from './DisclosureSummary'
 import { useEffect, useState } from 'react'
 import { Bird, CalendarClock, CalendarPlus, ChevronDown, ChevronRight, ClipboardPlus, Layers, PawPrint, Plus, Search, SlidersHorizontal } from 'lucide-react'
 import { useInventory } from './context'
-import { activeLivestock, livestockParent, livestockTotals } from './livestock'
+import { activeLivestock, lifeStatuses, livestockDefaults, livestockParent, livestockTotals } from './livestock'
 import { addDays, collectionBalances, individualCollection, localDate, newItem, type Item } from './model'
-import { livestockDefaults, lifeStatuses } from './livestock'
 import { calendarEntries, dateLabel, type CalendarEntry } from './calendar'
 import { inventorySearchText } from './inventorySearch'
 import { InventoryRowActions } from './InventoryRowActions'
@@ -140,7 +139,7 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
         <button className="secondary filter-trigger" aria-label="Livestock filters" aria-expanded={filters} onClick={() => setFilters(!filters)}><SlidersHorizontal size={20} /></button></div>
       {filters && <section className="overview-card">
         <Field label="Location filter"><select value={location} onChange={event => setLocation(event.target.value)}><option value="">All</option>{[...new Set(animals.map(item => item.location).filter(Boolean))].sort().map(value => <option key={value}>{value}</option>)}</select></Field>
-        <Field label="Lifecycle status"><select value={status} onChange={event => { setStatus(event.target.value); if (event.target.value && event.target.value !== 'Active') setTab('History') }}>
+        <Field label="Lifecycle status"><select value={status} onChange={event => { setStatus(event.target.value); if (event.target.value) setTab(event.target.value === 'Active' ? 'Animals' : 'History') }}>
           <option value="">All</option>{[...lifeStatuses, 'Archived'].map(value => <option key={value}>{value}</option>)}</select></Field>
         <button className="text-button" onClick={() => { setLocation(''); setStatus('') }}>Reset</button>
       </section>}
@@ -148,7 +147,7 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
         const rows = entry.items.filter(item => {
           const parent = item.collectionId ? byId.get(item.collectionId) : undefined
           const nested = parent && activeEntry(parent) && speciesKey(parent) === key
-          return (tab === 'History' ? !activeEntry(item) : activeEntry(item) && (!nested || !!search)) && matches(item)
+          return (tab === 'History' ? !activeEntry(item) : activeEntry(item) && (!nested || !!search || !!location)) && matches(item)
         })
         if (!rows.length && (tab === 'History' || search || location || status)) return null
         const expansionKey = search ? 'search:' + key : key
