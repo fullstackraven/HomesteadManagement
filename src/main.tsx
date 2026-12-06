@@ -283,7 +283,7 @@ function App() {
               <button aria-pressed={!seasonal} onClick={() => navigate('Calendar')}>Calendar</button>
               <button aria-pressed={seasonal} onClick={() => navigate('Calendar', {}, true)}>Seasonal Planner</button>
             </div>
-            <h1>Calendar</h1>
+            <h1>{seasonal ? 'Seasonal Planner' : 'Calendar'}</h1>
             <div hidden={seasonal}><Calendar agendaMode={agendaMode} navigateAgenda={mode => navigate('Calendar', {}, false, mode)} active={!seasonal} key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /></div>
             <div hidden={!seasonal}>{plannerVisited && <Suspense fallback={<p role="status">Opening Seasonal Planner…</p>}><SeasonalPlanner active={seasonal} openEvent={(date, eventId) => {
               if (!navigate('Calendar')) return
