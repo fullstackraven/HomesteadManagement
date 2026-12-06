@@ -163,8 +163,8 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
           ]} />}
         </>}
         {!converted && (!livestock || view === 'Members') && <>
-          <div className="overview-card quantity-overview">
-            <small>{item.type === 'Livestock' ? 'Current population' : 'Quantity owned'}</small>
+          <div className={livestock ? "workspace-metrics workspace-stock" : "overview-card quantity-overview"}>
+            <small>{livestock ? 'Current population · Quantity tracking' : 'Quantity owned'}</small>
             <div className="quantity-balance">
               {editable && item.type !== 'Livestock' && activeCount !== null && <button className="secondary member-add" aria-label="Decrease stock"
                 disabled={activeCount <= 0} onClick={() => adjustStock('decrease')}><Minus size={18} /></button>}
@@ -173,7 +173,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
                 onClick={() => adjustStock('increase')}><Plus size={18} /></button>}
             </div>
             {editable && !livestock && <button className="text-button" onClick={() => adjustStock('count')}>Adjust quantity</button>}
-            {item.location && <div className="line quantity-location"><strong>Location</strong><span>{item.location}</span></div>}
+            {!livestock && item.location && <div className="line quantity-location"><strong>Location</strong><span>{item.location}</span></div>}
           </div>
           {panel === 'stock' && (item.livestock ? <GroupDetails item={item} countOnly close={closePanel} /> :
             <div className="overview-card"><TrackingEditor item={item} editor="stock" initialOperation={stockOperation} close={closePanel} /></div>)}

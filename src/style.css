@@ -574,3 +574,10 @@ details[open] > .disclosure-summary > svg { transform: rotate(180deg) }
 .livestock-editor input[type=number], .livestock-workspace input[name=weight] { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
 .livestock-editor h3, .workspace-members-editor h3 { margin: 0 0 .4rem; }
 .livestock-record-form .form-grid, .livestock-workspace .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr)); }
+.livestock-workspace .group-counts { margin: 0; padding: 0; border: 0; background: transparent; }
+.livestock-workspace .purpose-filter, .livestock-workspace .purpose-unassigned { display: flex; flex: 0 1 auto; align-items: center; gap: .35rem; border: 0; border-radius: .65rem; padding: .35rem .6rem; background: var(--inset); }
+.livestock-workspace .purpose-filter strong { font-size: 1rem; }
+.livestock-workspace .members-heading, .livestock-workspace .member-list { margin-block: 0; }
+.livestock-workspace .member-list input[type=checkbox] { inline-size: 24px; block-size: 24px; flex: none; }
+.workspace-stock { align-items: center; }
+.workspace-stock .group-quantity { font-size: 1.25rem; }

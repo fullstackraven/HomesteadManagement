@@ -12,6 +12,8 @@ for (const { theme, width } of [{ theme: 'light', width: 375 }, { theme: 'dark',
     const groupView = (name: string) => page.getByRole('group', { name: 'Group views' }).getByRole('button', { name, exact: true })
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const capture = async (name: string) => {
+      const dismiss = button('Dismiss message')
+      if (await dismiss.isVisible()) await dismiss.click()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
       await page.screenshot({ path: info.outputPath(name + '.png'), fullPage: true })
     }

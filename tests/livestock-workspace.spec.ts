@@ -31,6 +31,7 @@ for (const variant of [{ theme: 'light', width: 375 }, { theme: 'dark', width: 3
     await expect(page.getByRole('button', { name: /Egg production 4/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /Breeding 0|Processing 0|For sale 0/ })).toHaveCount(0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(variant.width)
+    if (await button('Dismiss message').isVisible()) await button('Dismiss message').click()
     await page.screenshot({ path: info.outputPath('laying-hens.png'), fullPage: true })
     await button('Basket').click()
     await expect(page.getByRole('heading', { name: 'Basket' })).toBeVisible()
