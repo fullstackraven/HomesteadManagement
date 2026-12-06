@@ -110,16 +110,16 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
         </details>
       })}
     </section>}
-    <section className="overview-card livestock-population" aria-label="Livestock population">
+    {tab === 'Animals' && <section className="overview-card livestock-population" aria-label="Livestock population">
       <div className="metrics"><div><strong>{population}</strong><span>Active animals</span></div><div><strong>{speciesCount}</strong><span>Active species</span></div></div>
       {!!population && <><div className="livestock-breakdown" aria-hidden="true">{activeSpecies.map(([key, entry], index) =>
         <span key={key} style={{ flexGrow: entry.count, background: colors[index % colors.length] }} />)}</div>
         <div className="livestock-legend">{activeSpecies.map(([key, entry], index) => <span key={key}>
           <i style={{ background: colors[index % colors.length] }} />{speciesLabel(entry.name)} {entry.count}</span>)}</div></>}
-    </section>
-    {!adding && <div className="livestock-shortcuts">
-      <button onClick={() => addAnimal(defaultContext)}><PawPrint />Add animal</button>
-      <button onClick={() => newGroup(defaultContext)}><Layers />New group</button>
+    </section>}
+    {!adding && tab !== 'History' && <div className={'livestock-shortcuts ' + (tab === 'Animals' ? 'animal-dashboard-shortcuts' : 'animal-shortcuts')}>
+      {tab === 'Animals' && <><button onClick={() => addAnimal(defaultContext)}><PawPrint />Add animal</button>
+        <button onClick={() => newGroup(defaultContext)}><Layers />New group</button></>}
       <button onClick={() => { if (allowDiscard()) { setTarget(''); setTool(tool === 'record' ? undefined : 'record') } }}><ClipboardPlus />Record care</button>
       <button onClick={() => { if (allowDiscard()) { setTarget(''); setTool(tool === 'weight' ? undefined : 'weight') } }}><Scale />Record weight</button>
       <button onClick={() => { if (allowDiscard()) { setTarget(''); setTool(tool === 'schedule' ? undefined : 'schedule') } }}><CalendarPlus />Schedule</button>
@@ -132,7 +132,7 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
       {selected && tool !== 'schedule' && <AnimalRecordForm key={selected.id + tool} item={selected} kind={tool === 'weight' ? 'weight' : 'health'} close={() => setTool(undefined)} />}
       {tool === 'schedule' && (selected || target === ':general:') && <EventForm key={target} date={today} animal={selected} initial={{ type: 'Livestock care' }} close={() => setTool(undefined)} />}
     </section>}
-    {tab !== 'Care' && <><div className="title-line livestock-section-title"><h2>Upcoming care</h2><button className="text-button" onClick={() => setTab('Care')}>View all</button></div>
+    {tab === 'Animals' && <><div className="title-line livestock-section-title"><h2>Upcoming care</h2><button className="text-button" onClick={() => setTab('Care')}>View all</button></div>
     {careList(upcoming.slice(0, 2))}</>}
     <div className="tracking-choice" role="group" aria-label="Livestock views">{(['Animals', 'Care', 'History'] as const).map(value =>
       <button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</button>)}</div>

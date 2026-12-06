@@ -54,7 +54,7 @@ export function CareSchedule({ itemId }: { itemId?: string }) {
   const close = () => setEditor(undefined)
   return <section className="livestock-care" aria-label={itemId ? 'Scheduled care' : 'Care dashboard'}>
     {editor && <section className="overview-card" ref={editorRef}>
-      {editor.mode === 'complete' ? <EventCompletionForm series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} /> :
+      {editor.mode === 'complete' ? <><h2>Record treatment</h2><EventCompletionForm series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} /></> :
         editor.mode === 'delete' ? <DeleteEventForm series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} /> :
         <EventForm date={editor.entry.date} series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} />}
       {editor.mode === 'delete' && editor.entry.series.recurrence && <button className="text-button" onClick={async () => {

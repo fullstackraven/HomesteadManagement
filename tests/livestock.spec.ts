@@ -260,6 +260,7 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await expect(page.getByText('1 selected', { exact: true })).toBeVisible()
   await button(page, 'Record treatment').click()
   await page.getByLabel('Treatment name').fill('Recorded care fixture')
+  page.once('dialog', dialog => dialog.accept())
   await button(page, 'Record batch').click()
   await button(page, 'Select').click()
   await button(page, 'Select all active matching members').click()
