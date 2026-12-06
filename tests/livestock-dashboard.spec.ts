@@ -1,3 +1,4 @@
+import { addDays, localDate } from '../src/model'
 import { expect, test } from '@playwright/test'
 import { backup } from '../src/backup'
 import { reportedInventory } from './inventoryMetrics.fixture'
@@ -9,8 +10,15 @@ for (const [width, scheme] of [[375, 'light'], [390, 'dark']] as const) {
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await page.goto('/HomesteadManagement/#settings')
     await button('Restore backup').click()
+    const fixture = reportedInventory()
+    const date = addDays(localDate(), 1)
+    fixture.events.push({
+      id: 'flock-care', type: 'Livestock care', title: 'Clean chicken waterers', date,
+      itemId: 'animal-0', equipmentName: 'Test flock', notes: '', recurrence: null,
+      anchorDay: Number(date.slice(8)), cutoff: null, exceptions: [],
+    })
     await page.getByLabel('Import JSON backup').setInputFiles({ name: 'farm.json', mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(backup(reportedInventory()))) })
+      buffer: Buffer.from(JSON.stringify(backup(fixture))) })
     await button('Replace current inventory').click()
     await page.getByRole('link', { name: 'Inventory', exact: true }).click()
     await expect(page.getByText('Property & farm management')).toBeVisible()
@@ -24,10 +32,12 @@ for (const [width, scheme] of [[375, 'light'], [390, 'dark']] as const) {
     const population = page.getByRole('region', { name: 'Livestock population' })
     await expect(population.getByText('13', { exact: true })).toBeVisible()
     await expect(population.getByText('4', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Clean chicken waterers/ })).toBeVisible()
     await page.screenshot({ path: info.outputPath('dashboard.png') })
+    await page.getByRole('button', { name: /^Chickens 9 active animals/ }).click()
+    await page.locator('.livestock-species').screenshot({ path: info.outputPath('species.png') })
     await page.getByLabel('Search livestock').fill('Test flock')
     await expect(button('Test flock')).toBeVisible()
-    await page.locator('.livestock-species').screenshot({ path: info.outputPath('species.png') })
     await button('Test flock').click()
     await expect(page.getByRole('heading', { name: 'Test flock' })).toBeVisible()
     await page.screenshot({ path: info.outputPath('group.png') })

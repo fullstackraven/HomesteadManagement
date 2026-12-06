@@ -1,5 +1,7 @@
 # Homestead Management
 
+Property & farm management.
+
 Homestead Management is a private, single-user inventory, transaction, Calendar and livestock PWA. It starts with 674 unreviewed inventory entries in 21 categories. Ownership, costs, quantities, service schedules and notes are entered by the user. The app stores inventory in IndexedDB on the current browser or installed web app. The static host serves the app files.
 
 ## Use the app

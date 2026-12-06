@@ -245,7 +245,7 @@ export function Inventory({ focus, active }: { focus: InventoryFocus; active: bo
           setListMenu('')
           setMenu(false)
         }} archive={archive} remove={remove} archived={category.archived}>
-        <CategoryHead name={category.name + (category.archived ? ' (archived)' : '')} items={all} balances={balances} open={open}
+        <CategoryHead name={category.name + (category.archived ? ' (archived)' : '')} items={all} balances={balances} livestockRoot={false} open={open}
           onClick={() => {
             if (revealing) setCollapsedResults(previous => open ? [...previous, category.id] : previous.filter(id => id !== category.id))
             else void expand(open ? [...expanded].filter(id => id !== category.id) : [...expanded, category.id])

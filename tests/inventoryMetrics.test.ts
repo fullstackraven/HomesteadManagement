@@ -1,6 +1,7 @@
+import { newItem, type Item } from '../src/model'
 import { expect, it } from 'vitest'
 import { inventoryMetrics } from '../src/inventoryMetrics'
-import { lifeStatuses } from '../src/livestock'
+import { lifeStatuses, livestockDefaults } from '../src/livestock'
 import { reportedInventory } from './inventoryMetrics.fixture'
 
 it('separates applicable records, coverage, and animal counts for the reported inventory', () => {
@@ -36,5 +37,23 @@ it('handles empty, livestock-only, and non-livestock inventories', () => {
   expect(inventoryMetrics(items.filter(item => item.type !== 'Livestock'))).toMatchObject({
     activeEntries: 532, ownedEntries: 344, equipment: { total: 532, owned: 344, percent: 65 },
     livestock: { records: 0, animals: 0, species: 0 },
+  })
+})
+
+it('counts quantity populations and active group members without counting the converted container or former species', () => {
+  const item = (id: string, species: string, quantity: number | null): Item => ({
+    ...newItem('livestock', id), type: 'Livestock', name: id, status: 'Owned', quantity,
+    livestock: { ...livestockDefaults, species },
+  })
+  const container = item('group', 'Pig', null)
+  const group: Item = { ...container, trackingMode: 'Individual', livestock: { ...container.livestock!, tracking: 'Group' } }
+  const counted = item('flock', 'Chicken', 6)
+  const former = item('former', 'Goat', 0)
+  const owned: Item = { ...newItem('tools', 'owned'), name: 'Owned tool', status: 'Owned' }
+  expect(inventoryMetrics([group, { ...item('pig', 'Pig', 1), collectionId: group.id },
+    { ...counted, livestock: { ...counted.livestock!, tracking: 'Group' } },
+    { ...former, status: 'Unreviewed', livestock: { ...former.livestock!, lifeStatus: 'Sold' } }, owned])).toMatchObject({
+    activeEntries: 1, ownedEntries: 1, equipment: { total: 1, owned: 1, percent: 100 },
+    livestock: { animals: 7, species: 2 },
   })
 })

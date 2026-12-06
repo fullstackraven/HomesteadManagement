@@ -15,13 +15,14 @@ import { EventForm } from './CalendarForms'
 import { Field } from './ui'
 import { allowDiscard } from './unsaved'
 
-const speciesKey = (item: Item) => item.livestock?.species.trim().toLocaleLowerCase() || ''
+const speciesKey = (item: Item) => item.livestock?.species.trim().toLowerCase() || ''
 const speciesLabel = (name: string) => ({ Pig: 'Pigs', Chicken: 'Chickens', Turkey: 'Turkeys', Goat: 'Goats', Duck: 'Ducks' })[name] ?? name
 const colors = ['var(--fill)', '#a4b59c', '#b69d7d', '#819dab', '#b09ab0']
 
 export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: CalendarEntry) => void; active: boolean }) {
   const { data, openItem, preferences } = useInventory()
   const animals = data.items.filter(item => item.type === 'Livestock')
+  const byId = new Map(animals.map(item => [item.id, item]))
   const balances = collectionBalances(animals)
   const root = data.categories.find(category => !category.archived && livestockParent(category))
   const [tab, setTab] = useState<'Animals' | 'Care' | 'History'>('Animals')
@@ -144,7 +145,11 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
         <button className="text-button" onClick={() => { setLocation(''); setStatus('') }}>Reset</button>
       </section>}
       <div className="livestock-species">{buckets.map(([key, entry]) => {
-        const rows = entry.items.filter(item => (tab === 'History' ? !activeEntry(item) : activeEntry(item) && (!item.collectionId || !!search)) && matches(item))
+        const rows = entry.items.filter(item => {
+          const parent = item.collectionId ? byId.get(item.collectionId) : undefined
+          const nested = parent && activeEntry(parent) && speciesKey(parent) === key
+          return (tab === 'History' ? !activeEntry(item) : activeEntry(item) && (!nested || !!search)) && matches(item)
+        })
         if (!rows.length && (tab === 'History' || search || location || status)) return null
         const expansionKey = search ? 'search:' + key : key
         const open = expanded[expansionKey] ?? !!search
