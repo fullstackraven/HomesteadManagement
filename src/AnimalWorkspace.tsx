@@ -19,7 +19,9 @@ export function AnimalWorkspace({ item, close, created, recordFocus, fromGroup }
   item: Item; close: () => void; created: (item: Item) => void; recordFocus?: string; fromGroup: boolean
 }) {
   const { data, run, openItem, openTransactions } = useInventory()
-  const existing = data.items.some(row => row.id === item.id)
+  const [initiallyExisting] = useState(() => data.items.some(row => row.id === item.id))
+  const available = data.items.some(row => row.id === item.id)
+  const existing = initiallyExisting || available
   const [mode, setMode] = useState<'edit' | 'health' | 'weight' | 'schedule' | 'movement' | 'breeding' | 'delete'>()
   const [moving, setMoving] = useState(false)
   const profile = item.livestock!
@@ -31,6 +33,10 @@ export function AnimalWorkspace({ item, close, created, recordFocus, fromGroup }
   const active = !item.archived && profile.lifeStatus === 'Active'
   const closeMode = () => setMode(undefined)
   const show = (next: typeof mode) => { if (allowDiscard()) setMode(mode === next ? undefined : next) }
+  if (initiallyExisting && !available) return <div className="animal-workspace">
+    <button className="text-button" onClick={close}><ArrowLeft size={18} /> Back to Livestock</button>
+    <p role="status">This animal was removed elsewhere.</p>
+  </div>
   return <div className="animal-workspace">
     <button className="text-button" onClick={() => { if (allowDiscard()) close() }}><ArrowLeft size={18} /> {fromGroup ? 'Back to group' : 'Back to Livestock'}</button>
     <div className="title-line"><h1>{existing ? item.name : 'Add livestock'}</h1>

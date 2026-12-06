@@ -178,7 +178,6 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
 function History() {
   const { data, openItem } = useInventory()
   const animals = new Map(data.items.filter(item => item.type === 'Livestock').map(item => [item.id, item]))
-  const adjusted = data.livestockRecords.filter(record => record.kind === 'movement' && record.batchId && record.movement === 'Butchering')
   const movements = data.livestockRecords.filter(record => record.kind === 'movement')
   const seen = new Set<string>()
   const sales = data.sales.filter(record => record.itemId && animals.has(record.itemId)).map(record => ({
@@ -195,7 +194,7 @@ function History() {
     if (record.kind !== 'movement' || (record.batchId && seen.has(record.batchId))) return []
     if (record.batchId) seen.add(record.batchId)
     return [{ id: record.id, itemId: record.itemId, date: record.date, title: record.movement,
-      name: record.batchId && adjusted.some(row => row.id === record.id) ? 'Batch departure' : record.animalName }]
+      name: record.batchId ? 'Batch departure' : record.animalName }]
   })].sort((a, b) => b.date.localeCompare(a.date))
   const [limit, setLimit] = useState(20)
   if (!activity.length) return null

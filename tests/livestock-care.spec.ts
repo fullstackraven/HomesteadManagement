@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 
 for (const { theme, width } of [{ theme: 'light', width: 375 }, { theme: 'dark', width: 390 }] as const) {
   test('records animal care and member weights in ' + theme, async ({ page }, info) => {
+    test.setTimeout(60000)
     await page.emulateMedia({ colorScheme: theme })
     await page.setViewportSize({ width, height: 844 })
     await page.clock.setFixedTime(new Date(2026, 11, 6, 12))
@@ -39,7 +40,7 @@ for (const { theme, width } of [{ theme: 'light', width: 375 }, { theme: 'dark',
     await expect(page.getByText('Meat until 2026-12-08')).toBeVisible()
     await button('Schedule care').click()
     await page.getByLabel('Event name').fill('Check shelter')
-    await page.getByLabel('Repeat', { exact: true }).selectOption('Weekly')
+    await page.getByRole('combobox', { name: 'Repeat', exact: true }).selectOption('Weekly')
     await button('Save event').click()
     await button('Back to Livestock').click()
     await button('Care').click()
@@ -48,7 +49,14 @@ for (const { theme, width } of [{ theme: 'light', width: 375 }, { theme: 'dark',
     await expect(page.getByText('Care completed.', { exact: true })).toBeVisible()
     await page.getByRole('link', { name: 'Calendar', exact: true }).click()
     await expect(page.getByRole('button', { name: /Check shelter/ }).first()).toBeVisible()
+    await page.getByRole('button', { name: 'Complete Check shelter', exact: true }).first().click()
+    await expect(page.getByText('Task completed.', { exact: true })).toBeVisible()
     await page.goto('/HomesteadManagement/#livestock')
+    await button('Care').click()
+    const upcoming = page.getByRole('heading', { name: 'Upcoming care' }).locator('..')
+    await expect(upcoming.getByRole('button', { name: /Check shelter.*Dec 13/ })).toHaveCount(0)
+    await expect(upcoming.getByRole('button', { name: /Check shelter.*Dec 20/ })).toBeVisible()
+    await button('Animals').click()
     await button('New group').click()
     await page.getByLabel('Group name').fill('Winter litter')
     await page.getByLabel('Species', { exact: true }).fill('Pig')

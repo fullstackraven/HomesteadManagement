@@ -1207,7 +1207,7 @@ export class InventoryDatabase extends Dexie {
   }
 
   async recordBatchWeights(operation: string, expected: readonly Item[], date: string, unit: 'lb' | 'kg', weights: readonly number[]) {
-    await this.transaction('rw', [this.items, this.livestockRecords], async () => {
+    await this.transaction('rw', [this.items, this.meta, this.livestockRecords], async () => {
       const members = await this.requireBatchMembers(expected, 'livestock')
       if (!operation || weights.length !== members.length || date > localDate()) throw new Error('Enter a valid date and a weight for each animal.')
       const modified = new Date().toISOString()

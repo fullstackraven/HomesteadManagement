@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CalendarClock, Check, ChevronRight } from 'lucide-react'
 import { calendarEntries, dateLabel, type CalendarEntry } from './calendar'
 import { DeleteEventForm, EventCompletionForm, EventForm } from './CalendarForms'
@@ -31,7 +31,12 @@ export function CareSchedule({ itemId }: { itemId?: string }) {
   const today = localDate()
   const [editor, setEditor] = useState<{ entry: Extract<CalendarEntry, { source: 'manual' }>; mode: 'edit' | 'complete' | 'delete' }>()
   const [busy, setBusy] = useState('')
-  const entries = calendarEntries(data, { from: addDays(today, -90), to: addDays(today, 30) },
+  const [limit, setLimit] = useState(12)
+  const editorRef = useRef<HTMLElement>(null)
+  useEffect(() => { if (editor) editorRef.current?.scrollIntoView({ block: 'start' }) }, [editor])
+  const overdue = calendarEntries(data, { from: '0000-01-01', to: addDays(today, -1) },
+    { agenda: 'overdue', type: 'Livestock care', perSeries: limit + 1 }).filter(entry => !itemId || entry.itemId === itemId)
+  const entries = calendarEntries(data, { from: today, to: addDays(today, 30) },
     { agenda: 'upcoming', type: 'Livestock care' }).filter(entry => !itemId || entry.itemId === itemId)
   const recent = data.livestockRecords.filter(record => record.kind === 'health' || record.kind === 'weight').sort((a, b) =>
     b.date.localeCompare(a.date) || b.modified.localeCompare(a.modified)).slice(0, 10)
@@ -48,7 +53,7 @@ export function CareSchedule({ itemId }: { itemId?: string }) {
   }
   const close = () => setEditor(undefined)
   return <section className="livestock-care" aria-label={itemId ? 'Scheduled care' : 'Care dashboard'}>
-    {editor && <section className="overview-card">
+    {editor && <section className="overview-card" ref={editorRef}>
       {editor.mode === 'complete' ? <EventCompletionForm series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} /> :
         editor.mode === 'delete' ? <DeleteEventForm series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} /> :
         <EventForm date={editor.entry.date} series={editor.entry.series} occurrence={editor.entry.occurrence} close={close} />}
@@ -58,18 +63,19 @@ export function CareSchedule({ itemId }: { itemId?: string }) {
       }}>Skip this occurrence</button>}
     </section>}
     {([
-      ['Overdue care', entries.filter(row => row.date < today && !row.projected)],
+      ['Overdue care', overdue],
       ['Due today', entries.filter(row => row.date === today)],
       ['Upcoming care', entries.filter(row => row.date > today)],
     ] as const).map(([title, rows]) => (rows.length > 0 || !itemId) && <section className="overview-card" key={title}>
       <h2>{title}</h2>
-      {rows.length ? <ul className="plain-list livestock-rows">{rows.slice(0, 20).map(entry => <li className="care-entry" key={entry.id}>
+      {rows.length ? <ul className="plain-list livestock-rows">{rows.slice(0, limit).map(entry => <li className="care-entry" key={entry.id}>
         {entry.source === 'manual' && !entry.projected && <button className="secondary care-complete" aria-label={'Complete ' + entry.title} disabled={!!busy} onClick={() => void complete(entry)}><Check size={17} /></button>}
         {entry.source === 'manual' ? <button className="livestock-row" onClick={() => edit(entry, 'edit')}>
           <CalendarClock size={17} /><span><strong>{entry.title}</strong><small>{[entry.equipmentName, dateLabel(entry.date, { dateStyle: 'medium' })].filter(Boolean).join(' · ')}</small></span><ChevronRight size={17} />
         </button> : <span>{entry.title} · {entry.date}</span>}
         {entry.source === 'manual' && !entry.projected && <button className="text-button" aria-label={'Remove ' + entry.title} onClick={() => edit(entry, 'delete')}>Remove</button>}
       </li>)}</ul> : <p className="muted">No scheduled care.</p>}
+      {rows.length > limit && <button className="text-button" onClick={() => setLimit(limit + 12)}>Show more</button>}
     </section>)}
     {!itemId && <><Withdrawals /><section className="overview-card">
       <h2>Recent care and weights</h2>
