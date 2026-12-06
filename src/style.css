@@ -529,3 +529,55 @@ details[open] > .disclosure-summary > svg { transform: rotate(180deg) }
 .weight-column { flex: 1; min-width: 2rem; text-align: center; }
 .weight-bar { background: var(--fill); border-radius: .25rem .25rem 0 0; }
 .animal-dashboard-shortcuts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
+/* Shared livestock profile and editor surfaces. */
+.livestock-workspace { display: grid; gap: .75rem; min-width: 0; }
+.livestock-identity { display: grid; gap: .25rem; }
+.workspace-back { justify-self: start; min-height: 42px; }
+.workspace-identity-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .65rem; align-items: start; }
+.workspace-identity-row h1 { margin: 0; font-size: clamp(1.4rem, 5vw, 1.85rem); line-height: 1.15; overflow-wrap: anywhere; }
+.workspace-identity-row .secondary { min-height: 44px; padding-inline: .65rem; }
+.workspace-symbol { display: grid; place-items: center; inline-size: 42px; block-size: 42px; border-radius: 13px; background: var(--inset); color: var(--accent); }
+.workspace-subtitle, .workspace-status { color: var(--muted); margin-top: .25rem; overflow-wrap: anywhere; }
+.workspace-status { display: flex; gap: .3rem; flex-wrap: wrap; color: var(--accent); font-size: .8rem; }
+.workspace-status span, .workspace-metrics > div { background: var(--inset); border-radius: .55rem; padding: .22rem .45rem; }
+.workspace-metrics { display: flex; flex-wrap: wrap; align-items: stretch; gap: .4rem; margin: 0; }
+.workspace-metrics > div { padding: .45rem .7rem; }
+.workspace-metrics dt, .workspace-info dt { color: var(--muted); font-size: .8rem; }
+.workspace-metrics dd, .workspace-info dd { margin: .15rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.workspace-quick, .workspace-views { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .18rem; }
+.workspace-quick button { border: 0; background: none; display: grid; justify-items: center; gap: .25rem; min-height: 44px; padding: .2rem; font-size: .8rem; font-weight: 600; }
+.workspace-views { border-radius: .8rem; background: var(--inset); padding: .2rem; }
+.workspace-views button { border: 0; background: none; border-radius: .6rem; min-height: 42px; padding: .2rem; font-size: .84rem; }
+.workspace-views button[aria-pressed=true] { background: var(--surface); color: var(--accent); font-weight: 700; }
+.workspace-section h2, .workspace-menu h2 { margin: .25rem 0 .4rem; font-size: 1rem; }
+.workspace-menu { display: grid; gap: .3rem; }
+.workspace-menu .overview-card, .workspace-batch-menu, .workspace-info { padding-block: .1rem; }
+.workspace-action, .workspace-batch-menu button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .55rem; min-height: 44px; width: 100%; border: 0; background: none; text-align: start; padding: .45rem 0; }
+.workspace-action + .workspace-action, .workspace-batch-menu button + button, .workspace-info > div + div { border-top: 1px solid var(--line); }
+.workspace-action svg { color: var(--accent); }
+.workspace-action.workspace-danger, .workspace-action.workspace-danger svg { color: var(--danger); }
+.workspace-info { margin: 0; }
+.workspace-info > div { padding-block: .52rem; }
+.workspace-info dd .text-button { text-align: start; white-space: normal; padding-inline: 0; }
+.workspace-group-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem .65rem; margin: 0; color: var(--muted); font-size: .88rem; }
+.livestock-workspace .group-counts { display: flex; gap: .5rem; flex-wrap: wrap; }
+.livestock-workspace .purpose-filter { text-align: left; flex: 1 0 auto; }
+.workspace-records:empty { display: none; }
+.workspace-records > details { margin-block: .3rem; }
+.workspace-section .text-button, .workspace-records button { overflow-wrap: anywhere; }
+.workspace-history h3 { margin: 0 0 .35rem; font-size: .94rem; }
+.workspace-history .plain-list > li { border-bottom: 1px solid var(--line); padding-block: .15rem; }
+.workspace-history .plain-list > li:last-child { border-bottom: 0; }
+.workspace-history .plain-list button { min-height: 42px; text-align: start; }
+.livestock-editor .field input, .livestock-editor .field select, .workspace-members-editor .field input { min-width: 0; min-height: 44px; }
+.livestock-editor input[type=number], .livestock-workspace input[name=weight] { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.livestock-editor h3, .workspace-members-editor h3 { margin: 0 0 .4rem; }
+.livestock-record-form .form-grid, .livestock-workspace .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr)); }
+.livestock-workspace .group-counts { margin: 0; padding: 0; border: 0; background: transparent; }
+.livestock-workspace .purpose-filter, .livestock-workspace .purpose-unassigned { display: flex; flex: 0 1 auto; align-items: center; gap: .35rem; border: 0; border-radius: .65rem; padding: .35rem .6rem; background: var(--inset); }
+.livestock-workspace .purpose-filter strong { font-size: 1rem; }
+.livestock-workspace .members-heading, .livestock-workspace .member-list { margin-block: 0; }
+.livestock-workspace .member-list input[type=checkbox] { inline-size: 24px; block-size: 24px; flex: none; }
+.workspace-stock { align-items: center; }
+.workspace-stock .group-quantity { font-size: 1.25rem; }

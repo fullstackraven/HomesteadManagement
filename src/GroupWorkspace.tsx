@@ -1,9 +1,10 @@
+import { LivestockIdentity, QuickAction, WorkspaceAction, WorkspaceRows, WorkspaceViews } from './LivestockWorkspaceUI'
 import { BatchWeights } from './BatchWeights'
 import { CareSchedule } from './LivestockCare'
 import { GroupDetails, GroupHistory, GroupService, RenameMembers } from './GroupForms'
 import { GroupDeletion } from './GroupDeletion'
 import { EventForm } from './CalendarForms'
-import { LivestockDetails } from './LivestockDetails'
+import { AnimalRecordForm, LivestockDetails } from './LivestockDetails'
 import { ServiceCorrection } from './ServiceCorrection'
 import { TrackingEditor } from './InventoryTracking'
 import { InventoryRowActions } from './InventoryRowActions'
@@ -12,7 +13,7 @@ import { LocationInput } from './Locations'
 import { inventorySearchText } from './inventorySearch'
 import { BatchAction } from './BatchAction'
 import { useState } from 'react'
-import { ArrowLeft, ChevronRight, Layers, Minus, PawPrint, Plus, Search } from 'lucide-react'
+import { Archive, ArrowLeft, CalendarPlus, ChevronRight, ClipboardPlus, Ellipsis, Layers, Minus, PawPrint, Plus, Scale, Search, ShoppingBag, Tag, Trash2, Truck } from 'lucide-react'
 import { useInventory } from './context'
 import { MemberNames } from './MemberNames'
 import { nextMemberNumber, numberedNames, suggestedMemberName } from './inventoryGroups'
@@ -32,7 +33,10 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
   item: Item; back: () => void; openMember: (item: Item) => void; recordFocus?: string; returnTo: string
 }) {
   const { data, run, openTransactions } = useInventory()
-  const [panel, setPanel] = useState<'stock' | 'existing' | 'batch' | 'convert' | 'purpose' | 'lifecycle' | 'move' | 'rename' | 'edit' | 'delete' | 'schedule' | 'record' | 'weight'>()
+  const [panel, setPanel] = useState<'stock' | 'existing' | 'batch' | 'convert' | 'purpose' | 'lifecycle' | 'move' | 'rename' | 'edit' | 'delete' | 'schedule' | 'record' | 'weight' | 'more' | 'movement' | 'breeding' | 'group-weight'>()
+  const livestock = !!item.livestock
+  const [view, setView] = useState<'Members' | 'Care' | 'Details' | 'History'>(recordFocus ? 'Care' : 'Members')
+  const [operations, setOperations] = useState(false)
   const [action, setAction] = useState('Sale')
   const [filter, setFilter] = useState<IntendedPurpose>()
   const [service, setService] = useState<Service>()
@@ -76,28 +80,92 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
     if (!allowDiscard()) return
     closePanel()
     showHistory(false)
+    setView('Members')
     setFilter(filter === purpose ? undefined : purpose)
     setSelection([])
     setLimit(50)
   }
+  const leave = () => { if (allowDiscard()) back() }
+  const changeView = (next: typeof view) => {
+    if (!allowDiscard()) return
+    closePanel()
+    setView(next)
+    showHistory(next === 'History')
+    setSelecting(false)
+    setSelection([])
+    setOperations(false)
+    setLimit(50)
+  }
+  const add = () => {
+    if (!allowDiscard()) return
+    setView('Members'); showHistory(false); setSelecting(false); setSelection([]); setOperations(false)
+    setPanel(converted ? 'batch' : 'stock')
+  }
+  const archived = () => { if (allowDiscard() && confirm(item.archived ? 'Restore this group?' : 'Archive this group? Member records stay in inventory.')) void run(() => db.changeItem(item, 'toggle-archived'), item.archived ? 'Group restored.' : 'Group archived.').then(ok => { if (ok) closePanel() }) }
+  const deleteGroup = () => { selectPanel('delete'); requestAnimationFrame(() => document.querySelector('[aria-label="Review deletion"]')?.scrollIntoView({ block: 'nearest' })) }
+  if (livestock && panel === 'edit') return <div className="livestock-workspace">
+    <LivestockIdentity name="Edit group" subtitle={item.name} icon={Layers} back={() => { if (allowDiscard()) closePanel() }} backLabel="Back to group" />
+    <GroupDetails item={item} close={closePanel} />
+  </div>
   return <>
-    <button className="text-button" onClick={() => { if (allowDiscard()) back() }}><ArrowLeft size={18} /> Back to {returnTo}</button>
-    <div className="title-line"><h1>{item.name}</h1><button className="secondary" onClick={() => selectPanel('edit')}>Edit</button></div>
-    {panel === 'edit' && <GroupDetails item={item} close={closePanel} />}
-    {panel === 'delete' && <GroupDeletion item={item} close={closePanel} deleted={back} />}
-      <section className="panel group-workspace">
-        <p className="muted">{[item.livestock?.breed, converted ? `${activeCount} active ${item.type === 'Livestock' ? (activeCount === 1 ? 'animal' : 'animals') : (activeCount === 1 ? 'member' : 'members')}` : 'Quantity tracking'].filter(Boolean).join(' · ')}</p>
+    {!livestock && <><button className="text-button" onClick={leave}><ArrowLeft size={18} /> Back to {returnTo}</button>
+      <div className="title-line"><h1>{item.name}</h1><button className="secondary" onClick={() => selectPanel('edit')}>Edit</button></div>
+      {panel === 'edit' && <GroupDetails item={item} close={closePanel} />}</>}
+    <section className={livestock ? 'group-workspace livestock-workspace' : 'panel group-workspace'}>
+      {livestock ? <>
+        <LivestockIdentity icon={Layers} name={item.name} subtitle={[item.livestock?.species, item.livestock?.breed].filter(Boolean).join(' · ')}
+          back={leave} backLabel={'Back to ' + returnTo} edit={() => selectPanel('edit')} />
+        {converted && <p className="workspace-group-summary"><strong>{activeCount} active {activeCount === 1 ? 'animal' : 'animals'}</strong>
+          {!!former.length && <span>{former.length} former</span>}<span>Individual tracking</span></p>}
+      </> : <p className="muted">{converted ? `${activeCount} active ${activeCount === 1 ? 'member' : 'members'}` : 'Quantity tracking'}</p>}
+      {panel === 'delete' && <GroupDeletion item={item} close={closePanel} deleted={back} />}
         {converted && item.type === 'Livestock' && <div className="overview-card group-counts">
-          {intendedPurposes.filter(purpose => purpose !== 'Unassigned' &&
-            (purposes.has(purpose) || purpose === 'For sale' || purpose === 'Breeding' || purpose === 'Processing')).map(purpose =>
+          {intendedPurposes.filter(purpose => purpose !== 'Unassigned' && purposes.has(purpose)).map(purpose =>
             <button className="text-button purpose-filter" key={purpose} aria-pressed={filter === purpose} onClick={() => choosePurpose(purpose)}>
               <strong>{purposes.get(purpose) ?? 0}</strong><small>{purpose}</small><span className="sr-only">{purpose} {purposes.get(purpose) ?? 0}</span>
             </button>)}
           {!!purposes.get('Unassigned') && <button className="text-button purpose-unassigned" aria-pressed={filter === 'Unassigned'} onClick={() => choosePurpose('Unassigned')}>{purposes.get('Unassigned')} unassigned</button>}
         </div>}
-        {!converted && <>
-          <div className="overview-card quantity-overview">
-            <small>{item.type === 'Livestock' ? 'Current population' : 'Quantity owned'}</small>
+        {livestock && <>
+          <div className="workspace-quick">
+            <QuickAction icon={Plus} label="Add" name={converted ? 'Add members' : 'Adjust quantity'} run={add} disabled={!editable} />
+            <QuickAction icon={ClipboardPlus} label="Care" name="Record group care" run={() => { if (allowDiscard()) { setView('Care'); setPanel('record') } }} />
+            <QuickAction icon={CalendarPlus} label="Schedule" name="Schedule group care" disabled={!editable} run={() => { if (allowDiscard()) { setView('Care'); setPanel('schedule') } }} />
+            <QuickAction icon={Ellipsis} label="More" name="More group actions" run={() => selectPanel('more')} expanded={panel === 'more'} />
+          </div>
+          {panel === 'more' && <section className="workspace-menu" aria-label="More group actions">
+            <h2>Group management</h2><div className="overview-card">
+              <WorkspaceAction icon={Truck} run={() => selectPanel('movement')}>Record life-cycle event</WorkspaceAction>
+              <WorkspaceAction icon={ClipboardPlus} run={() => selectPanel('breeding')}>Record breeding</WorkspaceAction>
+              <WorkspaceAction icon={Scale} run={() => { if (allowDiscard()) { setView('Care'); setPanel('group-weight') } }}>Record group weight</WorkspaceAction>
+              {editable && <WorkspaceAction icon={Plus} run={add}>{converted ? 'Manage membership' : 'Adjust group quantity'}</WorkspaceAction>}
+              {editable && converted && <WorkspaceAction icon={Scale} run={() => { changeView('Members'); setSelecting(true); setOperations(true) }}>Select members to weigh</WorkspaceAction>}
+              {editable && !converted && item.quantity !== null && item.quantity <= 100 && <WorkspaceAction icon={Layers} run={() => { if (allowDiscard()) { setView('Members'); setPanel('convert') } }}>Track individually</WorkspaceAction>}
+            </div>
+            {editable && !converted && <><h2>Financial</h2><div className="overview-card">
+              <WorkspaceAction icon={ShoppingBag} run={() => openTransactions({ mode: 'record', itemId: item.id })}>Record a completed purchase</WorkspaceAction>
+              <WorkspaceAction icon={Tag} run={() => openTransactions({ mode: 'sale', itemId: item.id })}>Record a sale</WorkspaceAction>
+            </div></>}
+            <h2>Record management</h2><div className="overview-card">
+              <WorkspaceAction icon={Archive} run={archived}>{item.archived ? 'Restore' : 'Archive'}</WorkspaceAction>
+              <WorkspaceAction icon={Trash2} danger run={deleteGroup}>Delete</WorkspaceAction>
+            </div>
+          </section>}
+          {(panel === 'movement' || panel === 'breeding') &&
+            <AnimalRecordForm key={panel} item={item} kind={panel} close={closePanel} />}
+          <WorkspaceViews views={['Members', 'Care', 'Details', 'History']} selected={view} choose={changeView} label="Group views" />
+          {view === 'Details' && <WorkspaceRows rows={[
+            ['Species', item.livestock?.species || 'Not recorded'], ['Breed', item.livestock?.breed || 'Not recorded'],
+            ['Tracking', converted ? 'Individual' : 'Quantity'],
+            ...(item.location ? [['Location', item.location] as const] : []),
+            ...(item.livestock?.birth ? [['Born', item.livestock.birth] as const] : []),
+            ...(item.livestock?.acquired ? [['Acquired', item.livestock.acquired] as const] : []),
+            ...(item.notes ? [['Notes', item.notes] as const] : []),
+          ]} />}
+        </>}
+        {!converted && (!livestock || view === 'Members') && <>
+          <div className={livestock ? "workspace-metrics workspace-stock" : "overview-card quantity-overview"}>
+            <small>{livestock ? 'Current population · Quantity tracking' : 'Quantity owned'}</small>
             <div className="quantity-balance">
               {editable && item.type !== 'Livestock' && activeCount !== null && <button className="secondary member-add" aria-label="Decrease stock"
                 disabled={activeCount <= 0} onClick={() => adjustStock('decrease')}><Minus size={18} /></button>}
@@ -105,8 +173,8 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
               {editable && item.type !== 'Livestock' && activeCount !== null && <button className="secondary member-add" aria-label="Increase stock"
                 onClick={() => adjustStock('increase')}><Plus size={18} /></button>}
             </div>
-            {editable && <button className="text-button" onClick={() => adjustStock('count')}>Adjust quantity</button>}
-            {item.location && <div className="line quantity-location"><strong>Location</strong><span>{item.location}</span></div>}
+            {editable && !livestock && <button className="text-button" onClick={() => adjustStock('count')}>Adjust quantity</button>}
+            {!livestock && item.location && <div className="line quantity-location"><strong>Location</strong><span>{item.location}</span></div>}
           </div>
           {panel === 'stock' && (item.livestock ? <GroupDetails item={item} countOnly close={closePanel} /> :
             <div className="overview-card"><TrackingEditor item={item} editor="stock" initialOperation={stockOperation} close={closePanel} /></div>)}
@@ -114,27 +182,27 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
             {[...item.stockAdjustments].reverse().map(row => <li key={row.id}>{row.reason} · {row.before ?? 'Unknown'} → {row.after}</li>)}
           </ul></details>}
         </>}
-        {converted && item.location && <p>{item.location}</p>}
-        {!converted && panel !== 'convert' && editable && item.quantity !== null && item.quantity <= 100 &&
+        {converted && !livestock && item.location && <p>{item.location}</p>}
+        {!converted && (!livestock || view === 'Members') && panel !== 'more' && panel !== 'convert' && editable && item.quantity !== null && item.quantity <= 100 &&
           <button className="text-button" onClick={() => selectPanel('convert')}>Track individually <ChevronRight size={17} /></button>}
         {!converted && editable && item.type !== 'Livestock' && item.quantity === null && item.status !== 'Owned' &&
           <button className="text-button" onClick={() => void run(() => db.enableEmptyEquipmentGroup(item), 'Equipment group enabled.')}>Track individually</button>}
         {!converted && (item.quantity === null || item.quantity > 100) && <p className="muted">Individual tracking requires a recorded count of up to 100.</p>}
         {panel === 'convert' && <section className="group-inline"><h2>Track individually</h2><BatchEditor item={item} convert close={closePanel} /></section>}
-        {converted && <>
-          <div className="title-line members-heading"><h2>Members</h2><div className="actions">
-            {editable && <button className="primary member-add" aria-label="Add members" disabled={busy} onClick={() => { if (allowDiscard()) { setSelecting(false); setSelection([]); showHistory(false); setPanel(panel === 'batch' || panel === 'existing' ? undefined : 'batch') } }}><Plus size={18} aria-hidden="true" /></button>}
-            {editable && !history && <button className="secondary" disabled={busy} onClick={() => { if (allowDiscard()) { closePanel(); setSelecting(!selecting); setSelection([]); setDestination('') } }}>{selecting ? 'Done' : 'Select'}</button>}
+        {converted && (!livestock || view === 'Members' || view === 'History') && <>
+          <div className="title-line members-heading"><h2>{livestock && history ? 'Former members' : 'Members'}</h2><div className="actions">
+            {editable && !livestock && <button className="primary member-add" aria-label="Add members" disabled={busy} onClick={() => { if (allowDiscard()) { setSelecting(false); setSelection([]); showHistory(false); setPanel(panel === 'batch' || panel === 'existing' ? undefined : 'batch') } }}><Plus size={18} aria-hidden="true" /></button>}
+            {editable && !history && <button className="secondary" disabled={busy} onClick={() => { if (allowDiscard()) { closePanel(); setSelecting(!selecting); setSelection([]); setDestination(''); setOperations(false) } }}>{selecting ? 'Done' : 'Select'}</button>}
           </div></div>
-          {(panel === 'batch' || panel === 'existing') && <section className="group-inline">
-            <div className="tracking-choice"><button aria-pressed={panel === 'batch'} onClick={() => { if (panel !== 'batch') selectPanel('batch') }}>Create new</button>
+          {(panel === 'batch' || panel === 'existing') && <section className={livestock ? "overview-card group-inline workspace-members-editor" : "group-inline"}>
+            {livestock && <h3>Add members</h3>}<div className="tracking-choice"><button aria-pressed={panel === 'batch'} onClick={() => { if (panel !== 'batch') selectPanel('batch') }}>Create new</button>
               <button aria-pressed={panel === 'existing'} onClick={() => { if (panel !== 'existing') selectPanel('existing') }}>Add existing</button></div>
             {panel === 'batch' ? <BatchEditor item={item} convert={false} close={closePanel} /> : <AddExisting item={item} close={closePanel} />}
           </section>}
-          <div className="tracking-choice" aria-label="Member view">
+          {!livestock && <div className="tracking-choice" aria-label="Member view">
             {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={history === value} disabled={busy}
               onClick={() => { if (allowDiscard()) { closePanel(); showHistory(value); setSelection([]); setSelecting(false); setLimit(50) } }}>{value ? `History (${former.length})` : 'Active'}</button>)}
-          </div>
+          </div>}
           <label className="search"><Search size={18} aria-hidden="true" /><input type="search" aria-label="Search members" placeholder="Search members" disabled={busy} value={search} onChange={event => { if (allowDiscard()) { closePanel(); setSearch(event.target.value); setSelection([]); setLimit(50) } }} /></label>
           {selecting && <>
             <p aria-live="polite">{selection.length} selected</p>
@@ -143,7 +211,8 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
               <button className="secondary" disabled={busy || !!panel || !selection.length} onClick={() => setSelection([])}>Deselect all</button>
             </div>
           </>}
-          {!!selection.length && <div className="group-toolbar" role="group" aria-label="Selected member actions">
+          {livestock && !!selection.length && <button className="secondary" aria-expanded={operations} onClick={() => setOperations(!operations)}>Batch actions</button>}
+          {!!selection.length && (!livestock || operations) && <div className={livestock ? 'overview-card workspace-batch-menu' : 'group-toolbar'} role="group" aria-label="Selected member actions">
             {item.livestock && <>
               <button aria-label="Assign intended purpose" onClick={() => selectPanel('purpose')}>Purpose</button>
               <button aria-label="Record sale" onClick={() => batch('Sale')}>Sale</button>
@@ -184,7 +253,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
           <ul className="plain-list overview-card member-list">{members.slice(0, limit).map(member => <li key={member.id}><InventoryRowActions item={member} open={swipedMember === member.id} setOpen={open => setSwipedMember(open ? member.id : '')}><div className="line group-member-row">
             <button className="group-member-link" aria-label={member.name} onClick={() => openMember(member)}>
               {member.type === 'Livestock' ? <PawPrint size={18} aria-hidden="true" /> : <Layers size={18} aria-hidden="true" />}
-              <span>{member.name}{(history || member.livestock?.tag || (member.livestock?.purpose && member.livestock.purpose !== 'Unassigned')) && <small>{[history && (member.archived ? 'Archived' : member.collectionId !== item.id ? 'Former member' : member.livestock?.lifeStatus ?? member.status), member.livestock?.tag, member.livestock?.purpose !== 'Unassigned' && member.livestock?.purpose].filter(Boolean).join(' · ')}</small>}</span><ChevronRight size={16} aria-hidden="true" />
+              <span>{member.name}{(history || member.livestock?.tag || (member.livestock?.purpose && member.livestock.purpose !== 'Unassigned')) && <small>{[history && (member.archived ? 'Archived' : member.collectionId !== item.id ? 'Former member' : member.livestock?.lifeStatus ?? member.status), member.livestock?.tag, member.livestock?.purpose !== 'Unassigned' && member.livestock?.purpose].filter(Boolean).join(' · ')}</small>}</span>{(!selecting || !livestock) && <ChevronRight size={16} aria-hidden="true" />}
             </button>
             {selecting && <input type="checkbox" aria-label={'Select ' + member.name}
               checked={selection.some(unit => unit.id === member.id)} disabled={busy || !!panel || member.collectionId !== item.id || !active(member)}
@@ -193,7 +262,19 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
           {members.length > limit && <button className="secondary" onClick={() => setLimit(limit + 50)}>Show more members</button>}
 
         </>}
-        <section className="overview-card group-inline">
+        {livestock && view === 'Care' && <>
+          {panel === 'schedule' && <section className="overview-card livestock-editor"><h2>Schedule care</h2><EventForm date={localDate()} animal={item} close={closePanel} standalone /></section>}
+          {(panel === 'record' || panel === 'group-weight') && <AnimalRecordForm key={panel} item={item} kind={panel === 'record' ? 'health' : 'weight'} close={closePanel} />}
+          <CareSchedule itemId={item.id} />
+          <LivestockDetails key="care" item={item} focus={recordFocus} view="Care" memberRecords={historical.map(member => member.id)} />
+        </>}
+        {livestock && view === 'History' && <>
+          <LivestockDetails key="history" item={item} view="History" />
+          <GroupHistory item={item} members={historical} />
+          <div className="overview-card"><WorkspaceAction icon={ShoppingBag} run={() => openTransactions({ mode: 'history', itemId: item.id })}>Purchases</WorkspaceAction>
+          <WorkspaceAction icon={Tag} run={() => openTransactions({ mode: 'sales', itemId: item.id })}>Sales</WorkspaceAction></div>
+        </>}
+        {!livestock && <section className="overview-card group-inline">
           <h2>Group activity</h2>
           <div className="group-toolbar">
             {(item.livestock || item.type === 'Equipment & assets') && <button onClick={() => selectPanel('record')}>Record</button>}
@@ -207,19 +288,17 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
           </div>
           {panel === 'schedule' && <EventForm date={localDate()} animal={item.livestock ? item : undefined}
             initial={item.livestock ? undefined : { itemId: item.id, type: item.type === 'Equipment & assets' ? 'Maintenance' : 'Other' }} close={closePanel} />}
-          {item.livestock && <CareSchedule itemId={item.id} />}
-          {item.livestock && <LivestockDetails item={item} focus={recordFocus} showEntry={panel === 'record'} />}
           {panel === 'record' && item.type === 'Equipment & assets' && <GroupService item={item} close={closePanel} />}
           {!!groupServices.length && <details><DisclosureSummary>Service history · {groupServices.length}</DisclosureSummary>
             <ul className="plain-list">{groupServices.map(row => <li key={row.id}><button className="text-button" onClick={() => { if (allowDiscard()) setService(row) }}>{row.date} · {row.notes || 'Equipment service'}</button></li>)}</ul>
           </details>}
           {service && <ServiceCorrection item={item} record={service} close={() => setService(undefined)} />}
           <GroupHistory item={item} members={historical} />
-        </section>
-        <div className="group-toolbar">
+        </section>}
+        {!livestock && <div className="group-toolbar">
           <button onClick={() => { if (allowDiscard() && confirm(item.archived ? 'Restore this group?' : 'Archive this group? Member records stay in inventory.')) void run(() => db.changeItem(item, 'toggle-archived'), item.archived ? 'Group restored.' : 'Group archived.') }}>{item.archived ? 'Restore' : 'Archive'}</button>
           <button className="danger" onClick={() => { selectPanel('delete'); requestAnimationFrame(() => document.querySelector('[aria-label="Review deletion"]')?.scrollIntoView({ block: 'nearest' })) }}>Delete</button>
-        </div>
+        </div>}
       </section>
   </>
 }
@@ -289,9 +368,9 @@ function PurposeEditor({ members, close, done }: { members: Item[]; close: () =>
   </form>
 }
 
-export function MemberManagement({ item, blocked, onEditing }: { item: Item; blocked: boolean; onEditing: (open: boolean) => void }) {
+export function MemberManagement({ item, blocked, onEditing, startOpen = false }: { item: Item; blocked: boolean; onEditing: (open: boolean) => void; startOpen?: boolean }) {
   const { data, run } = useInventory()
-  const [expected, setExpected] = useState<Item>()
+  const [expected, setExpected] = useState<Item | undefined>(startOpen ? item : undefined)
   const [destination, setDestination] = useState('')
   const [busy, setBusy] = useState(false)
   const draft = useFormDraft(undefined, busy)

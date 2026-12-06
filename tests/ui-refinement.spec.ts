@@ -39,6 +39,7 @@ for (const [width, theme] of [[375, 'light'], [390, 'dark']] as const) {
     await capture('group-management')
     await button('Select').click()
     await page.getByLabel('Select Piglet 01').check()
+    await button('Batch actions').click()
     await expect(button('Assign intended purpose')).toBeVisible()
     await button('Back to Livestock').click()
     await page.getByLabel('Search livestock').fill('Spring litter')
