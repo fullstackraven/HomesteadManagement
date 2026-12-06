@@ -1,3 +1,5 @@
+import { ProfileSection } from './LivestockWorkspaceUI'
+import { dateLabel } from './dates'
 import { SubcategorySelect } from './InventorySubcategories'
 import { useState } from 'react'
 import { DisclosureSummary } from './DisclosureSummary'
@@ -21,7 +23,7 @@ export function GroupDetails({ item, close, countOnly = false }: { item: Item; c
   const [busy, setBusy] = useState(false)
   const draft = useFormDraft(undefined, busy)
   const livestock = expected.livestock
-  return <form className="overview-card group-inline" ref={draft.form} onSubmit={async event => {
+  return <form id={livestock && !countOnly ? "group-edit" : undefined} className={livestock && !countOnly ? "profile-edit-form animal-editor" : "overview-card group-inline"} ref={draft.form} onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     const fields = new FormData(event.currentTarget)
@@ -44,19 +46,33 @@ export function GroupDetails({ item, close, countOnly = false }: { item: Item; c
       }
     } finally { setBusy(false) }
   }}>
-    <h2>{countOnly ? 'Correct population count' : 'Group details'}</h2>
+    {(!livestock || countOnly) && <h2>{countOnly ? 'Correct population count' : 'Group details'}</h2>}
     {countOnly ? <>
       <Field label="Current animal quantity"><input name="quantity" type="number" min="0" max="1000000000" step="1" required defaultValue={expected.quantity ?? ''} /></Field>
       <p className="muted">Use Record for births, sales or departures.</p>
+    </> : livestock ? <>
+      <ProfileSection title="Identification"><div className="overview-card profile-form-card">
+        <Field label="Group name"><input name="name" required defaultValue={expected.name} /></Field>
+        <div className="profile-fields-pair"><Field label="Species"><input name="species" defaultValue={livestock.species} /></Field>
+          <Field label="Breed"><input name="breed" defaultValue={livestock.breed} /></Field></div>
+      </div></ProfileSection>
+      <ProfileSection title="Management"><div className="overview-card profile-form-card">
+        <LocationInput name="location" label="Location" value={location} change={setLocation} />
+        <Field label="Category"><select value={category} onChange={event => { setCategory(event.target.value); setSubcategory('') }}>
+          {data.categories.filter(row => row.id === category || !row.archived).map(row => <option value={row.id} key={row.id}>{row.name}</option>)}
+        </select></Field>
+        <SubcategorySelect groups={data.subcategories.filter(row => row.parentId === category)} value={subcategory} change={setSubcategory} create />
+        {newSubcategory && <Field label="Subcategory name"><input name="subcategory" required /></Field>}
+      </div></ProfileSection>
+      <ProfileSection title="Birth & acquisition"><div className="overview-card profile-form-card">
+        <Field label="Birth date"><input name="birth" type="date" max={localDate()} defaultValue={livestock.birth} /></Field>
+        <Field label="Acquisition date"><input name="acquired" type="date" max={localDate()} defaultValue={livestock.acquired} /></Field>
+      </div></ProfileSection>
+      <ProfileSection title="Notes"><Field label="Group notes"><textarea name="notes" defaultValue={expected.notes} /></Field></ProfileSection>
     </> : <>
       <div className="form-grid">
         <Field label="Group name"><input name="name" required defaultValue={expected.name} /></Field>
-        {livestock && <>
-          <Field label="Species"><input name="species" defaultValue={livestock.species} /></Field>
-          <Field label="Breed"><input name="breed" defaultValue={livestock.breed} /></Field>
-          <Field label="Birth date"><input name="birth" type="date" max={localDate()} defaultValue={livestock.birth} /></Field>
-        </>}
-        <Field label="Acquisition date"><input name="acquired" type="date" max={localDate()} defaultValue={livestock?.acquired ?? expected.acquiredOn} /></Field>
+        <Field label="Acquisition date"><input name="acquired" type="date" max={localDate()} defaultValue={expected.acquiredOn} /></Field>
         <Field label="Category"><select value={category} onChange={event => { setCategory(event.target.value); setSubcategory('') }}>
           {data.categories.filter(row => row.id === category || !row.archived).map(row => <option value={row.id} key={row.id}>{row.name}</option>)}
         </select></Field>
@@ -141,21 +157,25 @@ export function GroupService({ item, close }: { item: Item; close: () => void })
   </form>
 }
 
-export function GroupHistory({ item, members }: { item: Item; members: Item[] }) {
+export function GroupHistory({ item, members, visible }: { item: Item; members: Item[]; visible?: boolean }) {
   const { data } = useInventory()
   const byId = new Map(members.map(member => [member.id, member]))
   const belongs = (id: string | null) => id !== null && byId.has(id)
   const financial = (id: string | null) => belongs(id) || (!item.livestock && id === item.id)
   const history = [
+    ...(visible ? (item.stockAdjustments ?? []).map(row => ({ id: row.id, date: row.at.slice(0, 10),
+      text: row.reason + ' · ' + (row.before ?? 'Unknown') + ' → ' + row.after })) : []),
     ...members.flatMap(member => (member.groupTransfers ?? []).flatMap(move => move.from === item.id || move.to === item.id ?
       [{ id: member.id + move.at, date: move.at.slice(0, 10), text: member.name + (move.to === item.id ? ' joined' : ' moved out') }] : [])),
-    ...data.purchases.filter(row => financial(row.itemId)).map(row => ({ id: row.id, date: row.date, text: 'Purchase · ' + row.equipmentName + ' · ' + moneyCents(actualCents(row)) })),
-    ...data.sales.filter(row => row.itemId !== item.id && (financial(row.itemId) || !!row.batch?.members.some(member => belongs(member.itemId))) ||
-      row.itemId === item.id && !item.livestock).map(row => ({ id: row.id, date: row.date, text: 'Sale · ' + row.itemName + ' · ' + moneyCents(saleCents(row)) })),
-    ...data.livestockRecords.filter(row => belongs(row.itemId)).map(row => ({ id: row.id, date: row.date, text: row.animalName + ' · ' + livestockTitle(row) })),
+    ...data.purchases.filter(row => !visible && financial(row.itemId)).map(row => ({ id: row.id, date: row.date, text: 'Purchase · ' + row.equipmentName + ' · ' + moneyCents(actualCents(row)) })),
+    ...data.sales.filter(row => !visible && (row.itemId !== item.id && (financial(row.itemId) || !!row.batch?.members.some(member => belongs(member.itemId))) ||
+      row.itemId === item.id && !item.livestock)).map(row => ({ id: row.id, date: row.date, text: 'Sale · ' + row.itemName + ' · ' + moneyCents(saleCents(row)) })),
+    ...data.livestockRecords.filter(row => belongs(row.itemId) && (!visible || row.kind === 'movement' || row.kind === 'breeding')).map(row => ({ id: row.id, date: row.date, text: row.animalName + ' · ' + livestockTitle(row) })),
     ...data.services.filter(row => belongs(row.itemId)).map(row => ({ id: row.id, date: row.date, text: (byId.get(row.itemId ?? '')?.name ?? '') + ' · Service' })),
     ...data.events.filter(row => row.itemId === item.id).map(row => ({ id: row.id, date: row.date, text: row.title })),
   ].sort((a, b) => b.date.localeCompare(a.date))
+  if (visible) return history.length > 0 && <ul className="plain-list profile-linked-history">{history.map(row =>
+    <li className="profile-record" key={row.id}><strong>{row.text}</strong><small>{dateLabel(row.date, { dateStyle: 'medium' })}</small></li>)}</ul>
   return history.length > 0 && <details><DisclosureSummary>Linked history · {history.length}</DisclosureSummary>
     <ul className="plain-list">{history.map(row => <li key={row.id}>{row.date} · {row.text}</li>)}</ul>
   </details>

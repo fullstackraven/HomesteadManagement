@@ -57,7 +57,7 @@ test('creates a livestock profile and opens scheduled care in the Calendar', asy
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await page.goto('/HomesteadManagement/#livestock')
   await button('Add animal').click()
-  await page.getByLabel('Item name', { exact: true }).fill('Farm test goat')
+  await page.getByLabel('Animal name', { exact: true }).fill('Farm test goat')
   await page.getByLabel('Species', { exact: true }).fill('Goat')
   await button('Create animal').click()
   await expect(page).toHaveURL(/#livestock$/)

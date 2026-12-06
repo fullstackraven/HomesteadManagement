@@ -9,7 +9,7 @@ import { addDays, localDate } from './model'
 import { db } from './storage'
 import { allowDiscard } from './unsaved'
 
-export function Withdrawals({ itemId }: { itemId?: string }) {
+export function Withdrawals({ itemId, visible = false }: { itemId?: string; visible?: boolean }) {
   const { data } = useInventory()
   const today = localDate()
   const rows = data.livestockRecords.filter(record => record.kind === 'health' &&
@@ -17,16 +17,16 @@ export function Withdrawals({ itemId }: { itemId?: string }) {
     (!itemId || record.itemId === itemId || record.recipients?.some(row => row.itemId === itemId) ||
       record.additionalAnimals?.some(row => row.itemId === itemId)))
   if (!rows.length) return null
-  return <details className="overview-card" open><DisclosureSummary>Recorded withdrawal dates</DisclosureSummary>
-    <ul className="plain-list">{rows.map(record => record.kind === 'health' && <li key={record.id}>
+  const records = <ul className="plain-list">{rows.map(record => record.kind === 'health' && <li key={record.id}>
       <strong>{record.animalName} · {livestockTitle(record)}</strong>
-      {record.meatUntil >= today && <div>Meat until {record.meatUntil}</div>}
-      {record.milkUntil >= today && <div>Milk or eggs until {record.milkUntil}</div>}
+      {record.meatUntil >= today && <div>Meat until {visible ? dateLabel(record.meatUntil, { dateStyle: 'medium' }) : record.meatUntil}</div>}
+      {record.milkUntil >= today && <div>Milk or eggs until {visible ? dateLabel(record.milkUntil, { dateStyle: 'medium' }) : record.milkUntil}</div>}
     </li>)}</ul>
-  </details>
+  return visible ? <section><h3>Recorded withdrawal dates</h3>{records}</section> :
+    <details className="overview-card" open><DisclosureSummary>Recorded withdrawal dates</DisclosureSummary>{records}</details>
 }
 
-export function CareSchedule({ itemId }: { itemId?: string }) {
+export function CareSchedule({ itemId, embedded = false }: { itemId?: string; embedded?: boolean }) {
   const { data, run, openItem } = useInventory()
   const today = localDate()
   const [editor, setEditor] = useState<{ entry: Extract<CalendarEntry, { source: 'manual' }>; mode: 'edit' | 'complete' | 'delete' }>()
@@ -62,17 +62,18 @@ export function CareSchedule({ itemId }: { itemId?: string }) {
         if (await run(() => db.removeEvent(series.id, occurrence.index, 'one', true, series), 'Occurrence skipped.')) close()
       }}>Skip this occurrence</button>}
     </section>}
+    {embedded && !overdue.length && !entries.length && <p className="muted">No scheduled care.</p>}
     {([
       ['Overdue care', overdue],
       ['Due today', entries.filter(row => row.date === today)],
       ['Upcoming care', entries.filter(row => row.date > today)],
-    ] as const).map(([title, rows]) => (rows.length > 0 || !itemId) && <section className="overview-card" key={title}>
-      <h2>{title}</h2>
+    ] as const).map(([title, rows]) => (rows.length > 0 || !itemId) && <section className={embedded ? "profile-schedule-group" : "overview-card"} key={title}>
+      {embedded ? title !== 'Upcoming care' && <h3>{title}</h3> : <h2>{title}</h2>}
       {rows.length ? <ul className="plain-list livestock-rows">{rows.slice(0, limit).map(entry => <li className="care-entry" key={entry.id}>
         {entry.source === 'manual' && !entry.projected && <button className="secondary care-complete" aria-label={'Complete ' + entry.title} disabled={!!busy} onClick={() => void complete(entry)}><Check size={17} /></button>}
         {entry.source === 'manual' ? <button className="livestock-row" onClick={() => edit(entry, 'edit')}>
           <CalendarClock size={17} /><span><strong>{entry.title}</strong><small>{[entry.equipmentName, dateLabel(entry.date, { dateStyle: 'medium' })].filter(Boolean).join(' · ')}</small></span><ChevronRight size={17} />
-        </button> : <span>{entry.title} · {entry.date}</span>}
+        </button> : <span>{entry.title} · {embedded ? dateLabel(entry.date, { dateStyle: 'medium' }) : entry.date}</span>}
         {entry.source === 'manual' && !entry.projected && <button className="text-button" aria-label={'Remove ' + entry.title} onClick={() => edit(entry, 'delete')}>Remove</button>}
       </li>)}</ul> : <p className="muted">No scheduled care.</p>}
       {rows.length > limit && <button className="text-button" onClick={() => setLimit(limit + 12)}>Show more</button>}

@@ -14,11 +14,6 @@ export function LivestockIdentity({ name, subtitle, status, icon: Icon, back, ba
   </header>
 }
 
-export function WorkspaceViews<T extends string>({ views, selected, choose, label }: { views: readonly T[]; selected: T; choose: (view: T) => void; label: string }) {
-  return <div className="workspace-views" role="group" aria-label={label}>{views.map(view =>
-    <button type="button" key={view} aria-pressed={selected === view} onClick={() => choose(view)}>{view}</button>)}</div>
-}
-
 export function QuickAction({ icon: Icon, label, name, run, disabled, expanded }: {
   icon: LucideIcon; label: string; name?: string; run: () => void; disabled?: boolean; expanded?: boolean
 }) {
@@ -35,8 +30,42 @@ export function WorkspaceAction({ icon: Icon, children, run, danger }: {
   </button>
 }
 
-export function WorkspaceRows({ rows }: { rows: ReadonlyArray<readonly [string, ReactNode]> }) {
-  if (!rows.length) return <p className="muted">No additional details recorded.</p>
-  return <dl className="overview-card workspace-info">{rows.map(([name, value]) =>
-    <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+type Facts = ReadonlyArray<readonly [string, ReactNode]>
+
+export function ProfileHeader({ name, status, back, backLabel, edit }: {
+  name: string; status: string; back: () => void; backLabel: string; edit: () => void
+}) {
+  return <header className="profile-header">
+    <button className="text-button workspace-back" onClick={back}><ArrowLeft size={17} />{backLabel}</button>
+    <div><h1>{name}</h1><button className="secondary" onClick={edit}>Edit</button></div>
+    <p className="profile-status">{status}</p>
+  </header>
+}
+
+export function ProfileFacts({ rows, grid = false }: { rows: Facts; grid?: boolean }) {
+  return <dl className={grid ? 'profile-facts-grid' : 'profile-facts-rows'}>{rows.filter(([, value]) => value !== '' && value !== null && value !== undefined && value !== false).map(([key, value]) =>
+    <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+}
+
+export function ProfileDashboard({ title, icon: Icon, primary, secondary, children }: {
+  title: string; icon: LucideIcon; primary: Facts; secondary: Facts; children?: ReactNode
+}) {
+  return <section aria-label={title} className="overview-card profile-dashboard">
+    <h2><Icon size={21} aria-hidden="true" />{title}</h2><ProfileFacts rows={primary} grid />{children}
+    <ProfileFacts rows={secondary} />
+  </section>
+}
+
+export function ProfileSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return <section className="profile-section" aria-label={title}><header><h2>{title}</h2>{action}</header>{children}</section>
+}
+
+export function ProfileEditorHeader({ name, title, form, cancel, backLabel }: {
+  name: string; title: string; form: string; cancel: () => void; backLabel: string
+}) {
+  return <header className="profile-edit-header">
+    <div><button className="text-button" type="button" aria-label={backLabel} onClick={cancel}>Cancel</button>
+      <h1>{title}</h1><button className="text-button" type="submit" form={form}>Save</button></div>
+    <p>{name}</p>
+  </header>
 }
