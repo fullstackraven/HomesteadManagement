@@ -247,7 +247,7 @@ function App() {
         {remind && !item && <div className="banner"><span>It’s time to back up your inventory.</span><button className="secondary" onClick={exportBackup}>Back up now</button></div>}
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
         {page === 'Inventory' && <>
-          {!shownItem && <div className="segmented inventory-domain-tabs" role="group" aria-label="Inventory and livestock">
+          {!shownItem && <div className="segmented domain-tabs" role="group" aria-label="Inventory and livestock">
             <button aria-pressed={!livestockView} onClick={() => { if (livestockView) navigate('Inventory', focus) }}>Inventory</button>
             <button aria-pressed={livestockView} onClick={() => { if (!livestockView) navigate('Inventory', { livestock: true }) }}>Livestock</button>
           </div>}
@@ -279,11 +279,11 @@ function App() {
             setCalendarEvent(eventId)
           }} /> :
           page === 'Transactions' ? <Suspense fallback={<p role="status">Opening transactions…</p>}><Transactions key={JSON.stringify(transactionFocus)} focus={transactionFocus} /></Suspense> : page === 'Calendar' ? <>
-            <h1>Calendar</h1>
-            <div className="segmented seasonal-tabs" aria-label="Calendar views" role="group">
+            <div className="segmented domain-tabs" aria-label="Calendar views" role="group">
               <button aria-pressed={!seasonal} onClick={() => navigate('Calendar')}>Calendar</button>
               <button aria-pressed={seasonal} onClick={() => navigate('Calendar', {}, true)}>Seasonal Planner</button>
             </div>
+            <h1>Calendar</h1>
             <div hidden={seasonal}><Calendar agendaMode={agendaMode} navigateAgenda={mode => navigate('Calendar', {}, false, mode)} active={!seasonal} key={calendarEvent ?? 'calendar'} date={calendarDate} select={selectCalendarDate} eventId={calendarEvent} /></div>
             <div hidden={!seasonal}>{plannerVisited && <Suspense fallback={<p role="status">Opening Seasonal Planner…</p>}><SeasonalPlanner active={seasonal} openEvent={(date, eventId) => {
               if (!navigate('Calendar')) return

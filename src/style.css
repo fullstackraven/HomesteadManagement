@@ -339,7 +339,6 @@ button.reorder-grip:active { cursor: grabbing }
 .livestock-inactive { border-block-start: 1px solid var(--line); padding-block-start: 5px }
 .subcategory-editor { min-width: 0 }
 
-.seasonal-tabs { margin-bottom: 14px }
 .calendar-actions { justify-content: flex-end }
 .seasonal-planner h2 { margin-block: 3px 0 }
 .seasonal-planner .search, .seasonal-area { margin-block: 8px; width: 100% }
@@ -354,7 +353,6 @@ button.reorder-grip:active { cursor: grabbing }
 .overview-season { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px }
 .overview-season > strong { display: block }
 .overview-season p { margin: 4px 0; font-size: .85rem }
-.seasonal-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .seasonal-period select, .seasonal-area {
   min-height: 44px; background: var(--surface); color: var(--text);
   border: 1px solid var(--line); border-radius: var(--radius); padding: 0 10px; font-size: 1rem
@@ -376,7 +374,7 @@ button.reorder-grip:active { cursor: grabbing }
 body:has(.calendar-dialog[open]) { overflow: hidden }
 .calendar-error { color: var(--danger); position: sticky; top: 0; background: var(--surface); z-index: 1 }
 body:has(.calendar-dialog[open]) .toast { visibility: hidden }
-main:has(.calendar-edit-page) > :is(h1, .seasonal-tabs) { display: none }
+main:has(.calendar-edit-page) > :is(h1, .domain-tabs) { display: none }
 .calendar-edit-page h1 { margin-block: 12px 20px }
 .calendar-edit-page input[type=date] { box-sizing: border-box; inline-size: 100%; min-inline-size: 0 }
 .calendar-edit-page input[type=date]::-webkit-date-and-time-value { text-align: start; min-inline-size: 0 }
@@ -481,9 +479,9 @@ details[open] > .disclosure-summary > svg { transform: rotate(180deg) }
 .group-workspace [aria-pressed="true"].purpose-filter { background: var(--selected); border-radius: 8px }
 .group-workspace .purpose-unassigned { grid-column: 1 / -1; border-top: 1px solid var(--line); justify-content: start }
 
-.inventory-domain-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 4px; gap: 4px; background: var(--inset); border-radius: 15px; margin-bottom: 20px }
-.inventory-domain-tabs button { min-height: 44px; background: transparent }
-.inventory-domain-tabs [aria-pressed=true] { color: #fff; background: #40684b; border-color: transparent }
+.domain-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 4px; gap: 4px; background: var(--inset); border-radius: 15px; margin-bottom: 20px }
+.domain-tabs button { min-height: 44px; background: transparent }
+.domain-tabs [aria-pressed=true] { color: #fff; background: #40684b; border-color: transparent }
 .livestock-dashboard { display: grid; gap: 13px }
 .livestock-dashboard .title-line { margin-bottom: 0 }
 .livestock-dashboard h2 { margin: 0; font-size: 1.1rem }
