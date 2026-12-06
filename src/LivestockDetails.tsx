@@ -34,13 +34,15 @@ export function LivestockFields({ value, change }: { value: LivestockProfile; ch
 
 const kinds = { health: 'Health', breeding: 'Breeding', weight: 'Weight', movement: 'Life-cycle' } as const
 
-export function LivestockDetails({ item, focus, showEntry = false }: { item: Item; focus?: string; showEntry?: boolean }) {
+export function LivestockDetails({ item, focus, showEntry = false, view, memberRecords = [] }: { item: Item; focus?: string; showEntry?: boolean; view?: 'Care' | 'Growth' | 'History'; memberRecords?: string[] }) {
   const { data, run, openTransactions } = useInventory()
   const [kind, setKind] = useState<LivestockRecord['kind']>('health')
-  const focused = data.livestockRecords.find(value => value.id === focus)
+  const focused = data.livestockRecords.find(value => value.id === focus && (!view ||
+    (view === 'Care' && value.kind === 'health') || (view === 'Growth' && value.kind === 'weight') ||
+    (view === 'History' && (value.kind === 'movement' || value.kind === 'breeding'))))
   const [editing, edit] = useState<{ kind: LivestockRecord['kind']; record?: LivestockRecord } | undefined>(
     focused ? { kind: focused.kind, record: focused } : undefined)
-  const records = data.livestockRecords.filter(record => record.itemId === item.id || (record.kind === 'health' && record.recipients?.some(row => row.itemId === item.id)) || (record.kind === 'health' && record.additionalAnimals?.some(link => link.itemId === item.id)))
+  const records = data.livestockRecords.filter(record => (record.itemId && memberRecords.includes(record.itemId)) || record.itemId === item.id || (record.kind === 'health' && record.recipients?.some(row => row.itemId === item.id)) || (record.kind === 'health' && record.additionalAnimals?.some(link => link.itemId === item.id)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.modified.localeCompare(a.modified))
   const financial = [
     ...data.purchases.filter(record => record.itemId === item.id).map(record => ({
@@ -53,7 +55,7 @@ export function LivestockDetails({ item, focus, showEntry = false }: { item: Ite
   const livestock = item.livestock!
   const pending = data.events.filter(event => event.itemId === item.id && event.type === 'Livestock care' && event.cutoff !== 0)
   const showBreeding = livestock.sex !== 'Male' || records.some(record => record.kind === 'breeding')
-  return <section>
+  return <section className={view ? 'workspace-records' : undefined}>
     {!editing && showEntry && <div className="actions">
       <Field label="Record type"><select value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
         {Object.entries(kinds).filter(([key]) => showBreeding || key !== 'breeding').map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -62,13 +64,16 @@ export function LivestockDetails({ item, focus, showEntry = false }: { item: Ite
     </div>}
     {editing && <AnimalRecordForm key={editing.record?.id ?? editing.kind} item={item} kind={editing.kind} record={editing.record} close={() => edit(undefined)} />}
     {(Object.keys(kinds) as LivestockRecord['kind'][]).map(key => {
+      if (view && (view === 'Care' ? key !== 'health' && !(memberRecords.length && key === 'weight') :
+        view === 'Growth' ? key !== 'weight' : key === 'health' || key === 'weight')) return null
       const group = records.filter(record => record.kind === key)
-      return group.length > 0 && <details key={key} className="livestock-history">
-        <DisclosureSummary>{kinds[key]} history · {group.length}</DisclosureSummary>
-        {key === 'weight' && <WeightTrend records={group} />}
+      if (view && !group.length) return <p key={key} className="muted">No {kinds[key].toLowerCase()} records yet.</p>
+      return group.length > 0 && <section key={key} className="overview-card workspace-history">
+        <h3>{kinds[key]} history · {group.length}</h3>
+        {key === 'weight' && !memberRecords.length && <WeightTrend records={group} />}
         <ul className="plain-list">{group.map(record => <li key={record.id}>
-          <button className="text-button" onClick={() => edit({ kind: key, record })}>
-            {record.kind === 'weight' ? record.weight + ' ' + record.unit : livestockTitle(record)} · {dateLabel(record.date, { dateStyle: 'medium' })}
+          <button className="text-button" onClick={() => { if (allowDiscard()) edit({ kind: key, record }) }}>
+            {record.kind === 'weight' ? record.weight + ' ' + record.unit : livestockTitle(record)} · {dateLabel(record.date, { dateStyle: 'medium' })}{record.itemId !== item.id && ' · ' + record.animalName}
           </button>
           {record.kind === 'movement' && record.batchId && record.adjusted && <button className="secondary" onClick={() => {
             if (confirm('Reverse every departure in this batch?')) void run(() => db.reverseBatchDeparture(record), 'Departure batch reversed.')
@@ -76,16 +81,16 @@ export function LivestockDetails({ item, focus, showEntry = false }: { item: Ite
           {record.kind === 'movement' && <small className="muted">{record.quantity} · {record.adjusted ? 'Inventory adjusted' : 'History only'}</small>}
           {record.kind === 'breeding' && record.expected && !record.delivered && <small className="muted">Expected {dateLabel(record.expected, { dateStyle: 'medium' })}</small>}
         </li>)}</ul>
-      </details>
+      </section>
     })}
-    {financial.length > 0 && <details className="livestock-history"><DisclosureSummary>Financial history · {financial.length}</DisclosureSummary>
+    {(!view || view === 'History') && financial.length > 0 && <details className="livestock-history"><DisclosureSummary>Financial history · {financial.length}</DisclosureSummary>
       <ul className="plain-list">{financial.map(record => <li key={record.id}>
         <strong>{record.label} · {moneyCents(record.amount)}</strong><small className="muted">{dateLabel(record.date, { dateStyle: 'medium' })}{record.quantity && ' · ' + record.quantity}</small>
       </li>)}</ul>
-      <div className="actions"><button className="text-button" onClick={() => openTransactions({ mode: 'history', itemId: item.id })}>Open purchase history</button>
-        <button className="text-button" onClick={() => openTransactions({ mode: 'sales', itemId: item.id })}>Open sales history</button></div>
+      {!view && <div className="actions"><button className="text-button" onClick={() => openTransactions({ mode: 'history', itemId: item.id })}>Open purchase history</button>
+        <button className="text-button" onClick={() => openTransactions({ mode: 'sales', itemId: item.id })}>Open sales history</button></div>}
     </details>}
-    {livestock.lifeStatus !== 'Active' && pending.length > 0 && <details className="livestock-history">
+    {(!view || view === 'Care') && livestock.lifeStatus !== 'Active' && pending.length > 0 && <details className="livestock-history">
       <DisclosureSummary>Review livestock schedules</DisclosureSummary>
       <ul className="plain-list">{pending.map(event => <li key={event.id}>
         <span>{event.title}</span> <button className="text-button" onClick={() => {
@@ -137,7 +142,7 @@ export function AnimalRecordForm({ item, kind, record, close }: {
   const partners = data.items.filter(value => value.type === 'Livestock' && value.id !== item.id && (!value.archived || value.id === breeding?.partnerId))
   const input = (label: string, name: string, value = '', type = 'text') => <Field label={label}><input name={name} type={type} defaultValue={value} /></Field>
   const numeric = (label: string, name: string, value: number | null = null, min = 0, step = '1') => <Field label={label}>
-    <input name={name} type="number" min={min} step={step} max={1_000_000_000} defaultValue={value ?? ''} required={name === 'quantity' || name === 'weight'} />
+    <input name={name} inputMode="decimal" type="number" min={min} step={step} max={1_000_000_000} defaultValue={value ?? ''} required={name === 'quantity' || name === 'weight'} />
   </Field>
   if (deleting && record) return <div className="inset">
     <p>Delete this {kinds[kind].toLowerCase()} record?{breeding?.offspringRecorded && ' Previously added offspring stay in inventory.'}</p>
@@ -148,7 +153,7 @@ export function AnimalRecordForm({ item, kind, record, close }: {
       else setBusy(false)
     }}>Confirm delete record</button><button className="secondary" onClick={() => setDeleting(false)}>Cancel deletion</button></div>
   </div>
-  return <form ref={draft.form} className="inset" onSubmit={async event => {
+  return <form ref={draft.form} className="inset livestock-record-form" onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     const fields = new FormData(event.currentTarget)

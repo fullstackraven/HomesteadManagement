@@ -1,7 +1,8 @@
+import { LivestockIdentity } from './LivestockWorkspaceUI'
 import { LocationInput } from './Locations'
 import { DisclosureSummary } from './DisclosureSummary'
 import { useState } from 'react'
-import { ArrowLeft, Minus, Plus } from 'lucide-react'
+import { ArrowLeft, Layers, Minus, Plus } from 'lucide-react'
 import { useInventory } from './context'
 import { MemberNames } from './MemberNames'
 import { numberedNames, suggestedMemberName } from './inventoryGroups'
@@ -32,9 +33,9 @@ export function NewGroup({ categoryId, subcategoryId, speciesName, domain, close
   const names = individual ? numberedNames(base ?? suggestedMemberName(animal ? species : undefined), Number(count), 1, 2) : []
   function back() { if (allowDiscard()) close() }
   return <>
-    <button className="text-button" onClick={back}><ArrowLeft size={18} /> {animal ? 'Livestock' : 'Inventory'}</button>
-    <h1>New Group</h1>
-    <form className="group-create" ref={draft.form} onSubmit={async event => {
+    {animal ? <LivestockIdentity name="New Group" back={back} backLabel="Livestock" icon={Layers} /> :
+      <><button className="text-button" onClick={back}><ArrowLeft size={18} /> Inventory</button><h1>New Group</h1></>}
+    <form className={animal ? "group-create livestock-editor" : "group-create"} ref={draft.form} onSubmit={async event => {
       event.preventDefault()
       if (busy || (individual && !names.length)) return
       const fields = new FormData(event.currentTarget)
