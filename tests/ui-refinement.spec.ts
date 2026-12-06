@@ -34,7 +34,7 @@ for (const [width, theme] of [[375, 'light'], [390, 'dark']] as const) {
     await context.setOffline(true)
     await button('Create Group').click()
     await expect(page.getByRole('heading', { name: 'Spring litter' })).toBeVisible()
-    await expect(page.locator('.group-workspace').getByText('12 active animals')).toBeVisible()
+    await expect(page.locator('.group-workspace .group-quantity')).toHaveText('12')
     await fits()
     await capture('group-management')
     await button('Select').click()
