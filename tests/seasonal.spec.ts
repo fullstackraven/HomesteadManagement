@@ -1,5 +1,17 @@
 import { expect, test } from '@playwright/test'
 
+test('the page heading follows the selected Calendar view', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto('/HomesteadManagement/#calendar')
+  const views = page.getByRole('group', { name: 'Calendar views' })
+  const heading = page.getByRole('heading', { level: 1 })
+  await expect(heading).toHaveText('Calendar')
+  await views.getByRole('button', { name: 'Seasonal Planner' }).click()
+  await expect(heading).toHaveText('Seasonal Planner')
+  await views.getByRole('button', { name: 'Calendar', exact: true }).click()
+  await expect(heading).toHaveText('Calendar')
+})
+
 test('opens the planner from Overview and schedules, completes and customizes offline on mobile', async ({ page, context }, info) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await page.clock.setFixedTime(new Date(2026, 11, 3, 12))
