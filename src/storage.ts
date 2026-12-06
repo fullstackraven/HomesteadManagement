@@ -1561,7 +1561,7 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async removeSubcategory(id: string, destination: string | null, confirmed = false) {
+  async removeSubcategory(id: string, destination: string | null, confirmed = false, domain?: 'equipment' | 'livestock') {
     await this.transaction('rw', [this.items, this.subcategories, this.meta], async () => {
       const group = await this.subcategories.get(id)
       if (!group) return
@@ -1569,6 +1569,9 @@ export class InventoryDatabase extends Dexie {
         throw new Error('Choose another subcategory under the same parent.')
       }
       const assigned = this.items.where('categoryId').equals(group.parentId).filter(item => item.subcategoryId === id)
+      if (domain && await assigned.filter(item => (item.type === 'Livestock') !== (domain === 'livestock')).first()) {
+        throw new Error('This subcategory is shared by equipment and livestock.')
+      }
       if (!confirmed && await assigned.count()) throw new Error('Confirm how to reassign the items in this subcategory.')
       await assigned.modify({ subcategoryId: destination })
       await this.subcategories.delete(id)
@@ -1620,6 +1623,9 @@ export class InventoryDatabase extends Dexie {
 
   async removeCategory(id: string, destination?: string) {
     await this.transaction('rw', [this.categories, this.items, this.subcategories, this.meta], async () => {
+      if (await this.items.where('categoryId').equals(id).filter(item => item.type === 'Livestock').first()) {
+        throw new Error('This list contains livestock.')
+      }
       if (!destination) {
         if (await this.items.where('categoryId').equals(id).count()) throw new Error('Move the equipment before deleting this list.')
         await this.removeCategorySubcategories(id)

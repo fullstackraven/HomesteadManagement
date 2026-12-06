@@ -5,12 +5,12 @@ import { DuplicateReview } from './CatalogReview'
 import { inventorySearchText, refinedMatch, emptyRefinements, type InventoryRefinements } from './inventorySearch'
 import { InventorySubcategories, MoveInventoryForm } from './InventorySubcategories'
 import { inventoryMetrics, ownedInventoryEntry } from './inventoryMetrics'
-import { intendedPurposes, lifeStatuses, livestockDefaults, livestockParent } from './livestock'
+import { livestockParent } from './livestock'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { SlidersHorizontal, Plus, Search, X, Layers, PackagePlus, ListPlus } from 'lucide-react'
 import { useInventory } from './context'
 import { collectionBalances, equipmentStatus, individualCollection, itemTypes, trackingModes, newItem, priorities, shopping, sortItems, sorts, type Item, type Priority, type Sort, type Status } from './model'
-import { CategoryHead, Field, Empty, LivestockSummary, Progress, Row } from './ui'
+import { CategoryHead, Field, Empty, Progress, Row } from './ui'
 import { CategoryNameForm, CategoryRemoval } from './CategoryForms'
 import { QuickAdd } from './QuickAdd'
 import { db } from './storage'
@@ -19,9 +19,15 @@ import { SwipeHeader } from './SwipeHeader'
 import { CategoryOrder } from './CategoryOrder'
 
 export type InventoryFocus = { review?: boolean; status?: Status | 'Active'; livestock?: boolean }
-export function Inventory({ focus }: { focus: InventoryFocus }) {
+export function Inventory({ focus, active }: { focus: InventoryFocus; active: boolean }) {
   const { data, preferences, run, toggleOwnership, ownershipPending, openItem, openTransactions, copy, exportCsv } = useInventory()
-  const { prefs, items, categories, subcategories } = data
+  const { prefs } = data
+  const items = data.items.filter(item => item.type !== 'Livestock')
+  const subcategories = data.subcategories.filter(group => items.some(item => item.subcategoryId === group.id) ||
+    !data.items.some(item => item.subcategoryId === group.id && item.type === 'Livestock'))
+  const equipmentLists = new Set(items.map(item => item.categoryId))
+  const categories = data.categories.filter(category => equipmentLists.has(category.id) || (!livestockParent(category) &&
+    !data.items.some(item => item.categoryId === category.id && item.type === 'Livestock')))
   const balances = collectionBalances(items)
   const [editing, setEditing] = useState(false)
   const [reviewDuplicates, setReviewDuplicates] = useState(false)
@@ -35,7 +41,6 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
   const search = (value: string) => { setQuery(value); setCollapsedResults([]); setCollapsedSearchGroups([]); setRevealItem('') }
   const [ownership, setOwnership] = useState('All')
   const [priority, setPriority] = useState<Priority | 'All'>(focus.review ? 'Essential' : focus.status || focus.livestock ? 'All' : prefs.priority)
-  const [animalsOnly, setAnimalsOnly] = useState(!!focus.livestock)
   const [status, setStatus] = useState<InventoryFocus['status']>(focus.review ? 'Unreviewed' : focus.status)
   const statusFilterLabel = status === 'Active' ? 'active' : status?.toLowerCase()
   const [sort, setSort] = useState(prefs.sort)
@@ -45,7 +50,6 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
   const [expandedGroups, setExpandedGroups] = useState(prefs.rememberExpanded ? prefs.expandedSubcategories : [])
   const [movingItem, setMovingItem] = useState('')
   const [adding, setAdding] = useState(false)
-  const [itemKind, setItemKind] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [groupDraft, setGroupDraft] = useState<{ categoryId: string; subcategoryId?: string }>()
   const [itemSwipe, setItemSwipe] = useState('')
@@ -66,6 +70,13 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
   }, [swipe, itemSwipe])
   const [listAction, setListAction] = useState<{ id: string; action: 'add' | 'rename' | 'remove' }>()
   const [revealItem, setRevealItem] = useState('')
+  useEffect(() => {
+    if (active) return
+    setGroupDraft(undefined)
+    setNewList(false)
+    setListAction(undefined)
+    setMovingItem('')
+  }, [active])
   const [scrollTarget, setScrollTarget] = useState('')
   useEffect(() => {
     const element = scrollTarget && document.getElementById(scrollTarget)
@@ -79,7 +90,6 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
     setOwnership('All')
     setPriority('All')
     setStatus(undefined)
-    setAnimalsOnly(false)
     refine({ ...emptyRefinements })
     setCategoryFilter('')
   }
@@ -91,19 +101,16 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
     setExpandedGroups(clean)
     if (prefs.rememberExpanded) void preferences({ expandedSubcategories: clean })
   }
-  function matchesFilters(item: Item, category: string, grouped: boolean, includeInactive = false) {
-    return (includeInactive || !grouped || item.type !== 'Livestock' || prefs.showInactiveLivestock || refinements.lifecycle || item.livestock?.lifeStatus === 'Active') &&
-      (!animalsOnly || (item.type === 'Livestock' && !item.archived)) &&
-      (status ? !item.archived && item.status !== 'Not Applicable' :
+  function matchesFilters(item: Item, category: string) {
+    return (status ? !item.archived && item.status !== 'Not Applicable' :
         (!item.archived || prefs.showArchived) && (item.status !== 'Not Applicable' || prefs.showExcluded)) &&
       (!status || status === 'Active' || (status === 'Owned' ? ownedInventoryEntry(item, balances) : equipmentStatus(item, balances) === status)) &&
-      ((status !== 'Unreviewed' && status !== 'Needed') || item.type !== 'Livestock') &&
       (ownership === 'All' || ownedInventoryEntry(item, balances) === (ownership === 'Owned')) &&
       (priority === 'All' || item.priority === priority) &&
       (!categoryFilter || item.categoryId === categoryFilter) && refinedMatch(item, refinements, data, balances) && ((category + ' ' + inventorySearchText(item, data)).toLowerCase().includes(queryTerm) || item.id.toLowerCase() === queryTerm)
   }
-  const filtered = !!query.trim() || ownership !== 'All' || priority !== 'All' || !!status || animalsOnly || refinementCount > 0 || !!categoryFilter
-  const { activeEntries, ownedEntries, equipment, livestock } = inventoryMetrics(items)
+  const filtered = !!query.trim() || ownership !== 'All' || priority !== 'All' || !!status || refinementCount > 0 || !!categoryFilter
+  const { activeEntries, ownedEntries, equipment } = inventoryMetrics(items)
   const visible = sortItems(items.filter(item => !item.collectionId), sort, categories)
   async function expand(ids: string[]) {
     if (!prefs.rememberExpanded || await preferences({ expanded: ids })) setExpanded(new Set(ids))
@@ -114,22 +121,18 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
     else setNewList(true)
   }
   const groups = categories.flatMap(category => {
-    if (category.archived && !prefs.showArchived && !status && !animalsOnly) return []
+    if (category.archived && !prefs.showArchived && !status) return []
     const all = items.filter(item => item.categoryId === category.id)
     const children = subcategories.filter(group => group.parentId === category.id)
-    const grouped = livestockParent(category)
     const matches = visible.filter(item => item.categoryId === category.id &&
-      (item.id === revealItem || matchesFilters(item, category.name, grouped)))
-    const showEmpty = (grouped && !queryTerm && (!filtered || animalsOnly)) ||
-      (!!queryTerm && children.some(group => group.name.toLowerCase().includes(queryTerm)))
-    const hidden = grouped && !prefs.showInactiveLivestock && !!queryTerm &&
-      all.some(item => item.type === 'Livestock' && item.livestock?.lifeStatus !== 'Active' && matchesFilters(item, category.name, grouped, true))
-    return matches.length || showEmpty || hidden || (!filtered && (!all.length || category.archived))
-      ? [{ category, all, matches, grouped, children, hidden }] : []
+      (item.id === revealItem || matchesFilters(item, category.name)))
+    const showEmpty = !!queryTerm && children.some(group => group.name.toLowerCase().includes(queryTerm))
+    return matches.length || showEmpty || (!filtered && (!all.length || category.archived))
+      ? [{ category, all, matches, children }] : []
   })
-  const memberMatches = (queryTerm || refinementCount > 0 || !!categoryFilter) ? sortItems(items.filter(item => item.collectionId && matchesFilters(item, categories.find(row => row.id === item.categoryId)?.name ?? '', true)), sort, categories) : []
+  const memberMatches = (queryTerm || refinementCount > 0 || !!categoryFilter) ? sortItems(items.filter(item => item.collectionId && matchesFilters(item, categories.find(row => row.id === item.categoryId)?.name ?? '')), sort, categories) : []
   if (reviewDuplicates) return <DuplicateReview close={() => setReviewDuplicates(false)} />
-  if (groupDraft) return <NewGroup {...groupDraft} close={() => setGroupDraft(undefined)} />
+  if (groupDraft) return <NewGroup domain="equipment" {...groupDraft} close={() => setGroupDraft(undefined)} />
   if (filtersOpen) return <><div className="title-line"><h1>Filters</h1><button className="primary" onClick={() => setFiltersOpen(false)}>Done</button></div>
     <section className="panel">
       <Field label="Category"><select value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}><option value="">All</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
@@ -138,22 +141,18 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
           <option key={level} value={level}>{['Essential only', 'Recommended only', 'Future purchases'][index]}</option>)}
       </select></div>
         <div className="form-grid">
-          {([['type', 'Item type', itemTypes], ['mode', 'Tracking method', trackingModes],
+          {([['type', 'Item type', itemTypes.filter(type => type !== 'Livestock')], ['mode', 'Tracking method', trackingModes],
             ['location', 'Location filter', [...new Set([...(data.locations ?? []).map(row => row.name), ...items.map(item => item.location).filter(Boolean)])]]] as const).map(([key, label, options]) =>
-            <Field key={key} label={label}><select value={refinements[key]} onChange={event => { refine({ ...refinements, ...(key === 'type' && event.target.value !== 'Livestock' ? { purpose: '', lifecycle: '', species: '', breed: '' } : {}), [key]: event.target.value }); setCollapsedResults([]); setMemberLimit(30) }}>
+            <Field key={key} label={label}><select value={refinements[key]} onChange={event => { refine({ ...refinements, [key]: event.target.value }); setCollapsedResults([]); setMemberLimit(30) }}>
               <option value="">All</option>{options.map(option => <option key={option}>{option}</option>)}
             </select></Field>)}
           <Field label="Minimum current quantity"><input type="number" min="0" step="1" value={refinements.minimum} onChange={event => refine({ ...refinements, minimum: event.target.value })} /></Field>
           {(['group', 'origin'] as const).map(key => <Field key={key} label={key === 'group' ? 'Current management group' : 'Origin group'}><select value={refinements[key]} onChange={event => refine({ ...refinements, [key]: event.target.value })}>
             <option value="">All</option>{items.filter(individualCollection).map(group => <option value={group.id} key={group.id}>{group.name}</option>)}
           </select></Field>)}
-          {(animalsOnly || refinements.type === 'Livestock') && <>
-            {([['purpose', 'Intended purpose', intendedPurposes], ['lifecycle', 'Lifecycle status', lifeStatuses]] as const).map(([key, label, options]) => <Field key={key} label={label}><select value={refinements[key]} onChange={event => refine({ ...refinements, [key]: event.target.value })}><option value="">All</option>{options.map(option => <option key={option}>{option}</option>)}</select></Field>)}
-            {(['species', 'breed'] as const).map(key => <Field key={key} label={key === 'species' ? 'Species filter' : 'Breed filter'}><input value={refinements[key]} onChange={event => refine({ ...refinements, [key]: event.target.value })} /></Field>)}
-          </>}
         </div>
     </section><button className="secondary" onClick={clearFilters}>Reset</button></>
-  if (editing) return <CategoryOrder close={() => {
+  if (editing) return <CategoryOrder visibleIds={categories.map(category => category.id)} close={() => {
     setEditing(false)
     requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }))
   }} />
@@ -167,23 +166,14 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
         {[
           ['Sort equipment', () => setSorting(!sorting)],
           ['Expand all categories', () => { setCollapsedResults([]); expand(categories.map(c => c.id)) }], ['Collapse all categories', () => { setCollapsedResults(categories.map(c => c.id)); expand([]) }],
-          ['Copy remaining shopping list', () => copy(shopping(items), 'purchases')], ['Copy complete inventory', () => copy()],
-          ['Export inventory', () => exportCsv()], ['Review possible duplicates', () => setReviewDuplicates(true)],
+          ['Copy remaining shopping list', () => copy(shopping(items), 'purchases')], ['Copy complete inventory', () => copy(items)],
+          ['Export inventory', () => exportCsv(items)], ['Review possible duplicates', () => setReviewDuplicates(true)],
         ].map(([label, action]) => <button role="menuitem" key={label as string} onClick={() => { setMenu(false); (action as () => void)() }}>{label as string}</button>)}
     </ContextMenu></div></div>
     {adding && <div className="actions add-options">
-      <button className="secondary" onClick={() => { setAdding(false); setItemKind(true) }}><PackagePlus size={17} /> New Item</button>
+      <button className="secondary" onClick={() => { setAdding(false); add() }}><PackagePlus size={17} /> New Item</button>
       <button className="secondary" onClick={() => { setAdding(false); setGroupDraft({ categoryId: categories.find(c => !c.archived)?.id ?? '' }) }}><Layers size={17} /> New Group</button>
       <button className="secondary" onClick={() => { setAdding(false); setNewList(true) }}><ListPlus size={17} /> New List</button>
-    </div>}
-    {itemKind && <div className="actions add-options" aria-label="New item type">
-      <button className="secondary" onClick={() => { setItemKind(false); add() }}>Equipment or supplies</button>
-      <button className="secondary" onClick={() => {
-        setItemKind(false)
-        const category = categories.find(row => !row.archived && livestockParent(row)) ?? categories.find(row => !row.archived)
-        if (category) openItem({ ...newItem(category.id), type: 'Livestock', quantity: 0, livestock: { ...livestockDefaults } })
-        else setNewList(true)
-      }}>Livestock</button>
     </div>}
     {newList && <div className="inset"><CategoryNameForm label="List name" submit="Create" expand
       cancel={() => setNewList(false)} onSave={category => {
@@ -196,18 +186,15 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
     <div className="metrics"><div><strong>{ownedEntries} / {activeEntries}</strong><span>Owned inventory entries</span></div>
       <div><strong>{equipment.percent}%</strong><span>Equipment coverage</span></div></div>
     <Progress percent={equipment.percent} label="Equipment coverage" />
-    <p className="inventory-coverage-note muted">{equipment.owned} of {equipment.total} non-livestock entries owned</p>
-    <LivestockSummary totals={livestock} onOpen={() => { clearFilters(); setAnimalsOnly(true) }} />
     <div className="filters">
       <div className="inventory-search-line"><div className="search"><Search size={19} /><input aria-label="Search inventory" placeholder="Search inventory…" value={query} onChange={e => search(e.target.value)} />
         {query && <button className="icon" aria-label="Clear search" onClick={() => search('')}><X size={18} /></button>}</div>
-      <button className="secondary filter-trigger" aria-label="Inventory filters" aria-pressed={!!(refinementCount || categoryFilter || animalsOnly || status || priority !== 'All')} onClick={() => setFiltersOpen(true)}><SlidersHorizontal size={20} /></button></div>
+      <button className="secondary filter-trigger" aria-label="Inventory filters" aria-pressed={!!(refinementCount || categoryFilter || status || priority !== 'All')} onClick={() => setFiltersOpen(true)}><SlidersHorizontal size={20} /></button></div>
       <div className="segmented" role="group" aria-label="Ownership filter">{['All', 'Not owned', 'Owned'].map(label =>
         <button key={label} aria-pressed={label === ownership} onClick={() => { setRevealItem(''); setStatus(undefined); setOwnership(label) }}>{label}</button>)}</div>
       {sorting && <Field label="Sort equipment"><select value={sort} onChange={e => setSort(e.target.value as Sort)}>{sorts.map(value => <option key={value}>{value}</option>)}</select></Field>}
       <div className="filter-chips">
         {priority !== 'All' && <button onClick={() => setPriority('All')}>{priority} ×</button>}
-        {animalsOnly && <button onClick={() => setAnimalsOnly(false)}>Livestock ×</button>}
         {status && <button onClick={() => setStatus(undefined)}>{statusFilterLabel} ×</button>}
         {categoryFilter && <button onClick={() => setCategoryFilter('')}>{categories.find(c => c.id === categoryFilter)?.name} ×</button>}
         {Object.entries(refinements).filter(([, value]) => value).map(([key, value]) => <button key={key} onClick={() => refine({ ...refinements, [key]: '' })}>{items.find(i => i.id === value)?.name ?? value} ×</button>)}
@@ -217,8 +204,8 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
       <ul className="plain-list">{memberMatches.slice(0, memberLimit).map(item => <li key={item.id} id={'equipment-' + item.id}><InventoryRowActions item={item} open={itemSwipe === item.id} setOpen={open => setItemSwipe(open ? item.id : '')}><button className="history-row" onClick={() => openItem(item)}><span><strong>{item.name}</strong><small>{items.find(group => group.id === item.collectionId)?.name} · {item.location} · {item.livestock?.lifeStatus ?? item.status}</small></span></button></InventoryRowActions></li>)}</ul>
       {memberMatches.length > memberLimit && <button className="secondary" onClick={() => setMemberLimit(memberLimit + 30)}>Show more matching individuals</button>}
     </section>}
-    <div className="categories">{groups.map(({ category, all, matches, grouped, children, hidden }) => {
-      const revealing = !!query.trim() || !!status || animalsOnly || refinementCount > 0 || !!categoryFilter
+    <div className="categories">{groups.map(({ category, all, matches, children }) => {
+      const revealing = !!query.trim() || !!status || refinementCount > 0 || !!categoryFilter
       const open = revealing ? !collapsedResults.includes(category.id) : expanded.has(category.id)
       const action = listAction?.id === category.id ? listAction.action : undefined
       const begin = (next: 'add' | 'rename' | 'remove') => {
@@ -229,11 +216,14 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
           void expand([...expanded, category.id])
         }
       }
+      const sharedList = data.items.some(item => item.categoryId === category.id && item.type === 'Livestock')
       const archive = () => {
+        if (sharedList) { void run(() => { throw new Error('This list also contains livestock.') }); return }
         setSwipe('')
         void run(() => db.categories.update(category.id, { archived: !category.archived }))
       }
       const remove = () => {
+        if (sharedList) { void run(() => { throw new Error('This list also contains livestock.') }); return }
         setSwipe('')
         if (all.length) begin('remove')
         else if (confirm('Delete this empty list?')) void run(() => db.removeCategory(category.id), 'List removed.')
@@ -255,7 +245,7 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
           setListMenu('')
           setMenu(false)
         }} archive={archive} remove={remove} archived={category.archived}>
-        <CategoryHead name={category.name + (category.archived ? ' (archived)' : '')} items={all} balances={balances} open={open} livestockRoot={grouped}
+        <CategoryHead name={category.name + (category.archived ? ' (archived)' : '')} items={all} balances={balances} open={open}
           onClick={() => {
             if (revealing) setCollapsedResults(previous => open ? [...previous, category.id] : previous.filter(id => id !== category.id))
             else void expand(open ? [...expanded].filter(id => id !== category.id) : [...expanded, category.id])
@@ -270,8 +260,7 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
         {action === 'rename' && <CategoryNameForm category={category} label="List name" submit="Save name" onSave={() => setListAction(undefined)} cancel={() => setListAction(undefined)} />}
         {action === 'remove' && <CategoryRemoval category={category} cancel={() => setListAction(undefined)} />}
         {open && <>
-          {hidden && <p className="muted">Inactive livestock match this search.</p>}
-          {(grouped || children.length > 0 || !category.archived) ? <InventorySubcategories category={category} newGroup={subcategoryId => setGroupDraft({ categoryId: category.id, subcategoryId })} livestock={grouped} groups={children} all={all} matches={matches}
+          {(children.length > 0 || !category.archived) ? <InventorySubcategories category={category} newGroup={subcategoryId => setGroupDraft({ categoryId: category.id, subcategoryId })} livestock={false} groups={children} all={all} matches={matches}
             query={queryTerm} filtering={!!queryTerm || ownership !== 'All' || priority !== 'All' || !!status || refinementCount > 0 || !!categoryFilter}
             renderRows={renderRows} balances={balances}
             expanded={key => (queryTerm || refinementCount > 0 || !!categoryFilter) ? !collapsedSearchGroups.includes(key) : expandedGroups.includes(key)}
@@ -288,16 +277,16 @@ export function Inventory({ focus }: { focus: InventoryFocus }) {
           {!category.archived && (action === 'add' ? <QuickAdd categoryId={category.id} cancel={() => setListAction(undefined)} onAdd={item => {
             setListAction(undefined)
             setScrollTarget('equipment-' + item.id)
-            if (!matchesFilters(item, category.name, grouped)) {
+            if (!matchesFilters(item, category.name)) {
               clearFilters()
               setRevealItem(item.id)
             }
             if (!expanded.has(category.id)) void expand([...expanded, category.id])
-          }} /> : !grouped && <button className="text-button" onClick={() => begin('add')}><Plus size={16} /> Add Item</button>)}
+          }} /> : <button className="text-button" onClick={() => begin('add')}><Plus size={16} /> Add Item</button>)}
         </>}
       </section>
     })}</div>
     {!groups.length && !memberMatches.length && <Empty>No equipment matches. Try changing the search or filters.</Empty>}
-    <footer className="actions"><button className="secondary" onClick={() => copy()}>Copy inventory</button><button className="secondary" onClick={() => exportCsv()}>Export CSV</button></footer>
+    <footer className="actions"><button className="secondary" onClick={() => copy(items)}>Copy inventory</button><button className="secondary" onClick={() => exportCsv(items)}>Export CSV</button></footer>
   </>
 }

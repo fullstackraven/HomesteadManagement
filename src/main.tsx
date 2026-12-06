@@ -1,3 +1,4 @@
+import { LivestockDashboard } from './LivestockDashboard'
 import { GroupWorkspace } from './GroupWorkspace'
 import { managedGroup } from './model'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
@@ -29,7 +30,8 @@ const agendaRoute = (): AgendaMode | undefined => {
   if (hash === agendaHashes.upcoming) return 'upcoming'
   if (hash === agendaHashes.overdue) return 'overdue'
 }
-const route = () => (location.hash.toLowerCase() === plannerHash || agendaRoute()) ? 'Calendar' : location.hash.toLowerCase() === '#purchases' ? 'Transactions' : pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
+const livestockHash = '#livestock'
+const route = () => location.hash.toLowerCase() === livestockHash ? 'Inventory' : (location.hash.toLowerCase() === plannerHash || agendaRoute()) ? 'Calendar' : location.hash.toLowerCase() === '#purchases' ? 'Transactions' : pages.find(page => '#' + page.toLowerCase() === location.hash.toLowerCase())
 
 function App() {
   const acceptedHash = useRef(location.hash)
@@ -46,6 +48,8 @@ function App() {
     ownershipUpdates[item.id] === undefined ? item : { ...item, status: ownershipUpdates[item.id] }) : stored.items }
   const [page, setPage] = useState<Page>()
   const [transactionFocus, setTransactionFocus] = useState<TransactionFocus>()
+  const [livestockView, setLivestockView] = useState(() => location.hash.toLowerCase() === livestockHash)
+  const [livestockVisited, setLivestockVisited] = useState(livestockView)
   const [focus, setFocus] = useState<InventoryFocus>({})
   const [returnGroup, setReturnGroup] = useState<{ item: Item; scroll: number }>()
   const [item, setItem] = useState<Item>()
@@ -88,6 +92,11 @@ function App() {
       setItem(undefined)
       setAgendaMode(agendaRoute())
       const next = route()
+      if (next === 'Inventory') {
+        const livestock = location.hash.toLowerCase() === livestockHash
+        setLivestockView(livestock)
+        if (livestock) setLivestockVisited(true)
+      }
       if (next) { setSeasonal(location.hash.toLowerCase() === plannerHash); if (location.hash.toLowerCase() === plannerHash) setPlannerVisited(true); setPage(next); setFocus({}); setTransactionFocus(undefined); setCalendarEvent(undefined) }
     }
     const unload = (event: BeforeUnloadEvent) => {
@@ -143,10 +152,13 @@ function App() {
     setItem(undefined)
     setSeasonal(planner)
     if (planner) setPlannerVisited(true)
-    const hash = agenda ? agendaHashes[agenda] : planner ? plannerHash : '#' + next.toLowerCase()
+    const livestock = next === 'Inventory' && !!nextFocus.livestock
+    if (next === 'Inventory') setLivestockView(livestock)
+    if (livestock) setLivestockVisited(true)
+    const hash = livestock ? livestockHash : agenda ? agendaHashes[agenda] : planner ? plannerHash : '#' + next.toLowerCase()
     if (location.hash !== hash) history.pushState({ homesteadRoute: ++routePosition.current }, '', hash)
     acceptedHash.current = hash
-    setFocus(nextFocus)
+    if (!livestock) setFocus(nextFocus)
     setAgendaMode(agenda)
     setCalendarEvent(undefined)
     setTransactionFocus(undefined)
@@ -155,12 +167,13 @@ function App() {
     return true
   }
   function openItem(next: Item, returnTo?: TransactionFocus, focus?: string) {
-    if (!allowDiscard()) return
+    const goToLivestock = next.type === 'Livestock' && (page !== 'Inventory' || !livestockView)
+    if (goToLivestock ? !navigate('Inventory', { livestock: true }) : !allowDiscard()) return
     if (page === 'Calendar') setCalendarEvent(undefined)
     if (returnTo) setTransactionFocus(returnTo)
     setReturnGroup(undefined)
     setRecordFocus(focus)
-    scrollBeforeDetails = window.scrollY
+    scrollBeforeDetails = goToLivestock ? 0 : window.scrollY
     setItem(next)
     window.scrollTo(0, 0)
   }
@@ -225,16 +238,27 @@ function App() {
   }}>
     <a className="skip-link" href="#main-content" onClick={e => { e.preventDefault(); document.getElementById('main-content')?.focus() }}>Skip to content</a>
     <div className="app">
-      <header className="masthead"><House className="brand-icon" size={26} /><div><strong>Homestead Management</strong><span>Property &amp; equipment management</span></div>
+      <header className="masthead"><House className="brand-icon" size={26} /><div><strong>Homestead Management</strong><span>Property &amp; farm management</span></div>
         {!item && <button className="icon masthead-settings" aria-label="Open settings" onClick={() => navigate('Settings')}><SettingsIcon size={22} /></button>}
       </header>
       <main id="main-content" tabIndex={-1}>
         {updateReady && !item && <div className="banner"><span>An app update is ready.</span><button className="secondary" onClick={() => { if (allowDiscard()) void run(applyUpdate) }}>Update now</button></div>}
         {remind && !item && <div className="banner"><span>It’s time to back up your inventory.</span><button className="secondary" onClick={exportBackup}>Back up now</button></div>}
         {copyText !== undefined && <div className="panel"><label className="field">Copy this text<textarea readOnly value={copyText} rows={5} onFocus={e => e.currentTarget.select()} /></label><button className="secondary" onClick={() => setCopyText(undefined)}>Close copy panel</button></div>}
-        {page === 'Inventory' && <div hidden={!!shownItem}><Inventory key={JSON.stringify(focus)} focus={focus} /></div>}
+        {page === 'Inventory' && <>
+          {!shownItem && <div className="segmented inventory-domain-tabs" role="group" aria-label="Inventory and livestock">
+            <button aria-pressed={!livestockView} onClick={() => { if (livestockView) navigate('Inventory', focus) }}>Inventory</button>
+            <button aria-pressed={livestockView} onClick={() => { if (!livestockView) navigate('Inventory', { livestock: true }) }}>Livestock</button>
+          </div>}
+          <div hidden={!!shownItem || livestockView}><Inventory active={!livestockView} key={JSON.stringify(focus)} focus={focus} /></div>
+          <div hidden={!!shownItem || !livestockView}>{livestockVisited && <LivestockDashboard active={livestockView} openEvent={entry => {
+            if (!navigate('Calendar')) return
+            selectCalendarDate(entry.date)
+            setCalendarEvent(entry.id)
+          }} />}</div>
+        </>}
         {group && <div key={group.id} hidden={!!returnGroup}>
-          <GroupWorkspace returnTo={page} recordFocus={recordFocus} item={group} back={closeDetails} openMember={member => {
+          <GroupWorkspace returnTo={page === 'Inventory' && livestockView && group.type === 'Livestock' ? 'Livestock' : page} recordFocus={recordFocus} item={group} back={closeDetails} openMember={member => {
             if (!allowDiscard()) return
             setReturnGroup({ item: group, scroll: window.scrollY })
             setRecordFocus(undefined)
@@ -270,7 +294,7 @@ function App() {
       {!item && <nav className="bottom-nav" aria-label="Main navigation"><div>{pages.map((name, index) => {
         const Icon = icons[index]
         return <a key={name} href={'#' + name.toLowerCase()} aria-current={page === name ? 'page' : undefined} onClick={event => {
-          if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(name) }
+          if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate(name, name === 'Inventory' && livestockView ? { livestock: true } : {}) }
         }}><Icon size={23} /><span>{name}</span></a>
       })}</div></nav>}
     </div>

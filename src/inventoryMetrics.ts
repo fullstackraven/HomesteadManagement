@@ -20,8 +20,8 @@ export function inventoryMetrics(items: Item[]) {
   }
   return {
     physicalUnits,
-    activeEntries: entries.length,
-    ownedEntries: equipment.owned + entries.filter(item => item.type === 'Livestock' && ownedInventoryEntry(item, balances)).length,
+    activeEntries: checklist.length,
+    ownedEntries: equipment.owned,
     equipment,
     neededEntries: checklist.filter(item => equipmentStatus(item, balances) === 'Needed').length,
     unreviewedEntries: unreviewed.length,

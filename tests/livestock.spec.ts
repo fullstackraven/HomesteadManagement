@@ -3,14 +3,15 @@ import { readFile } from 'node:fs/promises'
 
 const base = '/HomesteadManagement/'
 const when = () => new Date(2026, 10, 30, 12)
-const search = (page: Page) => page.getByLabel('Search inventory')
+const search = (page: Page) => page.getByLabel('Search livestock')
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 async function create(page: Page, name: string, species: string, quantity: number, track: 'Individual' | 'Group') {
   await page.getByRole('link', { name: 'Inventory', exact: true }).click()
+  await page.getByRole('group', { name: 'Inventory and livestock' }).getByRole('button', { name: 'Livestock', exact: true }).click()
   await button(page, 'Add').click()
   if (track === 'Group') {
-    await button(page, 'New Group').click()
+    await button(page, 'New group').click()
     await page.getByLabel('Group name').fill(name)
     await page.getByRole('combobox', { name: 'Category', exact: true }).selectOption({ label: 'Livestock' })
     await page.getByLabel('Species', { exact: true }).fill(species)
@@ -20,8 +21,7 @@ async function create(page: Page, name: string, species: string, quantity: numbe
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
     return
   }
-  await button(page, 'New Item').click()
-  await button(page, 'Livestock').click()
+  await button(page, 'Add animal').click()
   await page.getByLabel('Item name', { exact: true }).fill(name)
   await page.getByLabel('Species', { exact: true }).fill(species)
   await page.getByLabel('Current animal quantity').fill(String(quantity))
@@ -31,6 +31,7 @@ async function create(page: Page, name: string, species: string, quantity: numbe
 }
 async function open(page: Page, name: string) {
   await page.getByRole('link', { name: 'Inventory', exact: true }).click()
+  await page.getByRole('group', { name: 'Inventory and livestock' }).getByRole('button', { name: 'Livestock', exact: true }).click()
   await search(page).fill(name)
   await button(page, name).click()
 }
@@ -104,8 +105,9 @@ test('tracks an individual purchase, weight, health, follow-up, recurring care a
   await button(page, 'Save sale').click()
   await expect(page.getByRole('region', { name: 'Sales revenue' })).toContainText('$320.00')
   await page.getByRole('link', { name: 'Inventory', exact: true }).click()
+  await page.getByRole('group', { name: 'Inventory and livestock' }).getByRole('button', { name: 'Livestock', exact: true }).click()
   await search(page).fill('Kunekune gilt #1')
-  await page.getByLabel('Show inactive livestock').click()
+  await button(page, 'History').click()
   await button(page, 'Kunekune gilt #1').click()
   await expect(page.getByText('Life-cycle status · Sold', { exact: true })).toBeVisible()
   await expect(page.getByText('Health history · 1')).toBeVisible()
@@ -141,7 +143,7 @@ test('updates flock counts, then restores livestock and all transactions into a 
   await button(page, 'Save record').click()
   await expect(page.locator('.group-quantity')).toHaveText('12')
   await expect(page.getByText('Life-cycle history · 2')).toBeVisible()
-  await button(page, 'Back to Inventory').click()
+  await button(page, 'Back to Livestock').click()
   await page.getByRole('link', { name: 'Settings', exact: true }).click()
   const pending = page.waitForEvent('download')
   await button(page, 'Export JSON backup').click()
@@ -174,7 +176,7 @@ test('documents a group treatment offline before completing the reminder', async
   await page.waitForFunction(() => !!navigator.serviceWorker.controller)
   await context.setOffline(true)
   await create(page, 'Synthetic sheep group', 'Sheep', 3, 'Group')
-  await button(page, 'Back to Inventory').click()
+  await button(page, 'Back to Livestock').click()
   await page.getByRole('link', { name: 'Calendar' }).click()
   await button(page, 'New Event').click()
   await page.getByLabel('Event name').fill('Record group care')
@@ -212,7 +214,7 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await page.screenshot({ path: info.outputPath('livestock-conversion-mobile.png') })
   await button(page, 'Track individually').click()
   await expect(page.getByText('2 active animals')).toBeVisible()
-  await button(page, 'Back to Inventory').click()
+  await button(page, 'Back to Livestock').click()
   await create(page, 'Grow-out shelter', 'Pig', 0, 'Group')
   await button(page, 'Track individually').click()
   await button(page, 'Track individually').click()
@@ -254,7 +256,7 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await expect(page.getByRole('combobox', { name: 'Intended purpose', exact: true })).toHaveValue('For sale')
   await button(page, 'Back').click()
   await expect(page.getByRole('heading', { name: 'Grow-out shelter', exact: true })).toBeVisible()
-  await button(page, 'Back to Inventory').click()
+  await button(page, 'Back to Livestock').click()
   await page.getByRole('link', { name: 'Overview', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Livestock · 4 animals · 1 species' })).toBeVisible()
 })
@@ -277,7 +279,7 @@ test('records a batch sale from selected individual livestock', async ({ page, c
   page.once('dialog', dialog => dialog.accept())
   await button(page, 'Record batch').click()
   await expect(page.getByText('0 active animals')).toBeVisible()
-  await button(page, 'Back to Inventory').click()
+  await button(page, 'Back to Livestock').click()
   await page.getByRole('link', { name: 'Transactions', exact: true }).click()
   await button(page, 'Sales').click()
   await expect(page.getByText('+$800.00')).toBeVisible()

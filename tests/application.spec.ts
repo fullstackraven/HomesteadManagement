@@ -101,7 +101,6 @@ test('tracks purchase cost, quantities, custom equipment, search fields, and ser
   await page.goto(base)
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('button', { name: 'New Item', exact: true }).click()
-  await page.getByRole('button', { name: 'Equipment or supplies', exact: true }).click()
   await page.getByLabel('Equipment name').fill('Test orchard hoist')
   await page.getByLabel('Brand', { exact: true }).fill('Test Oak')
   await page.getByLabel('Storage location').fill('North Barn')

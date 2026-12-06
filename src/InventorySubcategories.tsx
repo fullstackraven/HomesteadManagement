@@ -109,7 +109,7 @@ export function InventorySubcategories({ newGroup, category, livestock, groups, 
         </div>}
         {action?.id === group.id && action.kind === 'delete' && <form className="inset" onSubmit={async event => {
           event.preventDefault()
-          if (await run(() => db.removeSubcategory(group.id, destination || null, !!assigned.length), 'Subcategory deleted.')) setAction(undefined)
+          if (await run(() => db.removeSubcategory(group.id, destination || null, !!assigned.length, livestock ? 'livestock' : 'equipment'), 'Subcategory deleted.')) setAction(undefined)
         }}>
           {assigned.length > 0 ? <Field label={livestock ? 'Move livestock to' : 'Move items to'}><select value={destination} onChange={event => setDestination(event.target.value)}>
             <option value="">Move to parent list</option>
