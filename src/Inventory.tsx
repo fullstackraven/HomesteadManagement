@@ -226,7 +226,7 @@ export function Inventory({ focus, active }: { focus: InventoryFocus; active: bo
         if (sharedList) { void run(() => { throw new Error('This list also contains livestock.') }); return }
         setSwipe('')
         if (all.length) begin('remove')
-        else if (confirm('Delete this empty list?')) void run(() => db.removeCategory(category.id), 'List removed.')
+        else if (confirm('Delete this empty list?')) void run(() => db.removeCategory(category.id, undefined, { equipmentOnly: true }), 'List removed.')
       }
       const renderRows = (rows: Item[]) => rows.length > 0 && <ul className="equipment-list">{rows.map(item => <Fragment key={item.id}>
         <Row swipe={{ open: itemSwipe === item.id, setOpen: open => { setSwipe(''); setItemSwipe(open ? item.id : '') } }} item={item} owned={ownedInventoryEntry(item, balances)} quantityLocked={item.trackingMode === 'Quantity' && item.quantity !== null} units={individualCollection(item) ? balances.get(item.id) ?? 0 : undefined} pending={ownershipPending(item.id)} onOpen={() => openItem(item)} onToggle={() => void toggleOwnership(item)}

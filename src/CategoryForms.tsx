@@ -36,7 +36,7 @@ export function CategoryRemoval({ category, cancel }: { category: Category; canc
   const [target, setTarget] = useState(destinations[0]?.id ?? '')
   return <form className="inset" onSubmit={async event => {
     event.preventDefault()
-    if (await run(() => db.removeCategory(category.id, target), 'Equipment moved and list removed.')) cancel()
+    if (await run(() => db.removeCategory(category.id, target, { equipmentOnly: true }), 'Equipment moved and list removed.')) cancel()
   }}>
     <Field label="Move all equipment to"><select value={target} onChange={e => setTarget(e.target.value)} required>
       {destinations.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}

@@ -1621,9 +1621,9 @@ export class InventoryDatabase extends Dexie {
     })
   }
 
-  async removeCategory(id: string, destination?: string) {
+  async removeCategory(id: string, destination?: string, { equipmentOnly = false } = {}) {
     await this.transaction('rw', [this.categories, this.items, this.subcategories, this.meta], async () => {
-      if (await this.items.where('categoryId').equals(id).filter(item => item.type === 'Livestock').first()) {
+      if (equipmentOnly && await this.items.where('categoryId').equals(id).filter(item => item.type === 'Livestock').first()) {
         throw new Error('This list contains livestock.')
       }
       if (!destination) {
