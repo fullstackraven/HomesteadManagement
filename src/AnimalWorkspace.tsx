@@ -64,7 +64,7 @@ export function AnimalWorkspace({ item, close, created, recordFocus, fromGroup }
       {(mode === 'health' || mode === 'weight' || mode === 'movement' || mode === 'breeding') &&
         <AnimalRecordForm key={mode} item={item} kind={mode} close={closeMode} />}
       {mode === 'delete' && <GroupDeletion item={item} close={closeMode} deleted={close} />}
-      <LivestockDetails item={item} group focus={recordFocus} />
+      <LivestockDetails item={item} focus={recordFocus} />
       <CareSchedule itemId={item.id} />
       <details className="overview-card"><DisclosureSummary>Animal details</DisclosureSummary>
         {item.notes && <p>{item.notes}</p>}
@@ -117,7 +117,7 @@ function AnimalEditor({ item, existing, saved, cancel }: { item: Item; existing:
     } finally { setBusy(false) }
   }}>
     <Field label="Item name"><input required value={next.name} onChange={event => set('name', event.target.value)} /></Field>
-    <div className="form-grid"><LivestockFields value={profile} current compact change={value => set('livestock', value)} />
+    <div className="form-grid"><LivestockFields value={profile} change={value => set('livestock', value)} />
       <LocationInput value={next.location} change={value => set('location', value)} />
     </div>
     <details><DisclosureSummary>Additional details</DisclosureSummary><div className="form-grid">

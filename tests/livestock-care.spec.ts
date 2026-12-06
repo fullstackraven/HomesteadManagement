@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 for (const { theme, width } of [{ theme: 'light', width: 375 }, { theme: 'dark', width: 390 }] as const) {
-  test('records animal care and member weights in ' + theme, async ({ page }, info) => {
+  test('records animal care and member weights in ' + theme, async ({ page, browser }, info) => {
     test.setTimeout(60000)
     await page.emulateMedia({ colorScheme: theme })
     await page.setViewportSize({ width, height: 844 })
@@ -84,5 +85,37 @@ for (const { theme, width } of [{ theme: 'light', width: 375 }, { theme: 'dark',
     await button('Back to Livestock').click()
     await button('History').click()
     await capture('history')
+    if (theme === 'light') {
+      await page.getByRole('link', { name: 'Settings', exact: true }).click()
+      const download = page.waitForEvent('download')
+      await button('Export JSON backup').click()
+      const payload = await readFile((await (await download).path())!)
+      const snapshot = JSON.parse(payload.toString())
+      const hazel = snapshot.items.find((item: { name: string }) => item.name === 'Hazel II')
+      const associated = (records: { itemId: string }[]) => records.filter(record => record.itemId === hazel.id)
+      expect(associated(snapshot.livestockRecords)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'weight', weight: 34.1 }),
+        expect.objectContaining({ kind: 'health', name: 'Training record' }),
+      ]))
+      expect(associated(snapshot.events)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ title: 'Check shelter' }),
+        expect.objectContaining({ title: 'Follow-up: Training record' }),
+      ]))
+      const isolated = await browser.newContext()
+      try {
+        const restored = await isolated.newPage()
+        await restored.goto('/HomesteadManagement/')
+        await restored.getByRole('link', { name: 'Settings', exact: true }).click()
+        await restored.getByRole('button', { name: 'Restore backup', exact: true }).click()
+        await restored.getByLabel('Import JSON backup').setInputFiles({ name: 'care.json', mimeType: 'application/json', buffer: payload })
+        await restored.getByRole('button', { name: 'Replace current inventory' }).click()
+        await restored.getByRole('link', { name: 'Inventory', exact: true }).click()
+        await restored.getByRole('button', { name: 'Livestock', exact: true }).click()
+        await restored.getByLabel('Search livestock').fill('Piglet 01')
+        await restored.getByRole('button', { name: 'Piglet 01', exact: true }).click()
+        await expect(restored.getByText('4.2 lb', { exact: true })).toBeVisible()
+        await expect(restored.getByRole('button', { name: 'Winter litter', exact: true })).toBeVisible()
+      } finally { await isolated.close() }
+    }
   })
 }

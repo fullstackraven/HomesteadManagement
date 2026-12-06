@@ -208,7 +208,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
           {panel === 'schedule' && <EventForm date={localDate()} animal={item.livestock ? item : undefined}
             initial={item.livestock ? undefined : { itemId: item.id, type: item.type === 'Equipment & assets' ? 'Maintenance' : 'Other' }} close={closePanel} />}
           {item.livestock && <CareSchedule itemId={item.id} />}
-          {item.livestock && <LivestockDetails item={item} focus={recordFocus} group showEntry={panel === 'record'} />}
+          {item.livestock && <LivestockDetails item={item} focus={recordFocus} showEntry={panel === 'record'} />}
           {panel === 'record' && item.type === 'Equipment & assets' && <GroupService item={item} close={closePanel} />}
           {!!groupServices.length && <details><DisclosureSummary>Service history · {groupServices.length}</DisclosureSummary>
             <ul className="plain-list">{groupServices.map(row => <li key={row.id}><button className="text-button" onClick={() => { if (allowDiscard()) setService(row) }}>{row.date} · {row.notes || 'Equipment service'}</button></li>)}</ul>
