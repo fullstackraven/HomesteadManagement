@@ -11,10 +11,11 @@ import { CategoryHead, Empty } from './ui'
 
 const verticalOnly: Modifier = ({ transform }) => ({ ...transform, x: 0 })
 
-export function CategoryOrder({ close }: { close: () => void }) {
+export function CategoryOrder({ close, visibleIds }: { close: () => void; visibleIds: string[] }) {
   const { data, run } = useInventory()
   const [initial] = useState(() => data.categories.filter(category => !category.archived).map(category => category.id))
-  const [order, setOrder] = useState(initial)
+  const [visible] = useState(() => initial.filter(id => visibleIds.includes(id)))
+  const [order, setOrder] = useState(visible)
   const [dragging, setDragging] = useState<string>()
   const [saving, setSaving] = useState(false)
   const done = useRef<HTMLButtonElement>(null)
@@ -26,7 +27,7 @@ export function CategoryOrder({ close }: { close: () => void }) {
   )
   const categories = new Map(data.categories.map(category => [category.id, category]))
   const items = new Map<string, Item[]>()
-  for (const item of data.items) {
+  for (const item of data.items.filter(item => item.type !== 'Livestock')) {
     const group = items.get(item.categoryId)
     if (group) group.push(item)
     else items.set(item.categoryId, [item])
@@ -34,10 +35,12 @@ export function CategoryOrder({ close }: { close: () => void }) {
   const active = dragging ? categories.get(dragging) : undefined
   async function save() {
     if (saving || dragging) return
-    if (order.every((id, index) => id === initial[index])) { close(); return }
+    if (order.every((id, index) => id === visible[index])) { close(); return }
     setSaving(true)
     try {
-      if (await run(() => db.saveCategoryOrder(order, initial), 'List order saved.')) close()
+      let index = 0
+      const fullOrder = initial.map(id => visible.includes(id) ? order[index++] : id)
+      if (await run(() => db.saveCategoryOrder(fullOrder, initial), 'List order saved.')) close()
     } finally { setSaving(false) }
   }
 
@@ -80,7 +83,7 @@ export function CategoryOrder({ close }: { close: () => void }) {
       </SortableContext>
       <DragOverlay dropAnimation={null} transition={reducedMotion ? 'none' : undefined} zIndex={8}>
         {active && <div className="category reorder-lifted" aria-hidden="true">
-          <CategoryHead name={active.name} livestockRoot={active.livestockRoot} items={items.get(active.id) ?? []}
+          <CategoryHead name={active.name} livestockRoot={false} items={items.get(active.id) ?? []}
             actions={<span className="reorder-grip"><GripVertical size={20} /></span>} />
         </div>}
       </DragOverlay>
@@ -99,7 +102,7 @@ function SortableCategory({ category, items, disabled, reducedMotion }: {
     transition: reducedMotion ? undefined : transition,
     opacity: isDragging ? 0 : undefined,
   }}>
-    <CategoryHead name={category.name} livestockRoot={category.livestockRoot} items={items} actions={
+    <CategoryHead name={category.name} livestockRoot={false} items={items} actions={
       <button type="button" className="icon reorder-grip" {...attributes} {...listeners} ref={setActivatorNodeRef}
         disabled={disabled} aria-label={'Reorder ' + category.name}><GripVertical size={20} /></button>
     } />

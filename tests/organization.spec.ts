@@ -6,7 +6,6 @@ async function addEquipment(page: import('@playwright/test').Page, name: string,
   await page.getByRole('link', { name: 'Inventory', exact: true }).click()
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('button', { name: 'New Item', exact: true }).click()
-  await page.getByRole('button', { name: 'Equipment or supplies', exact: true }).click()
   await page.getByLabel('Equipment name', { exact: true }).fill(name)
   await page.getByLabel('Storage location', { exact: true }).fill(location)
   await button(page, 'Save changes').click()

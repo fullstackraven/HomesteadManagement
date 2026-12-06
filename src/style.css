@@ -329,8 +329,6 @@ button.reorder-grip:active { cursor: grabbing }
 .livestock-history { border-top: 1px solid var(--line); padding: 8px 0 }
 .livestock-history li > small { display: block }
 .equipment-row > .menu-wrap > .icon { width: 100% }
-.inventory-coverage-note { margin: 8px 0 0; font-size: .85rem }
-.inventory-coverage-note + .livestock-summary { border-top: 0; margin-top: 0 }
 
 .livestock-group { margin-inline-start: 10px; padding-block: 6px; border-block-start: 1px solid var(--line); min-width: 0 }
 .livestock-group-heading > .text-button { flex: 1; min-width: 0; padding-inline: 0; text-align: start; gap: 9px }
@@ -482,3 +480,34 @@ details[open] > .disclosure-summary > svg { transform: rotate(180deg) }
 .group-workspace .purpose-filter { display: grid; justify-items: start; padding: 6px; min-height: 44px }
 .group-workspace [aria-pressed="true"].purpose-filter { background: var(--selected); border-radius: 8px }
 .group-workspace .purpose-unassigned { grid-column: 1 / -1; border-top: 1px solid var(--line); justify-content: start }
+
+.inventory-domain-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 4px; gap: 4px; background: var(--inset); border-radius: 15px; margin-bottom: 20px }
+.inventory-domain-tabs button { min-height: 44px; background: transparent }
+.inventory-domain-tabs [aria-pressed=true] { color: #fff; background: #40684b; border-color: transparent }
+.livestock-dashboard { display: grid; gap: 13px }
+.livestock-dashboard .title-line { margin-bottom: 0 }
+.livestock-dashboard h2 { margin: 0; font-size: 1.1rem }
+.livestock-population { padding: 14px }
+.livestock-population .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 }
+.livestock-population .metrics div { text-align: start }
+.livestock-population .metrics div:first-child strong { color: var(--accent) }
+.livestock-breakdown { display: flex; gap: 4px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line) }
+.livestock-breakdown span { height: 8px; border-radius: 20px; min-width: 3px }
+.livestock-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 9px; color: var(--muted); font-size: .84rem }
+.livestock-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-inline-end: 5px }
+.livestock-shortcuts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; text-align: center }
+.livestock-shortcuts button { display: grid; justify-items: center; align-content: start; gap: 6px; padding: 4px 0; border: 0; background: transparent; font-size: .8rem; font-weight: 600 }
+.livestock-shortcuts svg { box-sizing: content-box; background: var(--inset); color: var(--accent); padding: 10px; border-radius: 14px; width: 21px; height: 21px }
+.livestock-section-title { margin-top: 2px }
+.livestock-rows > li { padding: 0 }
+.livestock-rows .swipe-surface { background: var(--surface) }
+.livestock-row { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 54px; padding: 10px 3px; color: var(--text); background: transparent; border: none; text-align: start }
+.livestock-rows > button + button { border-top: 1px solid var(--line); border-radius: 0 }
+.livestock-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; display: grid; gap: 3px }
+.livestock-row > svg:first-child { color: var(--accent); flex: none }
+.livestock-row > svg:last-child, .livestock-row small { color: var(--muted); flex: none }
+.livestock-species { display: grid; gap: 10px }
+.livestock-species-card { padding-block: 3px }
+.species-heading > svg:first-child { padding: 7px; box-sizing: content-box; background: var(--inset); border-radius: 12px }
+.species-heading[aria-expanded=true] > svg:last-child { transform: rotate(180deg) }
+.livestock-species-card .livestock-rows { border-top: 1px solid var(--line); margin-top: 0 }

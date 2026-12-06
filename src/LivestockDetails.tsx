@@ -112,7 +112,7 @@ export function LivestockDetails({ item, focus, group = false, showEntry = false
   </section>
 }
 
-function AnimalRecordForm({ item, kind, record, close }: {
+export function AnimalRecordForm({ item, kind, record, close }: {
   item: Item; kind: LivestockRecord['kind']; record?: LivestockRecord; close: () => void
 }) {
   const { data, run } = useInventory()

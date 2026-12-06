@@ -13,18 +13,16 @@ import { Field } from './ui'
 
 const newLivestockCategory = ':livestock:'
 
-export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: string; subcategoryId?: string; close: () => void }) {
+export function NewGroup({ categoryId, subcategoryId, speciesName, domain, close }: { categoryId: string; subcategoryId?: string; speciesName?: string; domain: 'equipment' | 'livestock'; close: () => void }) {
   const { data, run, openItem } = useInventory()
   const [id] = useState(() => crypto.randomUUID())
-  const [category, setCategory] = useState(categoryId)
+  const [category, setCategory] = useState(categoryId || (domain === 'livestock' ? newLivestockCategory : ''))
   const [subcategory, setSubcategory] = useState(subcategoryId ?? '')
-  const livestockList = category === newLivestockCategory || data.categories.some(row => row.id === category && livestockParent(row))
-  const [livestockOverride, setLivestockOverride] = useState(false)
-  const animal = livestockList || livestockOverride
+  const animal = domain === 'livestock'
   const [type, setType] = useState<Exclude<ItemType, 'Livestock'>>('Equipment & assets')
   const [name, setName] = useState('')
   const [base, setBase] = useState<string>()
-  const [species, setSpecies] = useState(data.subcategories.find(row => row.id === subcategoryId)?.name ?? '')
+  const [species, setSpecies] = useState(speciesName ?? data.subcategories.find(row => row.id === subcategoryId)?.name ?? '')
   const [overrides, setOverrides] = useState<Record<number, string>>({})
   const [count, setCount] = useState('1')
   const [tracking, setTracking] = useState<boolean>()
@@ -34,7 +32,7 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
   const names = individual ? numberedNames(base ?? suggestedMemberName(animal ? species : undefined), Number(count), 1, 2) : []
   function back() { if (allowDiscard()) close() }
   return <>
-    <button className="text-button" onClick={back}><ArrowLeft size={18} /> Inventory</button>
+    <button className="text-button" onClick={back}><ArrowLeft size={18} /> {animal ? 'Livestock' : 'Inventory'}</button>
     <h1>New Group</h1>
     <form className="group-create" ref={draft.form} onSubmit={async event => {
       event.preventDefault()
@@ -68,8 +66,8 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
       <section className="panel group-basics">
         <Field label="Group name"><input value={name} onChange={event => setName(event.target.value)} required /></Field>
         <Field label="Category"><select value={category} required onChange={event => {
-          setCategory(event.target.value); setSubcategory(''); setSpecies(''); setLivestockOverride(false)
-        }}><option value="">Choose a category</option>{!data.categories.some(livestockParent) && <option value={newLivestockCategory}>Livestock</option>}{data.categories.filter(row => !row.archived).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+          setCategory(event.target.value); setSubcategory(''); setSpecies('')
+        }}><option value="">Choose a category</option>{animal && !data.categories.some(livestockParent) && <option value={newLivestockCategory}>Livestock</option>}{data.categories.filter(row => !row.archived && (animal ? livestockParent(row) || data.items.some(item => item.categoryId === row.id && item.type === 'Livestock') : !livestockParent(row) || data.items.some(item => item.categoryId === row.id && item.type !== 'Livestock'))).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
         {data.subcategories.some(row => row.parentId === category) && <Field label="Subcategory"><select value={subcategory} onChange={event => { setSubcategory(event.target.value); setSpecies(data.subcategories.find(row => row.id === event.target.value)?.name ?? '') }}><option value="">None</option>{data.subcategories.filter(row => row.parentId === category).map(row => <option value={row.id} key={row.id}>{row.name}</option>)}</select></Field>}
         {!animal && <Field label="Inventory type"><select value={type} onChange={event => setType(event.target.value as typeof type)}>
           {itemTypes.filter(value => value !== 'Livestock').map(value => <option key={value}>{value}</option>)}
@@ -91,8 +89,6 @@ export function NewGroup({ categoryId, subcategoryId, close }: { categoryId: str
         {individual && <MemberNames base={base ?? suggestedMemberName(animal ? species : undefined)} change={setBase} names={names} overrides={overrides} customize={setOverrides} />}
       </section>
       <details className="panel"><DisclosureSummary>Additional details</DisclosureSummary>
-          {!livestockList && <label className="switch"><input type="checkbox" checked={livestockOverride}
-            onChange={event => setLivestockOverride(event.target.checked)} /> Livestock group</label>}
           {animal && <Field label="Birth date"><input name="birth" type="date" max={localDate()} /></Field>}
           <Field label="Acquisition date"><input name="acquired" type="date" max={localDate()} /></Field>
           <LocationInput label="Location" name="location" />

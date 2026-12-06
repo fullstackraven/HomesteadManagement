@@ -22,7 +22,7 @@ export default defineConfig(({ command }) => ({
     manifest: {
       id: base, start_url: base, scope: base, display: 'standalone',
       name: 'Homestead Management', short_name: 'Homestead',
-      description: 'Private equipment inventory and maintenance for your homestead.',
+      description: 'Property & farm management for equipment, livestock, transactions and care.',
       theme_color: '#f7f8f3', background_color: '#f7f8f3',
       icons: [
         { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },

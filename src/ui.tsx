@@ -25,8 +25,8 @@ export function CategoryHead({ name, items, open, onClick, actions, livestockRoo
   name: string; items: Item[]; open?: boolean; onClick?: () => void; actions: ReactNode; livestockRoot?: boolean; balances?: Map<string, number>
 }) {
   const { owned, total, percent } = coverage(items, balances)
-  const livestockOnly = livestockRoot || /^livestock(?: \(archived\))?$/i.test(name.trim()) ||
-    (items.length > 0 && items.every(item => item.type === 'Livestock'))
+  const livestockOnly = livestockRoot ?? (/^livestock(?: \(archived\))?$/i.test(name.trim()) ||
+    (items.length > 0 && items.every(item => item.type === 'Livestock')))
   const livestock = livestockOnly ? livestockTotals(items) : undefined
   const summary = <span><strong>{name}</strong><small>{livestock
     ? `${livestock.animals} ${livestock.animals === 1 ? 'animal' : 'animals'} · ${livestock.species} species`

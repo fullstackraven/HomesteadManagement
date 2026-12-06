@@ -1,3 +1,4 @@
+import { PawPrint } from 'lucide-react'
 import { currentSeason } from './seasonal/timing'
 import { periods, seasonDescriptions } from './seasonal/model'
 import { inventoryMetrics } from './inventoryMetrics'
@@ -84,6 +85,8 @@ export function Overview({ inventory, purchase, calendar, seasonal }: Props) {
         <ListChecks size={17} aria-hidden="true" />{essentialReview} essential {essentialReview === 1 ? 'item' : 'items'} to review
         <ChevronRight size={16} aria-hidden="true" />
       </button>}
+    </Section>
+    <Section title="Livestock" icon={PawPrint} view={() => inventory({ livestock: true })}>
       <LivestockSummary totals={livestock} onOpen={() => inventory({ livestock: true })} />
     </Section>
     <Section title="Transactions" icon={ArrowLeftRight} view={() => purchase()}>

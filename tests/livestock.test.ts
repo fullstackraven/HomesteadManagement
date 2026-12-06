@@ -92,7 +92,7 @@ it('applies livestock adjustments once, preserves financial and care history, an
 
     await db.recordPurchase({ item: ewe, create: false }, { date, quantity: 1, price: 5000, retailer: '', notes: '' }, true)
     await expect(db.recordPurchase({ item: ewe, create: false }, { date, quantity: 1, price: 5000, retailer: '', notes: '' }, true)).rejects.toThrow(/one unit/)
-    expect(inventoryMetrics((await db.read()).items)).toMatchObject({ ownedEntries: 2, livestock: { records: 2, animals: 13, species: 2 } })
+    expect(inventoryMetrics((await db.read()).items)).toMatchObject({ ownedEntries: 0, livestock: { records: 2, animals: 13, species: 2 } })
     const breeding: BreedingRecord = { ...base, id: 'breeding', kind: 'breeding', itemId: ewe.id, animalName: ewe.name,
       expected: '2026-12-13', delivered: '', pregnancy: 'Confirmed', born: null, surviving: null, partner: '', partnerId: null }
     await db.saveLivestockRecord(breeding)
