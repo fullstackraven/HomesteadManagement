@@ -273,7 +273,7 @@ test('converts livestock offline and keeps a batch origin separate from its mana
   await expect(page.getByText('Management group', { exact: true })).toBeVisible()
   await expect(page.getByText('Birth litter', { exact: false })).toBeVisible()
   await expect(page.locator('.animal-description')).toContainText('For sale')
-  await page.getByText('Health history · 1', { exact: true }).click()
+  await page.locator('.animal-workspace').getByText('Health history · 1', { exact: true }).click()
   await page.getByRole('button', { name: /Recorded care fixture/ }).click()
   await page.getByText('Recorded recipients', { exact: true }).click()
   await expect(page.getByLabel('New pig 02 dose', { exact: true })).toBeVisible()
