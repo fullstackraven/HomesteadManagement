@@ -1206,6 +1206,20 @@ export class InventoryDatabase extends Dexie {
       plannedPurchase: lifeStatus === 'Active' && item.plannedPurchase })
   }
 
+  async recordBatchWeights(operation: string, expected: readonly Item[], date: string, unit: 'lb' | 'kg', weights: readonly number[]) {
+    await this.transaction('rw', [this.items, this.meta, this.livestockRecords], async () => {
+      const members = await this.requireBatchMembers(expected, 'livestock')
+      if (!operation || weights.length !== members.length || date > localDate()) throw new Error('Enter a valid date and a weight for each animal.')
+      const modified = new Date().toISOString()
+      const records: LivestockRecord[] = members.map((member, index) => ({
+        id: operation + ':' + member.id, itemId: member.id, animalName: member.name,
+        kind: 'weight', weight: weights[index], unit, date, notes: '', modified,
+      }))
+      if (!records.every(validLivestockRecord)) throw new Error('Enter valid weights and a historical date.')
+      await this.livestockRecords.bulkAdd(records)
+    })
+  }
+
   async saveLivestockRecord(record: LivestockRecord, expectedModified?: string, birth: BirthDestination = { kind: 'none' }) {
     await this.transaction('rw', [this.livestockRecords, this.items, this.categories, this.events, this.subcategories], async () => {
       const previous = await this.livestockRecords.get(record.id)

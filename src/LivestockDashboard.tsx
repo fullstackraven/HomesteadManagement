@@ -1,6 +1,7 @@
+import { CareSchedule } from './LivestockCare'
 import { DisclosureSummary } from './DisclosureSummary'
 import { useEffect, useState } from 'react'
-import { Bird, CalendarClock, CalendarPlus, ChevronDown, ChevronRight, ClipboardPlus, Layers, PawPrint, Plus, Search, SlidersHorizontal } from 'lucide-react'
+import { Bird, CalendarClock, CalendarPlus, ChevronDown, ChevronRight, ClipboardPlus, Layers, PawPrint, Plus, Scale, Search, SlidersHorizontal } from 'lucide-react'
 import { useInventory } from './context'
 import { activeLivestock, lifeStatuses, livestockDefaults, livestockParent, livestockTotals } from './livestock'
 import { addDays, collectionBalances, individualCollection, localDate, newItem, type Item } from './model'
@@ -33,7 +34,7 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
   const [swiped, setSwiped] = useState('')
   const [adding, setAdding] = useState<{ categoryId: string; subcategoryId?: string; speciesName?: string }>()
   const [group, setGroup] = useState<typeof adding>()
-  const [tool, setTool] = useState<'record' | 'schedule'>()
+  const [tool, setTool] = useState<'record' | 'weight' | 'schedule'>()
   const [target, setTarget] = useState('')
   const [organize, setOrganize] = useState(false)
   const [openLists, setOpenLists] = useState<string[]>(data.prefs.expandedSubcategories)
@@ -109,32 +110,33 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
         </details>
       })}
     </section>}
-    <section className="overview-card livestock-population" aria-label="Livestock population">
+    {tab === 'Animals' && <section className="overview-card livestock-population" aria-label="Livestock population">
       <div className="metrics"><div><strong>{population}</strong><span>Active animals</span></div><div><strong>{speciesCount}</strong><span>Active species</span></div></div>
       {!!population && <><div className="livestock-breakdown" aria-hidden="true">{activeSpecies.map(([key, entry], index) =>
         <span key={key} style={{ flexGrow: entry.count, background: colors[index % colors.length] }} />)}</div>
         <div className="livestock-legend">{activeSpecies.map(([key, entry], index) => <span key={key}>
           <i style={{ background: colors[index % colors.length] }} />{speciesLabel(entry.name)} {entry.count}</span>)}</div></>}
-    </section>
-    {!adding && <div className="livestock-shortcuts">
-      <button onClick={() => addAnimal(defaultContext)}><PawPrint />Add animal</button>
-      <button onClick={() => newGroup(defaultContext)}><Layers />New group</button>
+    </section>}
+    {!adding && tab !== 'History' && <div className={'livestock-shortcuts ' + (tab === 'Animals' ? 'animal-dashboard-shortcuts' : 'animal-shortcuts')}>
+      {tab === 'Animals' && <><button onClick={() => addAnimal(defaultContext)}><PawPrint />Add animal</button>
+        <button onClick={() => newGroup(defaultContext)}><Layers />New group</button></>}
       <button onClick={() => { if (allowDiscard()) { setTarget(''); setTool(tool === 'record' ? undefined : 'record') } }}><ClipboardPlus />Record care</button>
+      <button onClick={() => { if (allowDiscard()) { setTarget(''); setTool(tool === 'weight' ? undefined : 'weight') } }}><Scale />Record weight</button>
       <button onClick={() => { if (allowDiscard()) { setTarget(''); setTool(tool === 'schedule' ? undefined : 'schedule') } }}><CalendarPlus />Schedule</button>
     </div>}
-    {tool && <section className="overview-card"><h2>{tool === 'record' ? 'Record care' : 'Schedule livestock care'}</h2>
+    {tool && <section className="overview-card"><h2>{tool === 'record' ? 'Record care' : tool === 'weight' ? 'Record weight' : 'Schedule livestock care'}</h2>
       <Field label="Animal or group"><select value={target} onChange={event => { if (allowDiscard()) setTarget(event.target.value) }}>
         <option value="">Choose livestock</option>{animals.filter(activeEntry).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></Field>
       {!selected && tool === 'schedule' && <button className="text-button" onClick={() => setTarget(':general:')}>Schedule general care</button>}
-      {selected && tool === 'record' && <AnimalRecordForm key={selected.id} item={selected} kind="health" close={() => setTool(undefined)} />}
+      {selected && tool !== 'schedule' && <AnimalRecordForm key={selected.id + tool} item={selected} kind={tool === 'weight' ? 'weight' : 'health'} close={() => setTool(undefined)} />}
       {tool === 'schedule' && (selected || target === ':general:') && <EventForm key={target} date={today} animal={selected} initial={{ type: 'Livestock care' }} close={() => setTool(undefined)} />}
     </section>}
-    {tab !== 'Care' && <><div className="title-line livestock-section-title"><h2>Upcoming care</h2><button className="text-button" onClick={() => setTab('Care')}>View all</button></div>
+    {tab === 'Animals' && <><div className="title-line livestock-section-title"><h2>Upcoming care</h2><button className="text-button" onClick={() => setTab('Care')}>View all</button></div>
     {careList(upcoming.slice(0, 2))}</>}
     <div className="tracking-choice" role="group" aria-label="Livestock views">{(['Animals', 'Care', 'History'] as const).map(value =>
       <button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</button>)}</div>
-    {tab === 'Care' ? <><h2>Next 30 days</h2>{careList(upcoming)}</> : <>
+    {tab === 'Care' ? <CareSchedule /> : <>
       <div className="inventory-search-line"><label className="search"><Search size={18} /><input type="search" placeholder="Search livestock…" aria-label="Search livestock" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <button className="secondary filter-trigger" aria-label="Livestock filters" aria-expanded={filters} onClick={() => setFilters(!filters)}><SlidersHorizontal size={20} /></button></div>
       {filters && <section className="overview-card">
@@ -167,7 +169,40 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
           </>}
         </section>
       })}</div>
+      {tab === 'History' && <History />}
       {!buckets.length && <p className="muted">Add an animal or group to begin.</p>}
     </>}
   </div>
+}
+
+function History() {
+  const { data, openItem } = useInventory()
+  const animals = new Map(data.items.filter(item => item.type === 'Livestock').map(item => [item.id, item]))
+  const movements = data.livestockRecords.filter(record => record.kind === 'movement')
+  const seen = new Set<string>()
+  const sales = data.sales.filter(record => record.itemId && animals.has(record.itemId)).map(record => ({
+    id: record.id, itemId: record.itemId, date: record.date, title: 'Sale', name: record.itemName,
+  }))
+  const purchases = data.purchases.filter(record => record.itemId && animals.has(record.itemId)).map(record => ({
+    id: record.id, itemId: record.itemId, date: record.date, title: 'Purchase', name: record.equipmentName,
+  }))
+  const transfers = [...animals.values()].flatMap(animal => (animal.groupTransfers ?? []).map((move, index) => ({
+    id: animal.id + '-transfer-' + index, itemId: animal.id, date: move.at.slice(0, 10),
+    title: 'Management transfer', name: animal.name,
+  })))
+  const activity = [...sales, ...purchases, ...transfers, ...movements.flatMap(record => {
+    if (record.kind !== 'movement' || (record.batchId && seen.has(record.batchId))) return []
+    if (record.batchId) seen.add(record.batchId)
+    return [{ id: record.id, itemId: record.itemId, date: record.date, title: record.movement,
+      name: record.batchId ? 'Batch departure' : record.animalName }]
+  })].sort((a, b) => b.date.localeCompare(a.date))
+  const [limit, setLimit] = useState(20)
+  if (!activity.length) return null
+  return <section className="overview-card"><h2>Livestock activity</h2><ul className="plain-list livestock-rows">
+    {activity.slice(0, limit).map(row => {
+      const animal = animals.get(row.itemId ?? '')
+      const content = <><span><strong>{row.title}</strong><small>{row.name} · {row.date}</small></span>{animal && <ChevronRight size={17} />}</>
+      return <li key={row.id}>{animal ? <button className="livestock-row history-link" onClick={() => openItem(animal)}>{content}</button> : <div className="livestock-row history-link">{content}</div>}</li>
+    })}
+  </ul>{limit < activity.length && <button className="text-button" onClick={() => setLimit(limit + 20)}>Show more activity</button>}</section>
 }

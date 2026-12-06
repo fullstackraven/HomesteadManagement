@@ -511,3 +511,21 @@ details[open] > .disclosure-summary > svg { transform: rotate(180deg) }
 .species-heading > svg:first-child { padding: 7px; box-sizing: content-box; background: var(--inset); border-radius: 12px }
 .species-heading[aria-expanded=true] > svg:last-child { transform: rotate(180deg) }
 .livestock-species-card .livestock-rows { border-top: 1px solid var(--line); margin-top: 0 }
+
+.animal-workspace, .animal-editor, .livestock-care { display: grid; gap: .85rem; }
+.animal-description { display: flex; align-items: center; gap: .55rem; color: var(--muted); margin: 0; }
+.animal-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: 0; }
+.animal-facts:empty { display: none; }
+.animal-facts dt { color: var(--muted); font-size: .85rem; }
+.animal-facts dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
+.animal-shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.care-entry { display: flex; gap: .35rem; align-items: center; }
+.care-entry .livestock-row { flex: 1; min-width: 0; }
+.care-complete { padding: .55rem; min-width: 38px; }
+.livestock-row.history-link { grid-template-columns: minmax(0, 1fr) auto; }
+.weight-trend { margin: .65rem 0; }
+.weight-trend figcaption { color: var(--muted); font-size: .85rem; }
+.weight-columns { display: flex; align-items: end; gap: .4rem; overflow-x: auto; }
+.weight-column { flex: 1; min-width: 2rem; text-align: center; }
+.weight-bar { background: var(--fill); border-radius: .25rem .25rem 0 0; }
+.animal-dashboard-shortcuts { grid-template-columns: repeat(5, minmax(0, 1fr)); }

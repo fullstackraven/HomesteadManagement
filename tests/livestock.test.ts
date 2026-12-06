@@ -709,3 +709,31 @@ it('rolls back an equipment service batch on a duplicate history ID and records 
     expect(parseBackup(JSON.stringify(backup(state)))).toEqual(state)
   } finally { await db.delete() }
 })
+
+it('records distinct batch weights atomically and preserves them in a backup', async () => {
+  const db = new InventoryDatabase(randomUUID())
+  try {
+    await db.initialize()
+    const initial = await db.read()
+    const animal = (name: string) => ({ ...newItem(initial.categories[0].id), name, type: 'Livestock' as const,
+      status: 'Owned' as const, quantity: 1, livestock: { ...livestockDefaults, species: 'Goat' } })
+    const first = animal('First goat')
+    const second = animal('Second goat')
+    await db.createItem(first)
+    await db.createItem(second)
+    const members = (await db.read()).items.filter(item => item.id === first.id || item.id === second.id)
+      .sort((a, b) => a.name.localeCompare(b.name))
+    await expect(db.recordBatchWeights('invalid', members, date, 'lb', [9, -2])).rejects.toThrow(/valid weights/)
+    expect(await db.livestockRecords.count()).toBe(0)
+    await db.recordBatchWeights('weighing', members, date, 'kg', [9.1, 8.3])
+    await expect(db.recordBatchWeights('weighing', members, date, 'kg', [9.1, 8.3])).rejects.toThrow()
+    await db.editItem({ ...members[0], notes: 'Updated elsewhere' }, members[0])
+    await expect(db.recordBatchWeights('stale', members, date, 'kg', [10, 9])).rejects.toThrow(/changed elsewhere/)
+    const restored = parseBackup(JSON.stringify(backup(await db.read())))
+    expect(restored.livestockRecords).toEqual(expect.arrayContaining([
+      expect.objectContaining({ itemId: first.id, kind: 'weight', weight: 9.1, unit: 'kg' }),
+      expect.objectContaining({ itemId: second.id, kind: 'weight', weight: 8.3, unit: 'kg' }),
+    ]))
+    expect(restored.livestockRecords).toHaveLength(2)
+  } finally { await db.delete() }
+})

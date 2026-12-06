@@ -1,11 +1,10 @@
 import { DisclosureSummary } from './DisclosureSummary'
 import { allowDiscard, useFormDraft } from './unsaved'
-import { EventForm } from './CalendarForms'
 import { useState } from 'react'
 import { useInventory } from './context'
 import { dateLabel } from './dates'
-import { acquisitions, healthTypes, intendedPurposes, type IntendedPurpose, lifeStatuses, livestockTitle, movements, pregnancyStatuses, sexes, species, weightUnits,
-  type BirthDestination, type LivestockProfile, type LivestockRecord, type HealthRecord } from './livestock'
+import { acquisitions, healthTypes, intendedPurposes, type IntendedPurpose, livestockTitle, movements, pregnancyStatuses, sexes, species, weightUnits,
+  type WeightRecord, type BirthDestination, type LivestockProfile, type LivestockRecord, type HealthRecord } from './livestock'
 import { localDate, type Item } from './model'
 import { moneyCents, actualCents } from './purchaseLedger'
 import { saleCents } from './sales'
@@ -14,16 +13,9 @@ import { Field } from './ui'
 
 const options = (values: readonly string[]) => values.map(value => <option key={value}>{value}</option>)
 
-export function LivestockFields({ value, change, current, fixedTracking }: {
-  value: LivestockProfile; change: (value: LivestockProfile) => void; current?: boolean; fixedTracking?: boolean
-}) {
+export function LivestockFields({ value, change }: { value: LivestockProfile; change: (value: LivestockProfile) => void }) {
   const set = <K extends keyof LivestockProfile>(key: K, field: LivestockProfile[K]) => change({ ...value, [key]: field })
   return <>
-    <Field label="Tracking method"><select value={value.tracking} disabled={fixedTracking} onChange={event => {
-      const tracking = event.target.value as LivestockProfile['tracking']
-      change({ ...value, tracking, ...(tracking === 'Group' && { purpose: undefined }) })
-    }}>
-      {options(['Individual', 'Group'])}</select></Field>
     <Field label="Species"><input list="livestock-species" value={value.species} required onChange={event => set('species', event.target.value)} /></Field>
     <datalist id="livestock-species">{options(species)}</datalist>
     {value.tracking === 'Individual' && <Field label="Intended purpose"><select value={value.purpose ?? 'Unassigned'} onChange={event => {
@@ -37,23 +29,19 @@ export function LivestockFields({ value, change, current, fixedTracking }: {
     <Field label="Acquisition method"><select value={value.acquisition} onChange={event => set('acquisition', event.target.value as LivestockProfile['acquisition'])}>{options(acquisitions)}</select></Field>
     <Field label="Ear tag or identification"><input value={value.tag} onChange={event => set('tag', event.target.value)} /></Field>
     <label className="switch"><input type="checkbox" checked={value.estimatedBirth} onChange={event => set('estimatedBirth', event.target.checked)} /> Estimated birth date</label>
-    {current ? <p className="muted">Life-cycle status · {value.lifeStatus}</p> :
-      <Field label="Life-cycle status"><select value={value.lifeStatus} onChange={event => set('lifeStatus', event.target.value as LivestockProfile['lifeStatus'])}>{options(lifeStatuses)}</select></Field>}
   </>
 }
 
 const kinds = { health: 'Health', breeding: 'Breeding', weight: 'Weight', movement: 'Life-cycle' } as const
 
-export function LivestockDetails({ item, focus, group = false, showEntry = false }: { item: Item; focus?: string; group?: boolean; showEntry?: boolean }) {
+export function LivestockDetails({ item, focus, showEntry = false }: { item: Item; focus?: string; showEntry?: boolean }) {
   const { data, run, openTransactions } = useInventory()
-  const [scheduling, setScheduling] = useState(false)
   const [kind, setKind] = useState<LivestockRecord['kind']>('health')
   const focused = data.livestockRecords.find(value => value.id === focus)
   const [editing, edit] = useState<{ kind: LivestockRecord['kind']; record?: LivestockRecord } | undefined>(
     focused ? { kind: focused.kind, record: focused } : undefined)
   const records = data.livestockRecords.filter(record => record.itemId === item.id || (record.kind === 'health' && record.recipients?.some(row => row.itemId === item.id)) || (record.kind === 'health' && record.additionalAnimals?.some(link => link.itemId === item.id)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.modified.localeCompare(a.modified))
-  const weight = records.find(record => record.kind === 'weight')
   const financial = [
     ...data.purchases.filter(record => record.itemId === item.id).map(record => ({
       id: record.id, date: record.date, label: 'Purchase', amount: actualCents(record), quantity: record.quantity,
@@ -65,23 +53,19 @@ export function LivestockDetails({ item, focus, group = false, showEntry = false
   const livestock = item.livestock!
   const pending = data.events.filter(event => event.itemId === item.id && event.type === 'Livestock care' && event.cutoff !== 0)
   const showBreeding = livestock.sex !== 'Male' || records.some(record => record.kind === 'breeding')
-  return <section className={group ? undefined : "panel"}>
-    {!group && <h2>Livestock records</h2>}
-    {!group && <p className="muted">{[livestock.species, livestock.breed, livestock.sex, livestock.lifeStatus].filter(Boolean).join(' · ')}</p>}
-    {weight?.kind === 'weight' && <p><strong>{weight.weight} {weight.unit}</strong> · {dateLabel(weight.date, { dateStyle: 'medium' })}</p>}
-    {!editing && (!group || showEntry) && <div className="actions">
+  return <section>
+    {!editing && showEntry && <div className="actions">
       <Field label="Record type"><select value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
         {Object.entries(kinds).filter(([key]) => showBreeding || key !== 'breeding').map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></Field>
       <button className="secondary" onClick={() => edit({ kind })}>Add record</button>
-      {!group && !item.archived && livestock.lifeStatus === 'Active' && <button className="secondary" onClick={() => setScheduling(true)}>Schedule care</button>}
     </div>}
-    {scheduling && <EventForm date={localDate()} animal={item} close={() => setScheduling(false)} />}
     {editing && <AnimalRecordForm key={editing.record?.id ?? editing.kind} item={item} kind={editing.kind} record={editing.record} close={() => edit(undefined)} />}
     {(Object.keys(kinds) as LivestockRecord['kind'][]).map(key => {
       const group = records.filter(record => record.kind === key)
       return group.length > 0 && <details key={key} className="livestock-history">
         <DisclosureSummary>{kinds[key]} history · {group.length}</DisclosureSummary>
+        {key === 'weight' && <WeightTrend records={group} />}
         <ul className="plain-list">{group.map(record => <li key={record.id}>
           <button className="text-button" onClick={() => edit({ kind: key, record })}>
             {record.kind === 'weight' ? record.weight + ' ' + record.unit : livestockTitle(record)} · {dateLabel(record.date, { dateStyle: 'medium' })}
@@ -112,6 +96,21 @@ export function LivestockDetails({ item, focus, group = false, showEntry = false
   </section>
 }
 
+function WeightTrend({ records }: { records: LivestockRecord[] }) {
+  const latest = records[0]
+  if (latest?.kind !== 'weight') return null
+  const weights = records.filter((record): record is WeightRecord => record.kind === 'weight' && record.unit === latest.unit).slice(0, 8).reverse()
+  if (weights.length < 2) return null
+  const maximum = Math.max(...weights.map(record => record.weight))
+  return <figure className="weight-trend">
+    <figcaption>Recent weights ({latest.unit})</figcaption>
+    <div className="weight-columns">{weights.map(record => <div key={record.id} className="weight-column">
+      <div className="weight-bar" style={{ height: 56 * record.weight / maximum }} />
+      <small title={record.date}>{record.weight}</small>
+    </div>)}</div>
+  </figure>
+}
+
 export function AnimalRecordForm({ item, kind, record, close }: {
   item: Item; kind: LivestockRecord['kind']; record?: LivestockRecord; close: () => void
 }) {
@@ -127,6 +126,9 @@ export function AnimalRecordForm({ item, kind, record, close }: {
   const [recipientDraft, setRecipientDraft] = useState(record?.kind === 'health' ? record.recipients : undefined)
   const ownRecipient = record?.kind === 'health' ? record.recipients?.find(row => row.itemId === item.id) : undefined
   const health = record?.kind === 'health' ? record : undefined
+  const [activity, setActivity] = useState<HealthRecord['treatment']>(health?.treatment ?? 'Health observation')
+  const medicalDetails = !['Health observation', 'Hoof trimming'].includes(activity) ||
+    !!(health?.dose || health?.doseUnit || health?.method || health?.meatUntil || health?.milkUntil)
   const breeding = record?.kind === 'breeding' ? record : undefined
   const weight = record?.kind === 'weight' ? record : undefined
   const movement = record?.kind === 'movement' ? record : undefined
@@ -182,11 +184,14 @@ export function AnimalRecordForm({ item, kind, record, close }: {
     <Field label={kind === 'breeding' ? 'Breeding date' : 'Record date'}><input name="date" type="date" required max={localDate()} defaultValue={record?.date ?? localDate()} /></Field>
     <div className="form-grid">
       {kind === 'health' && <>
-        <Field label="Health activity"><select name="treatment" defaultValue={health?.treatment ?? 'Health observation'}>{options(healthTypes)}</select></Field>
+        <Field label="Health activity"><select name="treatment" value={activity} onChange={event => setActivity(event.target.value as HealthRecord['treatment'])}>{options(healthTypes)}</select></Field>
         {input('Treatment or medication name', 'treatmentName', health?.name)}
-        {input('Dose administered', 'dose', health?.dose)}{input('Dose unit', 'doseUnit', health?.doseUnit)}
-        {input('Administration method', 'method', health?.method)}{input('Veterinarian or provider', 'provider', health?.provider)}
-        {input('Meat withdrawal ends', 'meatUntil', health?.meatUntil, 'date')}{input('Milk or egg withdrawal ends', 'milkUntil', health?.milkUntil, 'date')}
+        {medicalDetails && <>
+          {input('Dose administered', 'dose', health?.dose)}{input('Dose unit', 'doseUnit', health?.doseUnit)}
+          {input('Administration method', 'method', health?.method)}
+          {input('Meat withdrawal ends', 'meatUntil', health?.meatUntil, 'date')}{input('Milk or egg withdrawal ends', 'milkUntil', health?.milkUntil, 'date')}
+        </>}
+        {input('Veterinarian or provider', 'provider', health?.provider)}
         {input('Schedule Calendar follow-up date', 'followUp', health?.followUp, 'date')}
       </>}
       {kind === 'health' && <details className="livestock-history"><DisclosureSummary>Additional animals{additional.length ? ' · ' + additional.length : ''}</DisclosureSummary>

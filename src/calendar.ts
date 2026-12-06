@@ -84,10 +84,10 @@ export function calendarAttention(data: Data, today: string) {
     overduePreview: buckets[0].preview, preview: buckets.flatMap(bucket => bucket.preview).slice(0, 3) }
 }
 
-export function calendarEntries(data: Data, range: DateRange, options: { upcoming?: boolean; agenda?: AgendaMode; type?: EventType | ''; cap?: number } = {}): CalendarEntry[] {
+export function calendarEntries(data: Data, range: DateRange, options: { upcoming?: boolean; agenda?: AgendaMode; type?: EventType | ''; cap?: number; perSeries?: number } = {}): CalendarEntry[] {
   const names = new Map(data.items.map(item => [item.id, item.name]))
   const blocked = new Set(data.items.filter(item => item.archived || item.status === 'Not Applicable').map(item => item.id))
-  const { upcoming, agenda, type, cap = 20 } = options
+  const { upcoming, agenda, type, cap = 20, perSeries = Infinity } = options
   const pending = !!(upcoming || agenda)
   const inRange = (date: string) => date >= range.from && date <= range.to
   const entries: CalendarEntry[] = []
@@ -97,7 +97,7 @@ export function calendarEntries(data: Data, range: DateRange, options: { upcomin
   for (const series of data.events) {
     const matches = (event: EventFields) => (!type || event.type === type) &&
       maintenanceAllowed(event, blocked)
-    const dates = occurrences(series, range, upcoming ? 2 : Infinity, pending, pending ? matches : undefined)
+    const dates = occurrences(series, range, upcoming ? 2 : perSeries, pending, pending ? matches : undefined)
     for (const occurrence of dates) {
       const { event, status } = occurrence
       if (agenda === 'overdue' && status !== 'scheduled') continue

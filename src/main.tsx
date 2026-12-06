@@ -1,3 +1,4 @@
+import { AnimalWorkspace } from './AnimalWorkspace'
 import { LivestockDashboard } from './LivestockDashboard'
 import { GroupWorkspace } from './GroupWorkspace'
 import { managedGroup } from './model'
@@ -266,8 +267,8 @@ function App() {
             window.scrollTo(0, 0)
           }} />
         </div>}
-        {shownItem ? (!group || returnGroup) && <Details key={shownItem.id}
-          item={shownItem} recordFocus={recordFocus} close={closeDetails} replace={setItem} /> :
+        {shownItem ? (!group || returnGroup) && (shownItem.type === 'Livestock' && shownItem.livestock ? <AnimalWorkspace key={shownItem.id} item={shownItem} close={closeDetails} created={setItem} fromGroup={!!returnGroup} recordFocus={recordFocus} /> : <Details key={shownItem.id}
+          item={shownItem} close={closeDetails} replace={setItem} />) :
           page === 'Inventory' ? null :
           page === 'Overview' ? <Overview seasonal={() => navigate('Calendar', {}, true)} inventory={focus => navigate('Inventory', focus)} purchase={mode => {
             if (!navigate('Transactions')) return
