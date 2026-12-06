@@ -33,7 +33,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
   item: Item; back: () => void; openMember: (item: Item) => void; recordFocus?: string; returnTo: string
 }) {
   const { data, run, openTransactions } = useInventory()
-  const [panel, setPanel] = useState<'stock' | 'existing' | 'batch' | 'convert' | 'purpose' | 'lifecycle' | 'move' | 'rename' | 'edit' | 'delete' | 'schedule' | 'record' | 'weight' | 'more' | 'movement' | 'breeding'>()
+  const [panel, setPanel] = useState<'stock' | 'existing' | 'batch' | 'convert' | 'purpose' | 'lifecycle' | 'move' | 'rename' | 'edit' | 'delete' | 'schedule' | 'record' | 'weight' | 'more' | 'movement' | 'breeding' | 'group-weight'>()
   const livestock = !!item.livestock
   const [view, setView] = useState<'Members' | 'Care' | 'Details' | 'History'>(recordFocus ? 'Care' : 'Members')
   const [operations, setOperations] = useState(false)
@@ -137,6 +137,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
             <h2>Group management</h2><div className="overview-card">
               <WorkspaceAction icon={Truck} run={() => selectPanel('movement')}>Record life-cycle event</WorkspaceAction>
               <WorkspaceAction icon={ClipboardPlus} run={() => selectPanel('breeding')}>Record breeding</WorkspaceAction>
+              <WorkspaceAction icon={Scale} run={() => { if (allowDiscard()) { setView('Care'); setPanel('group-weight') } }}>Record group weight</WorkspaceAction>
               {editable && <WorkspaceAction icon={Plus} run={add}>{converted ? 'Manage membership' : 'Adjust group quantity'}</WorkspaceAction>}
               {editable && converted && <WorkspaceAction icon={Scale} run={() => { changeView('Members'); setSelecting(true); setOperations(true) }}>Select members to weigh</WorkspaceAction>}
               {editable && !converted && item.quantity !== null && item.quantity <= 100 && <WorkspaceAction icon={Layers} run={() => { if (allowDiscard()) { setView('Members'); setPanel('convert') } }}>Track individually</WorkspaceAction>}
@@ -263,7 +264,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
         </>}
         {livestock && view === 'Care' && <>
           {panel === 'schedule' && <section className="overview-card livestock-editor"><h2>Schedule care</h2><EventForm date={localDate()} animal={item} close={closePanel} standalone /></section>}
-          {panel === 'record' && <AnimalRecordForm item={item} kind="health" close={closePanel} />}
+          {(panel === 'record' || panel === 'group-weight') && <AnimalRecordForm key={panel} item={item} kind={panel === 'record' ? 'health' : 'weight'} close={closePanel} />}
           <CareSchedule itemId={item.id} />
           <LivestockDetails key="care" item={item} focus={recordFocus} view="Care" memberRecords={historical.map(member => member.id)} />
         </>}

@@ -38,7 +38,7 @@ export function LivestockDetails({ item, focus, showEntry = false, view, memberR
   const { data, run, openTransactions } = useInventory()
   const [kind, setKind] = useState<LivestockRecord['kind']>('health')
   const focused = data.livestockRecords.find(value => value.id === focus && (!view ||
-    (view === 'Care' && value.kind === 'health') || (view === 'Growth' && value.kind === 'weight') ||
+    (view === 'Care' && (value.kind === 'health' || (item.livestock?.tracking === 'Group' && value.kind === 'weight'))) || (view === 'Growth' && value.kind === 'weight') ||
     (view === 'History' && (value.kind === 'movement' || value.kind === 'breeding'))))
   const [editing, edit] = useState<{ kind: LivestockRecord['kind']; record?: LivestockRecord } | undefined>(
     focused ? { kind: focused.kind, record: focused } : undefined)
@@ -64,7 +64,7 @@ export function LivestockDetails({ item, focus, showEntry = false, view, memberR
     </div>}
     {editing && <AnimalRecordForm key={editing.record?.id ?? editing.kind} item={item} kind={editing.kind} record={editing.record} close={() => edit(undefined)} />}
     {(Object.keys(kinds) as LivestockRecord['kind'][]).map(key => {
-      if (view && (view === 'Care' ? key !== 'health' && !(memberRecords.length && key === 'weight') :
+      if (view && (view === 'Care' ? key !== 'health' && !(item.livestock?.tracking === 'Group' && key === 'weight') :
         view === 'Growth' ? key !== 'weight' : key === 'health' || key === 'weight')) return null
       const group = records.filter(record => record.kind === key)
       if (view && !group.length) return <p key={key} className="muted">No {kinds[key].toLowerCase()} records yet.</p>
