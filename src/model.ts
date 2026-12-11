@@ -49,7 +49,10 @@ export type Service = { id: string; itemId: string | null; equipmentName?: strin
 export const eventTypes = ['Purchase', 'Sale', 'Livestock care', 'Maintenance', 'Cleaning', 'Repair', 'Replacement', 'Inspection', 'Other'] as const
 export type EventType = typeof eventTypes[number]
 export type RecurrenceInterval = { unit: 'days' | 'months'; step: number }
-export type Recurrence = RecurrenceInterval & { basis: 'scheduled' | 'completion'; until: string; count: number | null }
+export type MonthlyWeekday = { ordinal: 1 | 2 | 3 | 4 | -1; weekday: 0 | 1 | 2 | 3 | 4 | 5 | 6 }
+export type Recurrence = RecurrenceInterval & {
+  basis: 'scheduled' | 'completion'; until: string; count: number | null; monthlyWeekday?: MonthlyWeekday
+}
 export type EventFields = {
   title: string; type: EventType; date: string; notes: string; itemId: string | null; equipmentName: string
   documentedTreatment?: true

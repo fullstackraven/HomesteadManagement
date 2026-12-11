@@ -252,7 +252,7 @@ export function GroupWorkspace({ item, back, openMember, recordFocus, returnTo }
           <ProfileSection title="Health & care" action={<button className="text-button" onClick={() => careForm('record')}>+ Record</button>}>
             {panel === 'schedule' && <section className="overview-card livestock-editor"><h3>Schedule care</h3><EventForm date={localDate()} animal={item} close={closePanel} standalone /></section>}
             {panel === 'record' && <AnimalRecordForm item={item} kind="health" close={closePanel} />}
-            <div className="overview-card profile-dashboard"><h3>Upcoming care</h3><CareSchedule itemId={item.id} embedded />
+            <div className="overview-card profile-dashboard"><h3>Upcoming care</h3><CareSchedule itemId={item.id} />
               <h3>Treatment history</h3><LivestockRecords item={item} kind="health" focus={recordFocus} members={memberIds} /></div>
           </ProfileSection>
           <ProfileSection title="Weight & growth"><div className="overview-card profile-dashboard">

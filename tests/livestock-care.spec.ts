@@ -84,8 +84,6 @@ for (const { theme, width } of [{ theme: 'light', width: 375 }, { theme: 'dark',
       await page.getByLabel('Require a documented treatment').check()
       await button('Save event').click()
     }
-    await button('Back to Livestock').click()
-    await button('Care').click()
     await capture('care')
     if (theme === 'dark') {
       await button('Complete Document treatment fixture').click()
@@ -100,13 +98,14 @@ for (const { theme, width } of [{ theme: 'light', width: 375 }, { theme: 'dark',
     }
     await page.getByRole('heading', { name: 'Due today' }).locator('..').getByRole('button', { name: 'Complete Check shelter' }).click()
     await expect(page.getByText('Care completed.', { exact: true })).toBeVisible()
+    await button('Back to Livestock').click()
     await page.getByRole('link', { name: 'Calendar', exact: true }).click()
     await expect(page.getByRole('button', { name: /Check shelter/ }).first()).toBeVisible()
     await page.getByRole('button', { name: 'Complete Check shelter', exact: true }).first().click()
     await expect(page.getByText('Task completed.', { exact: true })).toBeVisible()
     await page.goto('/HomesteadManagement/#livestock')
-    await button('Care').click()
-    const upcoming = page.getByRole('heading', { name: 'Upcoming care' }).locator('..')
+    const upcoming = page.getByRole('region', { name: 'Upcoming care' })
+    await upcoming.getByRole('button', { name: 'View all' }).click()
     await expect(upcoming.getByRole('button', { name: /Check shelter.*Dec 13/ })).toHaveCount(0)
     await expect(upcoming.getByRole('button', { name: /Check shelter.*Dec 20/ })).toBeVisible()
     await button('Animals').click()

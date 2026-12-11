@@ -1,4 +1,3 @@
-import { CareSchedule } from './LivestockCare'
 import { DisclosureSummary } from './DisclosureSummary'
 import { useEffect, useState } from 'react'
 import { Bird, CalendarClock, CalendarPlus, ChevronDown, ChevronRight, ClipboardPlus, Layers, PawPrint, Plus, Scale, Search, SlidersHorizontal } from 'lucide-react'
@@ -25,7 +24,8 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
   const byId = new Map(animals.map(item => [item.id, item]))
   const balances = collectionBalances(animals)
   const root = data.categories.find(category => !category.archived && livestockParent(category))
-  const [tab, setTab] = useState<'Animals' | 'Care' | 'History'>('Animals')
+  const [tab, setTab] = useState<'Animals' | 'History'>('Animals')
+  const [showAllCare, setShowAllCare] = useState(false)
   const [query, setQuery] = useState('')
   const [location, setLocation] = useState('')
   const [status, setStatus] = useState('')
@@ -57,7 +57,7 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
   const activeSpecies = buckets.filter(([, entry]) => entry.count > 0)
   const { animals: population, species: speciesCount } = livestockTotals(animals)
   const today = localDate()
-  const upcoming = active ? calendarEntries(data, { from: today, to: addDays(today, 30) }, { agenda: 'upcoming', type: 'Livestock care' }) : []
+  const upcoming = active && tab === 'Animals' ? calendarEntries(data, { from: today, to: addDays(today, 30) }, { agenda: 'upcoming', type: 'Livestock care' }) : []
   const selected = animals.find(item => item.id === target)
   const activeEntry = (item: Item) => !item.archived && item.status !== 'Not Applicable' && item.livestock?.lifeStatus === 'Active'
   const search = query.trim().toLowerCase()
@@ -117,9 +117,9 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
         <div className="livestock-legend">{activeSpecies.map(([key, entry], index) => <span key={key}>
           <i style={{ background: colors[index % colors.length] }} />{speciesLabel(entry.name)} {entry.count}</span>)}</div></>}
     </section>}
-    {!adding && tab !== 'History' && <div className={'livestock-shortcuts ' + (tab === 'Animals' ? 'animal-dashboard-shortcuts' : 'animal-shortcuts')}>
-      {tab === 'Animals' && <><button onClick={() => addAnimal(defaultContext)}><PawPrint />Add animal</button>
-        <button onClick={() => newGroup(defaultContext)}><Layers />New group</button></>}
+    {!adding && tab === 'Animals' && <div className="livestock-shortcuts animal-dashboard-shortcuts">
+      <button onClick={() => addAnimal(defaultContext)}><PawPrint />Add animal</button>
+      <button onClick={() => newGroup(defaultContext)}><Layers />New group</button>
       <button onClick={() => { if (allowDiscard()) { setTarget(''); setTool(tool === 'record' ? undefined : 'record') } }}><ClipboardPlus />Record care</button>
       <button onClick={() => { if (allowDiscard()) { setTarget(''); setTool(tool === 'weight' ? undefined : 'weight') } }}><Scale />Record weight</button>
       <button onClick={() => { if (allowDiscard()) { setTarget(''); setTool(tool === 'schedule' ? undefined : 'schedule') } }}><CalendarPlus />Schedule</button>
@@ -132,46 +132,49 @@ export function LivestockDashboard({ openEvent, active }: { openEvent: (entry: C
       {selected && tool !== 'schedule' && <AnimalRecordForm key={selected.id + tool} item={selected} kind={tool === 'weight' ? 'weight' : 'health'} close={() => setTool(undefined)} />}
       {tool === 'schedule' && (selected || target === ':general:') && <EventForm key={target} date={today} animal={selected} initial={{ type: 'Livestock care' }} close={() => setTool(undefined)} />}
     </section>}
-    {tab === 'Animals' && <><div className="title-line livestock-section-title"><h2>Upcoming care</h2><button className="text-button" onClick={() => setTab('Care')}>View all</button></div>
-    {careList(upcoming.slice(0, 2))}</>}
-    <div className="tracking-choice" role="group" aria-label="Livestock views">{(['Animals', 'Care', 'History'] as const).map(value =>
+    {tab === 'Animals' && <section aria-labelledby="livestock-upcoming-care">
+      <div className="title-line livestock-section-title"><h2 id="livestock-upcoming-care">Upcoming care</h2>
+        {upcoming.length > 2 && <button className="text-button" aria-expanded={showAllCare} aria-controls="livestock-care-preview"
+          onClick={() => setShowAllCare(!showAllCare)}>{showAllCare ? 'Show less' : 'View all'}</button>}
+      </div>
+      <div id="livestock-care-preview">{careList(showAllCare ? upcoming : upcoming.slice(0, 2))}</div>
+    </section>}
+    <div className="tracking-choice" role="group" aria-label="Livestock views">{(['Animals', 'History'] as const).map(value =>
       <button key={value} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</button>)}</div>
-    {tab === 'Care' ? <CareSchedule /> : <>
-      <div className="inventory-search-line"><label className="search"><Search size={18} /><input type="search" placeholder="Search livestock…" aria-label="Search livestock" value={query} onChange={event => setQuery(event.target.value)} /></label>
-        <button className="secondary filter-trigger" aria-label="Livestock filters" aria-expanded={filters} onClick={() => setFilters(!filters)}><SlidersHorizontal size={20} /></button></div>
-      {filters && <section className="overview-card">
-        <Field label="Location filter"><select value={location} onChange={event => setLocation(event.target.value)}><option value="">All</option>{[...new Set(animals.map(item => item.location).filter(Boolean))].sort().map(value => <option key={value}>{value}</option>)}</select></Field>
-        <Field label="Lifecycle status"><select value={status} onChange={event => { setStatus(event.target.value); if (event.target.value) setTab(event.target.value === 'Active' ? 'Animals' : 'History') }}>
-          <option value="">All</option>{[...lifeStatuses, 'Archived'].map(value => <option key={value}>{value}</option>)}</select></Field>
-        <button className="text-button" onClick={() => { setLocation(''); setStatus('') }}>Reset</button>
-      </section>}
-      <div className="livestock-species">{buckets.map(([key, entry]) => {
-        const rows = entry.items.filter(item => {
-          const parent = item.collectionId ? byId.get(item.collectionId) : undefined
-          const nested = parent && activeEntry(parent) && speciesKey(parent) === key
-          return (tab === 'History' ? !activeEntry(item) : activeEntry(item) && (!nested || !!search || !!location)) && matches(item)
-        })
-        if (!rows.length && (tab === 'History' || search || location || status)) return null
-        const expansionKey = search ? 'search:' + key : key
-        const open = expanded[expansionKey] ?? !!search
-        const Icon = ['chicken', 'turkey', 'duck', 'goose'].includes(key) ? Bird : PawPrint
-        const owner = entry.items.find(item => !item.archived && data.subcategories.some(subcategory =>
-          subcategory.id === item.subcategoryId && subcategory.name.trim().toLowerCase() === key))
-        const creation = { ...defaultContext, categoryId: owner?.categoryId ?? defaultContext.categoryId, subcategoryId: owner?.subcategoryId || undefined,
-          speciesName: key ? entry.name : '' }
-        return <section key={key} className="overview-card livestock-species-card">
-          <button className="livestock-row species-heading" aria-expanded={open} onClick={() => setExpanded({ ...expanded, [expansionKey]: !open })}>
-            <Icon size={23} /><span><strong>{speciesLabel(entry.name)}</strong><small>{entry.count} active {entry.count === 1 ? 'animal' : 'animals'}</small></span><ChevronDown size={18} />
-          </button>
-          {open && <>{renderRows(rows)}
-            {tab === 'Animals' && <div className="actions"><button className="text-button" onClick={() => addAnimal(creation)}><Plus size={15} /> Add animal</button>
-              <button className="text-button" onClick={() => newGroup(creation)}>New group</button></div>}
-          </>}
-        </section>
-      })}</div>
-      {tab === 'History' && <History />}
-      {!buckets.length && <p className="muted">Add an animal or group to begin.</p>}
-    </>}
+    <div className="inventory-search-line"><label className="search"><Search size={18} /><input type="search" placeholder="Search livestock…" aria-label="Search livestock" value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <button className="secondary filter-trigger" aria-label="Livestock filters" aria-expanded={filters} onClick={() => setFilters(!filters)}><SlidersHorizontal size={20} /></button></div>
+    {filters && <section className="overview-card">
+      <Field label="Location filter"><select value={location} onChange={event => setLocation(event.target.value)}><option value="">All</option>{[...new Set(animals.map(item => item.location).filter(Boolean))].sort().map(value => <option key={value}>{value}</option>)}</select></Field>
+      <Field label="Lifecycle status"><select value={status} onChange={event => { setStatus(event.target.value); if (event.target.value) setTab(event.target.value === 'Active' ? 'Animals' : 'History') }}>
+        <option value="">All</option>{[...lifeStatuses, 'Archived'].map(value => <option key={value}>{value}</option>)}</select></Field>
+      <button className="text-button" onClick={() => { setLocation(''); setStatus('') }}>Reset</button>
+    </section>}
+    <div className="livestock-species">{buckets.map(([key, entry]) => {
+      const rows = entry.items.filter(item => {
+        const parent = item.collectionId ? byId.get(item.collectionId) : undefined
+        const nested = parent && activeEntry(parent) && speciesKey(parent) === key
+        return (tab === 'History' ? !activeEntry(item) : activeEntry(item) && (!nested || !!search || !!location)) && matches(item)
+      })
+      if (!rows.length && (tab === 'History' || search || location || status)) return null
+      const expansionKey = search ? 'search:' + key : key
+      const open = expanded[expansionKey] ?? !!search
+      const Icon = ['chicken', 'turkey', 'duck', 'goose'].includes(key) ? Bird : PawPrint
+      const owner = entry.items.find(item => !item.archived && data.subcategories.some(subcategory =>
+        subcategory.id === item.subcategoryId && subcategory.name.trim().toLowerCase() === key))
+      const creation = { ...defaultContext, categoryId: owner?.categoryId ?? defaultContext.categoryId, subcategoryId: owner?.subcategoryId || undefined,
+        speciesName: key ? entry.name : '' }
+      return <section key={key} className="overview-card livestock-species-card">
+        <button className="livestock-row species-heading" aria-expanded={open} onClick={() => setExpanded({ ...expanded, [expansionKey]: !open })}>
+          <Icon size={23} /><span><strong>{speciesLabel(entry.name)}</strong><small>{entry.count} active {entry.count === 1 ? 'animal' : 'animals'}</small></span><ChevronDown size={18} />
+        </button>
+        {open && <>{renderRows(rows)}
+          {tab === 'Animals' && <div className="actions"><button className="text-button" onClick={() => addAnimal(creation)}><Plus size={15} /> Add animal</button>
+            <button className="text-button" onClick={() => newGroup(creation)}>New group</button></div>}
+        </>}
+      </section>
+    })}</div>
+    {tab === 'History' && <History />}
+    {!buckets.length && <p className="muted">Add an animal or group to begin.</p>}
   </div>
 }
 

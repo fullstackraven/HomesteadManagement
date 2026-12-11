@@ -1,5 +1,5 @@
 import { addDays, type EventFields, type LegacyEvent, type EventScope, type ManualEvent, type OccurrenceException } from './model'
-import { monthDate } from './dates'
+import { monthDate, ordinalWeekdayDate } from './dates'
 
 export type DateRange = { from: string; to: string }
 export type Occurrence = {
@@ -52,7 +52,8 @@ function schedule(series: ManualEvent) {
     if (index === 0) return series.date
     if (!rule || !Number.isInteger(rule.step) || rule.step < 1 || rule.step > 36525) return ''
     const offset = (index - (latest?.index ?? 0)) * rule.step
-    const date = rule.unit === 'months' ? monthDate(base, offset, anchor) : addDays(base, offset)
+    const date = rule.monthlyWeekday ? ordinalWeekdayDate(base, offset, rule.monthlyWeekday) :
+      rule.unit === 'months' ? monthDate(base, offset, anchor) : addDays(base, offset)
     return datePattern.test(date) && (!rule.until || date <= rule.until) ? date : ''
   }
   let pending = first
@@ -149,8 +150,17 @@ export function actionableOccurrences(
   return { count, preview: preview.sort((a, b) => a.event.date.localeCompare(b.event.date) || a.index - b.index).slice(0, 3) }
 }
 
+export const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+export const ordinalNames = [[1, 'First'], [2, 'Second'], [3, 'Third'], [4, 'Fourth'], [-1, 'Last']] as const
+
 export function recurrenceLabel(rule: ManualEvent['recurrence']) {
   if (!rule) return ''
+  if (rule.monthlyWeekday) {
+    const ordinal = ordinalNames.find(([key]) => key === rule.monthlyWeekday?.ordinal)?.[1] ?? ''
+    const weekday = weekdayNames[rule.monthlyWeekday.weekday]
+    return rule.step === 1 ? `Every ${ordinal.toLowerCase()} ${weekday} of the month` :
+      `${ordinal} ${weekday} every ${rule.step} months`
+  }
   if (rule.unit === 'months') {
     const label: Record<number, string> = { 1: 'Monthly', 3: 'Every three months', 6: 'Every six months', 12: 'Annually' }
     return label[rule.step] ?? 'Every ' + rule.step + ' months'
