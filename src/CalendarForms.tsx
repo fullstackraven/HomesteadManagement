@@ -1,10 +1,10 @@
 import { healthTypes, type HealthRecord } from './livestock'
 import { useState } from 'react'
 import { useInventory } from './context'
-import { addDays, applicable, eventTypes, localDate, type Item, type ManualEvent, type Recurrence, type RecurrenceInterval, type EventScope } from './model'
+import { addDays, applicable, eventTypes, localDate, type Item, type ManualEvent, type Recurrence, type RecurrenceInterval, type EventScope, type MonthlyWeekday } from './model'
 import { validDate } from './backup'
-import { dateLabel } from './dates'
-import { occurrences, reviseSeries, type Occurrence } from './recurrence'
+import { dateLabel, ordinalWeekdayDate, suggestedMonthlyWeekday } from './dates'
+import { occurrences, ordinalNames, recurrenceLabel, reviseSeries, weekdayNames, type Occurrence } from './recurrence'
 import { db } from './storage'
 import { Field } from './ui'
 import { allowDiscard, useFormDraft } from './unsaved'
@@ -56,10 +56,13 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
   const [documentedService, setDocumentedService] = useState(!!event?.documentedService)
   const [documented, setDocumented] = useState(!!event?.documentedTreatment)
   const [start, setStart] = useState(event?.date ?? date)
-  const [repeat, setRepeat] = useState(() => !rule ? 'Never' : Object.keys(rules).find(key =>
+  const [repeat, setRepeat] = useState(() => !rule ? 'Never' : rule.monthlyWeekday ? 'Custom interval' : Object.keys(rules).find(key =>
     rules[key].step === rule.step && rules[key].unit === rule.unit) ?? 'Custom interval')
   const [unit, setUnit] = useState<RecurrenceInterval['unit']>(rule?.unit ?? 'days')
   const [step, setStep] = useState(rule?.step ?? 1)
+  const [onWeekday, setOnWeekday] = useState(!!rule?.monthlyWeekday)
+  const [chosenWeekday, setChosenWeekday] = useState(rule?.monthlyWeekday)
+  const weekdayPattern = chosenWeekday ?? suggestedMonthlyWeekday(start)
   const [basis, setBasis] = useState<Recurrence['basis']>(rule?.basis ?? 'scheduled')
   const [end, setEnd] = useState(rule?.until ? 'date' : rule?.count ? 'count' : 'never')
   const [until, setUntil] = useState(rule?.until ?? '')
@@ -68,26 +71,33 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
   const draft = useFormDraft(itemId ?? '', busy)
   const item = data.items.find(record => record.id === itemId)
   const interval = repeat === 'Custom interval' ? { unit, step } : rules[repeat]
+  const customMonth = scope !== 'one' && repeat === 'Custom interval' && unit === 'months'
+  const monthlyWeekday = customMonth && onWeekday ? weekdayPattern : undefined
+  const matchingDate = monthlyWeekday && validDate(start) ? ordinalWeekdayDate(start, 0, monthlyWeekday) : start
+  const firstDate = monthlyWeekday && matchingDate < start ? ordinalWeekdayDate(start, 1, monthlyWeekday) : matchingDate
+  const requiresAlignment = !!monthlyWeekday && firstDate !== start
+  const [confirmedAlignment, setConfirmedAlignment] = useState('')
+  const alignment = JSON.stringify([start, firstDate, monthlyWeekday])
   const recurrence: Recurrence | null = interval && scope !== 'one' ? {
-    ...interval, basis, until: end === 'date' ? until : '', count: end === 'count' ? count : null,
+    ...interval, basis: monthlyWeekday ? 'scheduled' : basis, ...(monthlyWeekday && { monthlyWeekday }), until: end === 'date' ? until : '', count: end === 'count' ? count : null,
   } : null
   const anchorDay = series && start === event?.date && (scope === 'series' || (rule?.basis === 'scheduled' && rule.unit === 'months'))
-    ? series.anchorDay : Number(start.slice(8))
+    ? series.anchorDay : Number(firstDate.slice(8))
   const previewDraft: ManualEvent = {
-    id: 'preview', title: '', date: start, type, itemId, equipmentName: '', notes: '',
+    id: 'preview', title: '', date: firstDate, type, itemId, equipmentName: '', notes: '',
     recurrence, anchorDay, cutoff: null, exceptions: [],
   }
   const previewSeries = series && occurrence ? reviseSeries(previewDraft, series, occurrence.index, scope) : previewDraft
-  const preview = recurrence && validDate(start) && (end !== 'date' || (validDate(until) && until >= start)) &&
+  const preview = recurrence && validDate(firstDate) && (end !== 'date' || (validDate(until) && until >= firstDate)) &&
       (end !== 'count' || count >= 1) && interval.step >= 1 && interval.step <= 365
-    ? occurrences(previewSeries, { from: addDays(start, 1), to: '9999-12-31' }, 4, true)
+    ? occurrences(previewSeries, { from: monthlyWeekday ? firstDate : addDays(start, 1), to: '9999-12-31' }, monthlyWeekday ? 6 : 4, true)
     : []
   return <form ref={draft.form} onSubmit={async e => {
     e.preventDefault()
-    if (busy) return
+    if (busy || (requiresAlignment && confirmedAlignment !== alignment)) return
     const fields = new FormData(e.currentTarget)
     const next: ManualEvent = {
-      id: series?.id ?? crypto.randomUUID(), title: String(fields.get('title')).trim(), type, date: start,
+      id: series?.id ?? crypto.randomUUID(), title: String(fields.get('title')).trim(), type, date: firstDate,
       notes: String(fields.get('notes')), itemId, equipmentName: item?.name ?? (event?.itemId === null ? (event.equipmentName ?? '') : ''),
       ...(documentedService && type === 'Maintenance' && { documentedService: true as const }),
       ...(documented && type === 'Livestock care' && { documentedTreatment: true as const }),
@@ -95,7 +105,7 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
     }
     setBusy(true)
     try {
-      if (await run(() => series && occurrence ? db.editEvent(series.id, occurrence.index, scope, next, series) : db.saveEvent(next), 'Event saved.')) { draft.commit(); close(start) }
+      if (await run(() => series && occurrence ? db.editEvent(series.id, occurrence.index, scope, next, series) : db.saveEvent(next), 'Event saved.')) { draft.commit(); close(firstDate) }
     } finally { setBusy(false) }
   }}>
     <Field label="Event name"><input required name="title" defaultValue={event?.title} /></Field>
@@ -114,18 +124,42 @@ function EventEditor({ date, animal, initial, series, occurrence, scope, close }
       <Field label="Repeat every"><input type="number" required min="1" max="365" value={Number.isFinite(step) ? step : ''} onChange={e => setStep(e.target.valueAsNumber)} /></Field>
       <Field label="Interval unit"><select value={unit} onChange={e => setUnit(e.target.value as typeof unit)}><option value="days">Days</option><option value="months">Months</option></select></Field>
     </div>}
+    {customMonth && <fieldset className="repeat-basis"><legend>Repeat on</legend>
+      <label className="switch"><input type="radio" name="monthly-pattern" checked={!onWeekday} onChange={() => setOnWeekday(false)} />Day of the month</label>
+      <label className="switch"><input type="radio" name="monthly-pattern" checked={onWeekday} onChange={() => setOnWeekday(true)} />Weekday of the month</label>
+    </fieldset>}
+    {monthlyWeekday && <>
+      <div className="form-grid">
+        <Field label="Ordinal position"><select value={weekdayPattern.ordinal} onChange={e =>
+          setChosenWeekday({ ...weekdayPattern, ordinal: Number(e.target.value) as MonthlyWeekday['ordinal'] })}>
+          {ordinalNames.map(([ordinal, label]) => <option key={ordinal} value={ordinal}>{label}</option>)}
+        </select></Field>
+        <Field label="Weekday"><select value={weekdayPattern.weekday} onChange={e =>
+          setChosenWeekday({ ...weekdayPattern, weekday: Number(e.target.value) as MonthlyWeekday['weekday'] })}>
+          {weekdayNames.map((label, index) => <option key={label} value={index}>{label}</option>)}
+        </select></Field>
+      </div>
+      <p>{recurrenceLabel(recurrence)}</p>
+      <p className="muted">Repeats on scheduled dates, regardless of when you complete it.</p>
+      {requiresAlignment && validDate(firstDate) && <label className="switch">
+        <input type="checkbox" required checked={confirmedAlignment === alignment}
+          onChange={e => setConfirmedAlignment(e.target.checked ? alignment : '')} />
+        Use {dateLabel(firstDate, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} as the first occurrence
+      </label>}
+    </>}
     {recurrence && <>
-      <fieldset className="repeat-basis"><legend>Repeat based on</legend>
+      {!monthlyWeekday && <fieldset className="repeat-basis"><legend>Repeat based on</legend>
         <label className="switch"><input type="radio" name="basis" checked={basis === 'scheduled'} onChange={() => setBasis('scheduled')} />Scheduled date</label>
         <label className="switch"><input type="radio" name="basis" checked={basis === 'completion'} onChange={() => setBasis('completion')} />Actual completion date</label>
-      </fieldset>
+      </fieldset>}
       <Field label="End repeat"><select value={end} onChange={e => setEnd(e.target.value)}>
         <option value="never">Never</option><option value="date">On a date</option><option value="count">After a number of occurrences</option>
       </select></Field>
-      {end === 'date' && <Field label="Repeat through"><input type="date" min={start} required value={until} onChange={e => setUntil(e.target.value)} /></Field>}
+      {end === 'date' && <Field label="Repeat through"><input type="date" min={firstDate} required value={until} onChange={e => setUntil(e.target.value)} /></Field>}
       {end === 'count' && <Field label="Number of occurrences"><input type="number" required min="1" max="10000000" value={Number.isFinite(count) ? count : ''} onChange={e => setCount(e.target.valueAsNumber)} /></Field>}
       {!!preview.length && <div className="panel"><h3>Next occurrences</h3><ul className="plain-list">{preview.map(value =>
-        <li className="line" key={value.index}><span>{dateLabel(value.event.date, { dateStyle: 'medium' })}</span>
+        <li className="line" key={value.index}><span>{dateLabel(value.event.date, monthlyWeekday
+          ? { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' } : { dateStyle: 'medium' })}</span>
           <small className="muted">{value.status === 'projected' ? 'Projected' : 'Scheduled'}</small></li>)}</ul></div>}
     </>}
     <Field label="Event notes (optional)"><textarea name="notes" rows={3} defaultValue={event?.notes} /></Field>

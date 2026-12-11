@@ -101,8 +101,8 @@ export function AnimalWorkspace({ item, close, created, recordFocus, fromGroup }
       <QuickAction icon={CalendarPlus} label="Schedule care" run={() => report('schedule')} disabled={!active} />
     </div>
     <ProfileSection title="Health & care" action={<button className="text-button" onClick={() => report('health')}>+ Record</button>}>
-      <div className="overview-card profile-dashboard"><h3>Upcoming care</h3><CareSchedule itemId={item.id} embedded />
-        <h3>Treatment history</h3><LivestockRecords kind="health" item={item} focus={recordFocus} /><Withdrawals itemId={item.id} visible /></div>
+      <div className="overview-card profile-dashboard"><h3>Upcoming care</h3><CareSchedule itemId={item.id} />
+        <h3>Treatment history</h3><LivestockRecords kind="health" item={item} focus={recordFocus} /><Withdrawals itemId={item.id} /></div>
     </ProfileSection>
     <ProfileSection title="Weight & growth" action={<button className="text-button" onClick={() => report('weight')}>+ Record</button>}>
       <div className="overview-card profile-dashboard"><LivestockRecords kind="weight" item={item} focus={recordFocus} /></div>

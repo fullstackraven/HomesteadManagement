@@ -598,6 +598,17 @@ export class InventoryDatabase extends Dexie {
       }
       if (!validEvent(draft)) throw new Error('Enter valid Calendar event details.')
       await this.validateEventLink(draft)
+      if (scope !== 'one' && (series.recurrence?.monthlyWeekday || draft.recurrence?.monthlyWeekday)) {
+        const revised = reviseSeries({ ...draft, exceptions: [] }, series, index, scope)
+        if (scope === 'future' && index > 0 && draft.date < current.scheduledDate) {
+          throw new Error('Start the revised series on or after this occurrence to keep earlier dates separate.')
+        }
+        const schedule = { ...revised, exceptions: [] }
+        if (revised.exceptions.some(exception =>
+          occurrenceAt(schedule, exception.index)?.scheduledDate !== exception.scheduledDate)) {
+          throw new Error('These changes conflict with saved occurrence history. Edit a later occurrence and its future dates instead.')
+        }
+      }
       if (scope === 'one' && series.recurrence) {
         await this.events.put({ ...series, exceptions: [...series.exceptions.filter(e => e.index !== index),
           { kind: 'override', index, scheduledDate: current.scheduledDate, event: eventFields(draft) }] })

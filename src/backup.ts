@@ -1,3 +1,4 @@
+import { ordinalWeekdayDate } from './dates'
 import { batchDepartures } from './batchLifecycle'
 import { defaultPlanner } from './seasonal/model'
 import { validPlanner, validSeasonYear } from './seasonal/state'
@@ -9,7 +10,7 @@ import { migrateEvent } from './recurrence'
 
 import { actualCents, decimalCents, legacyLedger, MAX_PURCHASE_VALUE, plannedCents, synchronizePurchaseSummaries } from './purchaseLedger'
 
-const schemaVersion = 17
+const schemaVersion = 18
 export const backup = (data: Data) => ({ ...data, schemaVersion, exportedAt: new Date().toISOString() })
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const string = (value: unknown): value is string => typeof value === 'string'
@@ -93,9 +94,14 @@ export function validEvent(value: unknown): value is ManualEvent {
       !unique(value.exceptions.map(exception => exception.index))) return false
   if (value.seasonal !== undefined && (!object(value.seasonal) || !text(value.seasonal.id) || !validSeasonYear(value.seasonal.year))) return false
   const rule = value.recurrence
+  if (!validEventFields(value)) return false
+  const pattern = object(rule) ? rule.monthlyWeekday : undefined
+  if (pattern !== undefined && (!object(pattern) || !object(rule) || rule.unit !== 'months' || rule.basis !== 'scheduled' ||
+      ![-1, 1, 2, 3, 4].some(ordinal => ordinal === pattern.ordinal) || !boundedInteger(pattern.weekday, 0, 6) ||
+      ordinalWeekdayDate(value.date, 0, pattern as import('./model').MonthlyWeekday) !== value.date)) return false
   return (rule === null || (object(rule) && validInterval(rule) && members(['scheduled', 'completion'], rule.basis) &&
     (rule.until === '' || (string(rule.until) && validDate(rule.until) && string(value.date) && rule.until >= value.date)) &&
-    (rule.count === null || boundedInteger(rule.count, 1, 10_000_000)))) && validEventFields(value)
+    (rule.count === null || boundedInteger(rule.count, 1, 10_000_000))))
 }
 
 function validLegacyPurchase(value: unknown): value is LegacyPurchase {
@@ -166,7 +172,7 @@ export function validLivestockRecord(value: unknown): value is LivestockRecord {
 
 export function parseBackup(source: string, report?: (repairs: number) => void): Data {
   const data: unknown = JSON.parse(source)
-  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
+  if (!object(data) || (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, schemaVersion].includes(Number(data.schemaVersion)) || typeof data.schemaVersion !== 'number')) throw new Error('Unsupported backup schema version.')
   const { categories, services, deletedDefaults, exportedAt, sportsCatalogApplied } = data
   const locations = data.locations
   if (locations !== undefined && (!Array.isArray(locations) || !locations.every(row => object(row) && text(row.id) && text(row.name)) ||
